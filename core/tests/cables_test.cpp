@@ -1,0 +1,123 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <vector>
+
+#include "chitos/cables.hpp"
+#include "chitos/freespace.hpp"
+
+namespace {
+
+using chitos::layer_side;
+
+const chitos::board& default_board()
+{
+    static const chitos::board b = chitos::build_board(chitos::params{});
+    return b;
+}
+
+// The pads of one net on one face, as cable ends.
+std::vector<chitos::solder_point> net_points(const chitos::board& b, int net, int face)
+{
+    std::vector<chitos::solder_point> out;
+    for (const int v : b.terminals[net].nodes)
+        if (b.graph.nodes[v].face == face) out.push_back({v, b.graph.nodes[v].pos, b.graph.nodes[v].side});
+    return out;
+}
+
+TEST(CableFreeSpace, PartBodiesBlockTheTopOnly)
+{
+    const auto& b = default_board();
+    for (const chitos::part& pt : b.parts) {
+        const chitos::face_sides fs = chitos::face_free_space(b, pt.face);
+        EXPECT_FALSE(chitos::contains(fs.top, pt.pos)) << pt.id;
+        EXPECT_TRUE(chitos::contains(fs.bottom, pt.pos)) << pt.id;
+    }
+}
+
+TEST(CableFreeSpace, HousingClearUndersideAvoidsEveryHousing)
+{
+    const auto& b = default_board();
+    for (std::size_t i = 0; i < b.connectors.size(); ++i) {
+        const chitos::pogo_connector& c = b.connectors[i];
+        const chitos::face_sides fs = chitos::face_free_space(b, c.pad_face);
+        const chitos::face_sides clear = chitos::clear_of_housings(b, fs);
+        EXPECT_TRUE(chitos::contains(fs.bottom, c.female_centre)) << i;
+        EXPECT_FALSE(chitos::contains(clear.bottom, c.female_centre)) << i;
+    }
+}
+
+TEST(CableCandidates, StayInFreeSpaceAndChangeSideAtEachHole)
+{
+    const auto& b = default_board();
+    const chitos::params& p = b.params;
+    for (int face = 0; face < static_cast<int>(b.net.faces.size()); ++face) {
+        const chitos::face_sides fs = chitos::face_free_space(b, face);
+        const auto points = net_points(b, 0, face);
+        ASSERT_GE(points.size(), 2u);
+        const auto g = chitos::build_cable_graph(fs, chitos::hole_slots(fs, points, p), points, p);
+        const auto cands = chitos::cable_candidates(g, face, 0, 1, p);
+        ASSERT_FALSE(cands.empty()) << "face " << face;
+        for (const auto& c : cands) {
+            ASSERT_EQ(c.segments.size(), c.holes.size() + 1);
+            EXPECT_LE(static_cast<int>(c.holes.size()), p.maxCableHoles);
+            EXPECT_EQ(c.segments.front().side, points[0].side);
+            EXPECT_EQ(c.segments.back().side, points[1].side);
+            double length = 0;
+            for (std::size_t i = 0; i < c.segments.size(); ++i) {
+                const auto& s = c.segments[i];
+                const auto& space = s.side == layer_side::top ? fs.top : fs.bottom;
+                EXPECT_TRUE(chitos::segment_inside(space, s.a, s.b)) << "face " << face << " segment " << i;
+                if (i > 0) {
+                    EXPECT_NE(s.side, c.segments[i - 1].side);
+                    EXPECT_LT((s.a - c.segments[i - 1].b).norm(), 1e-9);
+                }
+                length += (s.b - s.a).norm();
+            }
+            EXPECT_NEAR(length, c.length, 1e-6);
+        }
+    }
+}
+
+TEST(CableCandidates, CheapestComesFirst)
+{
+    const auto& b = default_board();
+    const chitos::params& p = b.params;
+    const chitos::face_sides fs = chitos::face_free_space(b, 1);
+    const auto points = net_points(b, 1, 1);
+    const auto g = chitos::build_cable_graph(fs, chitos::hole_slots(fs, points, p), points, p);
+    const auto cands = chitos::cable_candidates(g, 1, 0, 1, p);
+    const auto cost = [&](const chitos::cable_candidate& c) {
+        return p.wLen * c.length + p.wHole * static_cast<double>(c.holes.size());
+    };
+    for (std::size_t i = 1; i < cands.size(); ++i) EXPECT_LE(cost(cands[i - 1]), cost(cands[i]) + 1e-9);
+}
+
+// A leg or pad is soldered, so no hole may be drilled through it.
+TEST(CableFreeSpace, HoleSlotsStayOffPads)
+{
+    const auto& b = default_board();
+    const chitos::params& p = b.params;
+    for (const auto& f : b.net.faces) {
+        const chitos::face_sides fs = chitos::face_free_space(b, f.id);
+        std::vector<chitos::solder_point> points = net_points(b, 0, f.id);
+        const auto gnd = net_points(b, 1, f.id);
+        points.insert(points.end(), gnd.begin(), gnd.end());
+        for (const chitos::vec2& q : chitos::hole_slots(fs, points, p))
+            EXPECT_TRUE(chitos::clear_of_pads(b, f.id, q, p.hole_diameter() / 2 + p.holeWeb))
+                << "face " << f.id << " slot " << q.transpose();
+    }
+}
+
+TEST(CableFreeSpace, PointOnAPadIsNotClear)
+{
+    const auto& b = default_board();
+    for (const chitos::part& pt : b.parts)
+        for (const chitos::part_pad& pad : pt.pads) {
+            EXPECT_FALSE(chitos::clear_of_pads(b, pt.face, pad.pos, 0.0)) << pt.id;
+            const double reach = pad.size.x() / 2;
+            EXPECT_FALSE(chitos::clear_of_pads(b, pt.face, pad.pos + pt.axis * (reach + 0.4), 0.5)) << pt.id;
+        }
+}
+
+}  // namespace

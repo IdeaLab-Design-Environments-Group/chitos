@@ -2,6 +2,7 @@ import { cableSizes } from "../model/cable-geometry.js";
 import type { NetScene } from "../model/net-scene.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2 } from "../model/route-result.js";
 import { el } from "./dom.js";
+import { textButton, toggle, type Toggle } from "./net-controls.js";
 import {
   BODY_COLOR, bodyOutline, CELL_COLOR, CLOTH_COLOR, courtyard, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR,
   insetPolygon, jointName, MAGNET_COLOR, netColor, OPEN_COLOR, PAD_COLOR, padOutline, SEAM_COLOR, sideGaps, stadium, TILE_COLOR,
@@ -61,8 +62,7 @@ export class NetFlatView {
   /** Drawn above everything in net coordinates (mm, y up). Yours to fill; it survives setScene(). */
   readonly overlay: SVGGElement;
   private readonly drawing: SVGGElement;
-  private readonly bar = el("div", "net-toolbar");
-  private readonly toggles: { key: keyof FlatLayers; routed: boolean; item: HTMLElement; box: HTMLInputElement }[] = [];
+  private readonly toggles: (Toggle & { key: keyof FlatLayers; routed: boolean })[] = [];
   private layers: FlatLayers = { cables: true, holes: true, connectors: true, spares: false, parts: true, names: true };
   private groups: { key: keyof FlatLayers; node: SVGGElement }[] = [];
   private scene: NetScene | null = null;
@@ -137,26 +137,16 @@ export class NetFlatView {
   }
 
   private buildToolbar(): void {
+    const bar = el("div", "net-toolbar");
     for (const { key, text, routed } of LAYERS) {
-      const item = el("label", "net-toggle");
-      const box = el("input") as HTMLInputElement;
-      box.type = "checkbox";
-      box.setAttribute("data-toggle", key);
-      box.addEventListener("change", () => this.setLayers({ [key]: box.checked }));
-      const name = el("span");
-      name.textContent = text;
-      item.append(box, name);
-      item.hidden = routed;
-      this.toggles.push({ key, routed, item, box });
-      this.bar.append(item);
+      const made = toggle(key, text, (on) => this.setLayers({ [key]: on }));
+      made.item.hidden = routed;
+      this.toggles.push({ key, routed, ...made });
+      bar.append(made.item);
     }
-    const fit = el("button", "net-button") as HTMLButtonElement;
-    fit.type = "button";
-    fit.textContent = "Fit";
-    fit.addEventListener("click", () => this.fit());
-    this.bar.append(fit);
-    this.bar.addEventListener("pointerdown", (e) => e.stopPropagation());
-    this.element.append(this.bar);
+    bar.append(textButton("Fit", () => this.fit()));
+    bar.addEventListener("pointerdown", (e) => e.stopPropagation());
+    this.element.append(bar);
     this.applyLayers();
   }
 

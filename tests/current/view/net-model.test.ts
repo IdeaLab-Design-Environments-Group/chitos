@@ -1,0 +1,128 @@
+import { readFileSync } from "node:fs";
+import * as THREE from "three";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NetModel } from "../../../src/view/net-model.js";
+import { loadPartModels } from "../../../src/view/part-models.js";
+import type { NetScene } from "../../../src/model/net-scene.js";
+import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
+import { routedScene } from "./net-dom.js";
+
+const named = (model: NetModel, name: string | RegExp): THREE.Object3D[] => {
+  const out: THREE.Object3D[] = [];
+  model.group.traverse((o) => { if (typeof name === "string" ? o.name === name : name.test(o.name)) out.push(o); });
+  return out;
+};
+const meshes = (root: THREE.Object3D): THREE.Mesh[] => {
+  const out: THREE.Mesh[] = [];
+  root.traverse((o) => { if (o instanceof THREE.Mesh) out.push(o); });
+  return out;
+};
+/** Every vertex under an object, in the frame of another */
+function vertices(root: THREE.Object3D, frame: THREE.Object3D): THREE.Vector3[] {
+  root.updateWorldMatrix(true, true);
+  frame.updateWorldMatrix(true, false);
+  const into = frame.matrixWorld.clone().invert();
+  return meshes(root).flatMap((m) => {
+    const p = m.geometry.getAttribute("position");
+    return Array.from({ length: p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld).applyMatrix4(into));
+  });
+}
+const colorOf = (o: THREE.Object3D): string => `#${((o as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHexString()}`;
+
+describe("NetModel", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("puts each tile on its folded corners at 1 and flat at 0", () => {
+    const model = new NetModel(mixedUnrouted);
+    for (const t of [0, 1]) {
+      model.setFold(t);
+      mixedUnrouted.faces.forEach((f, i) => f.flat.forEach((p, k) => {
+        const at = new THREE.Vector3(p[0], p[1], 0).applyMatrix4(model.tile(i).matrix);
+        const want = t === 1 ? f.folded[k]! : [p[0], p[1], 0];
+        expect(at.distanceTo(new THREE.Vector3(want[0], want[1], want[2]))).toBeLessThan(1e-6);
+      }));
+    }
+  });
+
+  it("keeps two tiles in a valley from cutting into each other", () => {
+    const model = new NetModel(mixedUnrouted);
+    model.setFold(1);
+    const [below, above] = [named(model, "tile")[2]!, named(model, "tile")[3]!];
+    const edge = Math.max(...vertices(below, model.tile(2)).map((v) => v.x));
+    expect(Math.min(...vertices(above, model.tile(2)).map((v) => v.x))).toBeGreaterThan(edge - 1e-6);
+  });
+
+  it("has no cables or connectors before routing", () => {
+    const model = new NetModel(mixedUnrouted);
+    for (const name of ["cable", /male/]) expect(named(model, name)).toHaveLength(0);
+    expect(named(model, "part")).toHaveLength(3);
+  });
+
+  it("lays each cable on its tile in its net's colour, with bare ends", () => {
+    const model = new NetModel(mixedRouted);
+    const cables = named(model, "cable");
+    expect(cables.map((c) => colorOf(c.children[0]!))).toEqual(["#16a34a", "#9333ea"]);
+    expect(cables.every((c) => c.parent === model.tile(0))).toBe(true);
+    const heights = vertices(cables[0]!, model.tile(0)).map((v) => v.z);
+    expect(Math.min(...heights)).toBeCloseTo(-1.57, 1);
+    expect(Math.max(...heights)).toBeCloseTo(1.5 + 1.57, 1);
+  });
+
+  it("can leave the cables out", () => {
+    expect(named(new NetModel(mixedRouted, { cables: false }), "cable")).toHaveLength(0);
+  });
+
+  it("mates every used connector face to face when folded", () => {
+    const scene = routedScene("tetra");
+    const model = new NetModel(scene);
+    model.setFold(1);
+    const used = scene.result!.pogoConnectors.filter((c) => c.used);
+    expect(named(model, /male/)).toHaveLength(2 * used.length);
+    for (const c of used) {
+      const [male, female] = [named(model, `male-${c.id}`)[0]!, named(model, `female-${c.id}`)[0]!];
+      const padTile = model.tile(c.female.face);
+      expect(male.parent === model.tile(c.male.face)).toBe(true);
+      expect(Math.max(...vertices(male, padTile).map((v) => v.z))).toBeCloseTo(-c.standoff, 1);
+      expect(Math.min(...vertices(female, padTile).map((v) => v.z))).toBeCloseTo(-c.standoff, 1);
+    }
+  });
+
+  it("shows and hides a layer", () => {
+    const model = new NetModel(routedScene("cube"));
+    model.setLayers({ cables: false });
+    expect(named(model, "cable").every((o) => !o.visible)).toBe(true);
+    expect(named(model, "part").every((o) => o.visible)).toBe(true);
+    model.setLayers({ cables: true, parts: false, connectors: false });
+    expect(named(model, "cable").every((o) => o.visible)).toBe(true);
+    expect([...named(model, "part"), ...named(model, /male/)].some((o) => o.visible)).toBe(false);
+  });
+
+  it("draws a plain body for an unknown part and the fab model once it is loaded", async () => {
+    const lit = (scene: NetScene): number => meshes(named(new NetModel(scene), "body")[1]!).length;
+    const scene = routedScene("tetra");
+    expect(lit(scene)).toBe(1);
+    vi.stubGlobal("fetch", async () => ({ ok: true, json: async () => JSON.parse(readFileSync("public/models/LED_1206.json", "utf8")) }));
+    await loadPartModels(["LED_1206"]);
+    expect(lit(scene)).toBe(4);
+  });
+
+  it("gives a sphere that holds the net at any fold", () => {
+    const model = new NetModel(routedScene("cube"));
+    expect(model.bounds(0).radius).toBeGreaterThan(model.bounds(1).radius * 1.5);
+    expect(model.bounds(1).radius).toBeCloseTo((70 * Math.sqrt(3)) / 2, 0);
+  });
+
+  it("frees every geometry and material", () => {
+    const model = new NetModel(routedScene("tetra"));
+    const owned = new Set<THREE.BufferGeometry | THREE.Material>();
+    model.group.traverse((o) => {
+      const { geometry, material } = o as THREE.Mesh;
+      if (geometry) owned.add(geometry);
+      if (material) owned.add(material as THREE.Material);
+    });
+    const freed = new Set<unknown>();
+    for (const thing of owned) (thing as THREE.BufferGeometry).addEventListener("dispose", () => freed.add(thing));
+    model.dispose();
+    expect(freed.size).toBe(owned.size);
+  });
+});

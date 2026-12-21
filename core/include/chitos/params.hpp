@@ -1,7 +1,7 @@
 #ifndef CHITOS_PARAMS_HPP
 #define CHITOS_PARAMS_HPP
 
-#include <array>
+#include <vector>
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -29,7 +29,7 @@ struct params {
     double milpGap{0.05};        // relative optimality gap accepted
 
     // magnetic pogo connectors: EDAC MPM (male) / MPF (female) VB0 series, from the part drawings
-    std::array<int, 6> pogoPins{2, 2, 2, 2, 2, 2};  // pins per connector on each joint (seams, then hinges), 2 to 5; later joints take the last
+    std::vector<int> pogoPins{2};  // pins per connector on each joint (seams, then hinges), 2 to 5; later joints take the last
     double pogoPitch{2.50};
     double pogoHousingEnd{8.2};            // pin row end to flange end: MPM length (pins - 1) * 2.5 + 16.4
     double pogoHousingWidth{7.9};          // MPM flange

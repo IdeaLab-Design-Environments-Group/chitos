@@ -1,3 +1,4 @@
+#include "chitos/mesh.hpp"
 #include "chitos/net.hpp"
 
 #include <algorithm>
@@ -13,11 +14,6 @@
 namespace chitos {
 
 namespace {
-
-struct mesh {
-    std::vector<vec3> vertices;
-    std::vector<std::vector<int>> faces;  // vertex indices, CCW seen from outside
-};
 
 [[noreturn]] void fail(const std::string& path, int line, const std::string& what)
 {
@@ -161,10 +157,9 @@ double fold_angle_of(const face& child, const face& parent)
 
 }  // namespace
 
-net load_obj_net(const std::string& path, double scale)
+net unfold(const mesh& m)
 {
-    if (!(scale > 0)) throw std::runtime_error{"scale must be positive"};
-    const mesh m = read_obj(path, scale);
+    const std::string path = "mesh";
     double extent = 0;
     for (const vec3& p : m.vertices) extent = std::max(extent, (p - m.vertices.front()).norm());
     const double tol = 1e-7 * extent;
@@ -263,6 +258,24 @@ net load_obj_net(const std::string& path, double scale)
     std::stable_sort(out.fold_order.begin(), out.fold_order.end(),
                      [&](int x, int y) { return depth[order[x]] > depth[order[y]]; });
     return out;
+}
+
+net load_obj_net(const std::string& path, double scale)
+{
+    if (!(scale > 0)) throw std::runtime_error{"scale must be positive"};
+    return unfold(read_obj(path, scale));
+}
+
+tile_net make_tiles(const mesh& m, const tile_options& o)
+{
+    mesh scaled = m;
+    double longest = 0;
+    for (const std::vector<int>& f : m.faces)
+        for (std::size_t k = 0; k < f.size(); ++k)
+            longest = std::max(longest, (m.vertices[f[(k + 1) % f.size()]] - m.vertices[f[k]]).norm());
+    if (!(longest > 0)) throw std::runtime_error{"mesh has no edges"};
+    for (vec3& v : scaled.vertices) v *= o.longest_edge / longest;
+    return {unfold(scaled), {}};
 }
 
 }  // namespace chitos

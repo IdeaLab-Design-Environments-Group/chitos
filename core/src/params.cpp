@@ -68,6 +68,7 @@ void from_json(const nlohmann::json& j, params& p)
     each_field(j, p, [](const nlohmann::json& in, const char* key, auto& v) {
         if (in.contains(key)) in.at(key).get_to(v);
     });
+    if (p.pogoPins.empty()) throw std::invalid_argument("pogoPins must not be empty");
     for (const int n : p.pogoPins)
         if (n < 2 || n > 5) throw std::invalid_argument("pogoPins must be 2 to 5 per joint");
     if (p.cableAwg != cable_awg) throw std::invalid_argument("cableAwg must be 22");

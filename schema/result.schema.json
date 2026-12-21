@@ -2,126 +2,260 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "chitos/result.schema.json",
   "title": "chitos route result",
-  "description": "Output of `route`. Lengths in mm, angles in rad. 2D points are flat-net coordinates; map a face's point to the folded pose with faces[f].rotation * [x, y, 0] + faces[f].offset.",
+  "description": "Output of the router. Lengths in mm, angles in rad. 2D points are flat-net coordinates; map a face's point to the folded pose with faces[f].rotation * [x, y, 0] + faces[f].offset.",
   "type": "object",
-  "required": ["version", "params", "faces", "field", "lanes", "holes", "hingeSlots", "pogoPairs", "pogoConnectors", "components", "nets", "threading", "verification", "stats"],
+  "required": [
+    "version",
+    "params",
+    "faces",
+    "joints",
+    "holes",
+    "pogoPairs",
+    "pogoConnectors",
+    "components",
+    "nets",
+    "threading",
+    "verification",
+    "stats"
+  ],
   "additionalProperties": false,
   "definitions": {
-    "vec2": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
-    "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+    "vec2": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
     "mat3": {
       "description": "Row-major 3x3",
-      "type": "array", "items": { "$ref": "#/definitions/vec3" }, "minItems": 3, "maxItems": 3
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/vec3"
+      },
+      "minItems": 3,
+      "maxItems": 3
     },
-    "netName": { "type": "string", "enum": ["PWR", "GND"] },
-    "netOrNull": { "oneOf": [{ "$ref": "#/definitions/netName" }, { "type": "null" }] },
-    "side": { "type": "string", "enum": ["top", "bottom"] },
+    "netName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "netOrNull": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/netName"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "side": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom"
+      ]
+    },
     "anchor": {
       "description": "A point on one face",
       "type": "object",
-      "required": ["face", "pos"],
+      "required": [
+        "face",
+        "pos"
+      ],
       "additionalProperties": false,
       "properties": {
-        "face": { "type": "integer", "minimum": 0 },
-        "pos": { "$ref": "#/definitions/vec2" }
+        "face": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pos": {
+          "$ref": "#/definitions/vec2"
+        }
       }
     },
     "housing": {
       "description": "One side of a connector, centred on its pin row",
       "type": "object",
-      "required": ["face", "pos", "dir"],
+      "required": [
+        "face",
+        "pos",
+        "dir"
+      ],
       "additionalProperties": false,
       "properties": {
-        "face": { "type": "integer", "minimum": 0 },
-        "pos": { "$ref": "#/definitions/vec2" },
-        "dir": { "description": "Unit, along the pin row", "$ref": "#/definitions/vec2" }
+        "face": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pos": {
+          "$ref": "#/definitions/vec2"
+        },
+        "dir": {
+          "description": "Unit, along the pin row",
+          "$ref": "#/definitions/vec2"
+        }
       }
     }
   },
   "properties": {
-    "version": { "const": 1 },
+    "version": {
+      "const": 2
+    },
     "params": {
       "description": "The chitos::params used, every key",
       "type": "object",
-      "required": ["L", "wPogo", "wirePitch", "pogoPitch", "pogoPins", "cableAwg", "cableDiameter", "holeDiameter"],
-      "additionalProperties": { "oneOf": [{ "type": "number" }, { "type": "array", "items": { "type": "integer" } }] }
+      "required": [
+        "wPogo",
+        "wirePitch",
+        "pogoPitch",
+        "pogoPins",
+        "cableAwg",
+        "cableDiameter",
+        "holeDiameter"
+      ],
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
     },
     "faces": {
       "type": "array",
-      "description": "Polygon faces of the unfolded mesh, the root first. A face's pose at fold fraction t is its parent's pose composed with a rotation about its own hinge line a->b (flat coordinates, z = 0) by t * foldAngle; the root stays flat",
+      "description": "Tiles, simple polygons. A tile's pose at fold fraction t is its parent's pose composed with a rotation about its own hinge line a->b (flat coordinates, z = 0) by t * foldAngle. Sheet 0's root stays flat; the root of any other sheet moves from the flat plane (t = 0) to rotation/offset (t = 1)",
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["id", "role", "flat", "folded", "rotation", "offset", "sides", "hinge"],
+        "required": [
+          "id",
+          "sheet",
+          "parent",
+          "flat",
+          "folded",
+          "rotation",
+          "offset",
+          "sides",
+          "hinge"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "integer", "minimum": 0 },
-          "role": { "type": "string", "enum": ["centre", "flap"] },
-          "parent": { "description": "Face this one hangs from in the unfolding tree; -1 for the root. Absent in older results: flaps hang from face 0", "type": "integer", "minimum": -1 },
-          "flat": { "type": "array", "items": { "$ref": "#/definitions/vec2" }, "minItems": 3 },
-          "folded": { "type": "array", "items": { "$ref": "#/definitions/vec3" }, "minItems": 3 },
-          "rotation": { "$ref": "#/definitions/mat3" },
-          "offset": { "$ref": "#/definitions/vec3" },
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parent": {
+            "description": "Tile this one hangs from in its sheet's unfolding tree; -1 for a root",
+            "type": "integer",
+            "minimum": -1
+          },
+          "flat": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/vec2"
+            },
+            "minItems": 3
+          },
+          "folded": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/vec3"
+            },
+            "minItems": 3
+          },
+          "rotation": {
+            "$ref": "#/definitions/mat3"
+          },
+          "offset": {
+            "$ref": "#/definitions/vec3"
+          },
           "sides": {
-            "description": "Side k runs from corner k to corner k+1",
-            "type": "array", "minItems": 3,
+            "description": "Side k runs from corner k to corner k+1. Partners are -1 on a boundary side",
+            "type": "array",
+            "minItems": 3,
             "items": {
               "type": "object",
-              "required": ["kind", "partnerFace", "partnerSide"],
+              "required": [
+                "kind",
+                "partnerFace",
+                "partnerSide"
+              ],
               "additionalProperties": false,
               "properties": {
-                "kind": { "type": "string", "enum": ["hinge", "seam"] },
-                "partnerFace": { "type": "integer", "minimum": 0 },
-                "partnerSide": { "type": "integer", "minimum": 0 }
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "hinge",
+                    "seam",
+                    "boundary"
+                  ]
+                },
+                "partnerFace": {
+                  "type": "integer",
+                  "minimum": -1
+                },
+                "partnerSide": {
+                  "type": "integer",
+                  "minimum": -1
+                }
               }
             }
           },
           "hinge": {
             "description": "Non-root faces: the side shared with the parent. Fold = rotate about the line a->b by t * foldAngle, t in [0, 1], then apply the parent's pose",
             "oneOf": [
-              { "type": "null" },
+              {
+                "type": "null"
+              },
               {
                 "type": "object",
-                "required": ["side", "a", "b", "foldAngle"],
+                "required": [
+                  "side",
+                  "a",
+                  "b",
+                  "foldAngle"
+                ],
                 "additionalProperties": false,
                 "properties": {
-                  "side": { "type": "integer", "minimum": 0 },
-                  "a": { "$ref": "#/definitions/vec2" },
-                  "b": { "$ref": "#/definitions/vec2" },
-                  "foldAngle": { "type": "number" }
+                  "side": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "a": {
+                    "$ref": "#/definitions/vec2"
+                  },
+                  "b": {
+                    "$ref": "#/definitions/vec2"
+                  },
+                  "foldAngle": {
+                    "type": "number"
+                  }
                 }
               }
             ]
+          },
+          "sheet": {
+            "description": "Connected flat piece this tile belongs to",
+            "type": "integer",
+            "minimum": 0
           }
-        }
-      }
-    },
-    "field": {
-      "description": "Cross field samples from older results; now always empty. dirs are the two unit directions; the other two are their negatives",
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["face", "pos", "dirs"],
-        "additionalProperties": false,
-        "properties": {
-          "face": { "type": "integer", "minimum": 0 },
-          "pos": { "$ref": "#/definitions/vec2" },
-          "dirs": { "type": "array", "items": { "$ref": "#/definitions/vec2" }, "minItems": 2, "maxItems": 2 }
-        }
-      }
-    },
-    "lanes": {
-      "description": "Field isolines from older results; now always empty. family 0 or 1 is the field direction the lane follows",
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["face", "family", "value", "points"],
-        "additionalProperties": false,
-        "properties": {
-          "face": { "type": "integer", "minimum": 0 },
-          "family": { "type": "integer", "enum": [0, 1] },
-          "value": { "type": "integer" },
-          "points": { "type": "array", "items": { "$ref": "#/definitions/vec2" }, "minItems": 2 }
         }
       }
     },
@@ -130,29 +264,32 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "face", "pos", "net", "through"],
+        "required": [
+          "id",
+          "face",
+          "pos",
+          "net",
+          "through"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "integer", "minimum": 0 },
-          "face": { "type": "integer", "minimum": 0 },
-          "pos": { "$ref": "#/definitions/vec2" },
-          "net": { "$ref": "#/definitions/netOrNull" },
-          "through": { "type": "boolean" }
-        }
-      }
-    },
-    "hingeSlots": {
-      "description": "Hinge crossings from older results; now always empty",
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["id", "flap", "pos", "net"],
-        "additionalProperties": false,
-        "properties": {
-          "id": { "type": "integer", "minimum": 0 },
-          "flap": { "type": "integer", "minimum": 1 },
-          "pos": { "$ref": "#/definitions/vec2" },
-          "net": { "$ref": "#/definitions/netOrNull" }
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "face": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pos": {
+            "$ref": "#/definitions/vec2"
+          },
+          "net": {
+            "$ref": "#/definitions/netOrNull"
+          },
+          "through": {
+            "type": "boolean"
+          }
         }
       }
     },
@@ -161,20 +298,62 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "seam", "connector", "index", "pin", "pad", "pos3d", "base3d", "riser", "axisAngle", "net"],
+        "required": [
+          "id",
+          "joint",
+          "connector",
+          "index",
+          "pin",
+          "pad",
+          "pos3d",
+          "base3d",
+          "riser",
+          "axisAngle",
+          "net"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "integer", "minimum": 0 },
-          "seam": { "type": "integer", "minimum": 0 },
-          "connector": { "type": "integer", "minimum": 0 },
-          "index": { "description": "Pin position in its connector", "type": "integer", "minimum": 0 },
-          "pin": { "$ref": "#/definitions/anchor" },
-          "pad": { "$ref": "#/definitions/anchor" },
-          "pos3d": { "$ref": "#/definitions/vec3" },
-          "base3d": { "description": "Pin root on the male housing face, folded", "$ref": "#/definitions/vec3" },
-          "riser": { "description": "Pin root height above the pin tile, on its inner side, mm", "type": "number" },
-          "axisAngle": { "description": "Closing motion angle off the pin axis", "type": "number" },
-          "net": { "$ref": "#/definitions/netOrNull" }
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "joint": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "connector": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "index": {
+            "description": "Pin position in its connector",
+            "type": "integer",
+            "minimum": 0
+          },
+          "pin": {
+            "$ref": "#/definitions/anchor"
+          },
+          "pad": {
+            "$ref": "#/definitions/anchor"
+          },
+          "pos3d": {
+            "$ref": "#/definitions/vec3"
+          },
+          "base3d": {
+            "description": "Pin root on the male housing face, folded",
+            "$ref": "#/definitions/vec3"
+          },
+          "riser": {
+            "description": "Pin root height above the pin tile, on its inner side, mm",
+            "type": "number"
+          },
+          "axisAngle": {
+            "description": "Closing motion angle off the pin axis",
+            "type": "number"
+          },
+          "net": {
+            "$ref": "#/definitions/netOrNull"
+          }
         }
       }
     },
@@ -183,26 +362,97 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "seam", "pins", "male", "female", "length", "width", "femaleLength", "femaleWidth", "maleHeight", "femaleHeight", "magnetDiameter", "magnetOffset", "standoff", "pairs", "pinNets", "used"],
+        "required": [
+          "id",
+          "joint",
+          "pins",
+          "male",
+          "female",
+          "length",
+          "width",
+          "femaleLength",
+          "femaleWidth",
+          "maleHeight",
+          "femaleHeight",
+          "magnetDiameter",
+          "magnetOffset",
+          "standoff",
+          "pairs",
+          "pinNets",
+          "used"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "integer", "minimum": 0 },
-          "seam": { "type": "integer", "minimum": 0 },
-          "pins": { "type": "integer", "minimum": 2, "maximum": 5 },
-          "male": { "$ref": "#/definitions/housing" },
-          "female": { "$ref": "#/definitions/housing" },
-          "length": { "description": "Male (EDAC MPM) flange length, mm", "type": "number" },
-          "width": { "description": "Male flange width, mm", "type": "number" },
-          "femaleLength": { "description": "Female (EDAC MPF) flange length, mm", "type": "number" },
-          "femaleWidth": { "type": "number" },
-          "maleHeight": { "description": "Male seat to mating face, mm", "type": "number" },
-          "femaleHeight": { "description": "Female seat to mating face, mm", "type": "number" },
-          "magnetDiameter": { "type": "number" },
-          "magnetOffset": { "description": "Housing centre to each magnet centre, along the pin row, mm", "type": "number" },
-          "standoff": { "description": "Pad tile surface to the mating face: female height plus any spacer, mm", "type": "number" },
-          "pairs": { "description": "pogoPairs ids in pin order", "type": "array", "items": { "type": "integer", "minimum": 0 } },
-          "pinNets": { "type": "array", "items": { "$ref": "#/definitions/netOrNull" } },
-          "used": { "type": "boolean" }
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "joint": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pins": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 5
+          },
+          "male": {
+            "$ref": "#/definitions/housing"
+          },
+          "female": {
+            "$ref": "#/definitions/housing"
+          },
+          "length": {
+            "description": "Male (EDAC MPM) flange length, mm",
+            "type": "number"
+          },
+          "width": {
+            "description": "Male flange width, mm",
+            "type": "number"
+          },
+          "femaleLength": {
+            "description": "Female (EDAC MPF) flange length, mm",
+            "type": "number"
+          },
+          "femaleWidth": {
+            "type": "number"
+          },
+          "maleHeight": {
+            "description": "Male seat to mating face, mm",
+            "type": "number"
+          },
+          "femaleHeight": {
+            "description": "Female seat to mating face, mm",
+            "type": "number"
+          },
+          "magnetDiameter": {
+            "type": "number"
+          },
+          "magnetOffset": {
+            "description": "Housing centre to each magnet centre, along the pin row, mm",
+            "type": "number"
+          },
+          "standoff": {
+            "description": "Pad tile surface to the mating face: female height plus any spacer, mm",
+            "type": "number"
+          },
+          "pairs": {
+            "description": "pogoPairs ids in pin order",
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "pinNets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/netOrNull"
+            }
+          },
+          "used": {
+            "type": "boolean"
+          }
         }
       }
     },
@@ -210,27 +460,90 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "kind", "face", "pos", "footprint", "axis", "body", "pads"],
+        "required": [
+          "id",
+          "face",
+          "pos",
+          "footprint",
+          "axis",
+          "body",
+          "pads"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "string" },
-          "kind": { "type": "string", "enum": ["led", "battery"] },
-          "face": { "type": "integer", "minimum": 0 },
-          "pos": { "$ref": "#/definitions/vec2" },
-          "footprint": { "description": "fab library footprint name", "type": "string" },
-          "axis": { "$ref": "#/definitions/vec2" },
-          "body": { "description": "courtyard size along and across axis, mm", "$ref": "#/definitions/vec2" },
+          "id": {
+            "description": "The design's part id",
+            "type": "string"
+          },
+          "face": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pos": {
+            "$ref": "#/definitions/vec2"
+          },
+          "footprint": {
+            "description": "fab library footprint name",
+            "type": "string"
+          },
+          "axis": {
+            "$ref": "#/definitions/vec2"
+          },
+          "body": {
+            "description": "Extent along and across axis, mm",
+            "$ref": "#/definitions/vec2"
+          },
           "pads": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["net", "pos", "size", "round"],
+              "required": [
+                "name",
+                "net",
+                "pos",
+                "size",
+                "round",
+                "side"
+              ],
               "additionalProperties": false,
               "properties": {
-                "net": { "$ref": "#/definitions/netName" },
-                "pos": { "$ref": "#/definitions/vec2" },
-                "size": { "$ref": "#/definitions/vec2" },
-                "round": { "description": "circle pad, diameter size[0]", "type": "boolean" }
+                "net": {
+                  "$ref": "#/definitions/netOrNull"
+                },
+                "pos": {
+                  "$ref": "#/definitions/vec2"
+                },
+                "size": {
+                  "$ref": "#/definitions/vec2"
+                },
+                "round": {
+                  "description": "circle pad, diameter size[0]",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "side": {
+                  "description": "Side a cable is soldered from",
+                  "$ref": "#/definitions/side"
+                }
+              }
+            }
+          },
+          "cell": {
+            "description": "Coin cell the part holds, drawn and kept clear by the router",
+            "type": "object",
+            "required": [
+              "pos",
+              "radius"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "pos": {
+                "$ref": "#/definitions/vec2"
+              },
+              "radius": {
+                "type": "number"
               }
             }
           }
@@ -242,30 +555,69 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["net", "cables"],
+        "required": [
+          "net",
+          "cables"
+        ],
         "additionalProperties": false,
         "properties": {
-          "net": { "$ref": "#/definitions/netName" },
+          "net": {
+            "$ref": "#/definitions/netName"
+          },
           "cables": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["length", "steps"],
+              "required": [
+                "length",
+                "steps"
+              ],
               "additionalProperties": false,
               "properties": {
-                "length": { "type": "number" },
+                "length": {
+                  "type": "number"
+                },
                 "steps": {
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "required": ["action", "label", "at", "side", "length"],
+                    "required": [
+                      "action",
+                      "label",
+                      "at",
+                      "side",
+                      "length"
+                    ],
                     "additionalProperties": false,
                     "properties": {
-                      "action": { "type": "string", "enum": ["solder", "lay", "pass", "end"] },
-                      "label": { "type": "string" },
-                      "at": { "$ref": "#/definitions/anchor" },
-                      "side": { "oneOf": [{ "$ref": "#/definitions/side" }, { "type": "null" }] },
-                      "length": { "type": "number" }
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "solder",
+                          "lay",
+                          "pass",
+                          "end"
+                        ]
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "$ref": "#/definitions/anchor"
+                      },
+                      "side": {
+                        "oneOf": [
+                          {
+                            "$ref": "#/definitions/side"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "length": {
+                        "type": "number"
+                      }
                     }
                   }
                 }
@@ -279,27 +631,69 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["name", "length", "holePaths", "segments"],
+        "required": [
+          "name",
+          "length",
+          "holePaths",
+          "segments"
+        ],
         "additionalProperties": false,
         "properties": {
-          "name": { "$ref": "#/definitions/netName" },
-          "length": { "description": "Sum of run lengths, mm", "type": "number" },
+          "name": {
+            "$ref": "#/definitions/netName"
+          },
+          "length": {
+            "description": "Sum of run lengths, mm",
+            "type": "number"
+          },
           "holePaths": {
             "description": "The net's tree as chains between pads and branch points, each the hole ids in stitch order",
             "type": "array",
-            "items": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
           },
           "segments": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["kind", "side", "a", "b"],
+              "required": [
+                "kind",
+                "side",
+                "a",
+                "b"
+              ],
               "additionalProperties": false,
               "properties": {
-                "kind": { "type": "string", "enum": ["run", "through", "hinge", "pogo", "pad", "inside"] },
-                "side": { "oneOf": [{ "$ref": "#/definitions/side" }, { "type": "null" }] },
-                "a": { "$ref": "#/definitions/anchor" },
-                "b": { "$ref": "#/definitions/anchor" }
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "run",
+                    "through",
+                    "pogo",
+                    "pad"
+                  ]
+                },
+                "side": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/definitions/side"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "a": {
+                  "$ref": "#/definitions/anchor"
+                },
+                "b": {
+                  "$ref": "#/definitions/anchor"
+                }
               }
             }
           }
@@ -308,36 +702,148 @@
     },
     "verification": {
       "type": "object",
-      "required": ["ok", "nets", "shorts", "messages"],
+      "required": [
+        "ok",
+        "nets",
+        "shorts",
+        "messages"
+      ],
       "additionalProperties": false,
       "properties": {
-        "ok": { "type": "boolean" },
+        "ok": {
+          "type": "boolean"
+        },
         "nets": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["name", "terminals", "reached", "connected"],
+            "required": [
+              "name",
+              "terminals",
+              "reached",
+              "connected"
+            ],
             "additionalProperties": false,
             "properties": {
-              "name": { "$ref": "#/definitions/netName" },
-              "terminals": { "type": "integer" },
-              "reached": { "type": "integer" },
-              "connected": { "type": "boolean" }
+              "name": {
+                "$ref": "#/definitions/netName"
+              },
+              "terminals": {
+                "type": "integer"
+              },
+              "reached": {
+                "type": "integer"
+              },
+              "connected": {
+                "type": "boolean"
+              }
             }
           }
         },
-        "shorts": { "type": "array", "items": { "type": "string" } },
-        "messages": { "type": "array", "items": { "type": "string" } }
+        "shorts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "stats": {
       "type": "object",
-      "required": ["iterations", "notes"],
+      "required": [
+        "seconds",
+        "gap",
+        "objective",
+        "notes"
+      ],
       "additionalProperties": false,
       "properties": {
-        "iterations": { "type": "integer" },
-        "fieldMethod": { "type": "string", "enum": ["integrated", "lattice-fallback"] },
-        "notes": { "type": "array", "items": { "type": "string" } }
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "gap": {
+          "description": "Relative optimality gap reached, null if none",
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "objective": {
+          "type": "number"
+        }
+      }
+    },
+    "joints": {
+      "description": "Every pair of tiles that meet: the seams, then the hinges. pogoConnectors[].joint and params.pogoPins index this list",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "faceA",
+          "sideA",
+          "faceB",
+          "sideB",
+          "hinge",
+          "length",
+          "dihedral",
+          "maxPins"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "faceA": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sideA": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "faceB": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sideB": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hinge": {
+            "type": "boolean"
+          },
+          "length": {
+            "type": "number"
+          },
+          "dihedral": {
+            "description": "Inside angle when folded, rad",
+            "type": "number"
+          },
+          "maxPins": {
+            "description": "Largest connector that fits this joint, 0 if none does",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          }
+        }
       }
     }
   }

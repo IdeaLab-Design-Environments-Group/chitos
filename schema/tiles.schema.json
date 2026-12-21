@@ -1,0 +1,292 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "chitos/tiles.schema.json",
+  "title": "chitos tiles",
+  "description": "Tiles made from a mesh, before any part is placed. faces and joints are as in result.schema.json.",
+  "type": "object",
+  "required": [
+    "version",
+    "faces",
+    "joints",
+    "notes"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "vec2": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "mat3": {
+      "description": "Row-major 3x3",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/vec3"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "netName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "netOrNull": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/netName"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "side": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom"
+      ]
+    },
+    "anchor": {
+      "description": "A point on one face",
+      "type": "object",
+      "required": [
+        "face",
+        "pos"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "face": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pos": {
+          "$ref": "#/definitions/vec2"
+        }
+      }
+    },
+    "housing": {
+      "description": "One side of a connector, centred on its pin row",
+      "type": "object",
+      "required": [
+        "face",
+        "pos",
+        "dir"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "face": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pos": {
+          "$ref": "#/definitions/vec2"
+        },
+        "dir": {
+          "description": "Unit, along the pin row",
+          "$ref": "#/definitions/vec2"
+        }
+      }
+    }
+  },
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "faces": {
+      "type": "array",
+      "description": "Tiles, simple polygons. A tile's pose at fold fraction t is its parent's pose composed with a rotation about its own hinge line a->b (flat coordinates, z = 0) by t * foldAngle. Sheet 0's root stays flat; the root of any other sheet moves from the flat plane (t = 0) to rotation/offset (t = 1)",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "sheet",
+          "parent",
+          "flat",
+          "folded",
+          "rotation",
+          "offset",
+          "sides",
+          "hinge"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parent": {
+            "description": "Tile this one hangs from in its sheet's unfolding tree; -1 for a root",
+            "type": "integer",
+            "minimum": -1
+          },
+          "flat": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/vec2"
+            },
+            "minItems": 3
+          },
+          "folded": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/vec3"
+            },
+            "minItems": 3
+          },
+          "rotation": {
+            "$ref": "#/definitions/mat3"
+          },
+          "offset": {
+            "$ref": "#/definitions/vec3"
+          },
+          "sides": {
+            "description": "Side k runs from corner k to corner k+1. Partners are -1 on a boundary side",
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "partnerFace",
+                "partnerSide"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "hinge",
+                    "seam",
+                    "boundary"
+                  ]
+                },
+                "partnerFace": {
+                  "type": "integer",
+                  "minimum": -1
+                },
+                "partnerSide": {
+                  "type": "integer",
+                  "minimum": -1
+                }
+              }
+            }
+          },
+          "hinge": {
+            "description": "Non-root faces: the side shared with the parent. Fold = rotate about the line a->b by t * foldAngle, t in [0, 1], then apply the parent's pose",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "side",
+                  "a",
+                  "b",
+                  "foldAngle"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "side": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "a": {
+                    "$ref": "#/definitions/vec2"
+                  },
+                  "b": {
+                    "$ref": "#/definitions/vec2"
+                  },
+                  "foldAngle": {
+                    "type": "number"
+                  }
+                }
+              }
+            ]
+          },
+          "sheet": {
+            "description": "Connected flat piece this tile belongs to",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "joints": {
+      "description": "Every pair of tiles that meet: the seams, then the hinges. pogoConnectors[].joint and params.pogoPins index this list",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "faceA",
+          "sideA",
+          "faceB",
+          "sideB",
+          "hinge",
+          "length",
+          "dihedral",
+          "maxPins"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "faceA": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sideA": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "faceB": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sideB": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hinge": {
+            "type": "boolean"
+          },
+          "length": {
+            "type": "number"
+          },
+          "dihedral": {
+            "description": "Inside angle when folded, rad",
+            "type": "number"
+          },
+          "maxPins": {
+            "description": "Largest connector that fits this joint, 0 if none does",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

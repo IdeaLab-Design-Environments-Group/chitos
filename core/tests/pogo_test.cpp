@@ -199,7 +199,7 @@ TEST(PogoParams, PinCountsRoundTripAndRejectOutOfRange)
     EXPECT_EQ(j.get<chitos::params>().pogoPins, p.pogoPins);
     EXPECT_THROW((nlohmann::json{{"pogoPins", {2, 6, 3, 2, 2, 2}}}.get<chitos::params>()), std::invalid_argument);
     EXPECT_THROW((nlohmann::json{{"pogoPins", {1, 2, 3, 2, 2, 2}}}.get<chitos::params>()), std::invalid_argument);
-    EXPECT_THROW((nlohmann::json{{"pogoPins", {2, 2, 2}}}.get<chitos::params>()), std::exception);
+    EXPECT_THROW((nlohmann::json{{"pogoPins", nlohmann::json::array()}}.get<chitos::params>()), std::invalid_argument);
 }
 
 }  // namespace

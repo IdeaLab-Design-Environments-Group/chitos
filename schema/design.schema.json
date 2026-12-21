@@ -1,0 +1,186 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "chitos/design.schema.json",
+  "title": "chitos design",
+  "description": "A saved project and the router's input. Lengths in mm. Part positions are flat-net coordinates of the tiles made from mesh, longestEdge and maxTiles.",
+  "type": "object",
+  "required": [
+    "version",
+    "name",
+    "mesh",
+    "longestEdge",
+    "maxTiles",
+    "parts",
+    "nets",
+    "pads",
+    "jointPins"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "vec2": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    }
+  },
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string"
+    },
+    "mesh": {
+      "description": "Source surface in file units, faces CCW seen from outside where the file says so",
+      "type": "object",
+      "required": [
+        "vertices",
+        "faces"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "vertices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/vec3"
+          },
+          "minItems": 3
+        },
+        "faces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "longestEdge": {
+      "description": "Longest tile side after scaling, mm",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "maxTiles": {
+      "description": "Denser meshes are simplified to at most this many tiles",
+      "type": "integer",
+      "minimum": 1
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "footprint",
+          "tile",
+          "pos",
+          "rot"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Unique, such as D1 or BT1",
+            "type": "string",
+            "minLength": 1
+          },
+          "footprint": {
+            "description": "fab library footprint name",
+            "type": "string",
+            "minLength": 1
+          },
+          "tile": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pos": {
+            "$ref": "#/definitions/vec2"
+          },
+          "rot": {
+            "description": "Degrees anticlockwise seen from the top side",
+            "type": "number"
+          }
+        }
+      }
+    },
+    "nets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "color"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "color": {
+            "description": "CSS hex colour",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "pads": {
+      "description": "Which net each connected pad is on. Pads left out are not connected",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "part",
+          "pad",
+          "net"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "description": "A parts[].id",
+            "type": "string"
+          },
+          "pad": {
+            "description": "Pad name in the footprint; every pad with that name is on the net",
+            "type": "string"
+          },
+          "net": {
+            "description": "A nets[].name",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "jointPins": {
+      "description": "Pins per connector for each joint, in the order of the tiles' joints; joints past the end get 2",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 5
+      }
+    },
+    "params": {
+      "description": "chitos::params overrides",
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    }
+  }
+}

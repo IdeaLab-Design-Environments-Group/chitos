@@ -7,19 +7,19 @@
 
 #include <Eigen/Core>
 
-// A closed polyhedron cut along some edges and laid flat: one tile per face, joined by hinges where the
-// unfolding tree keeps an edge and by seams where it cuts one.
+// A polyhedral surface cut along some edges and laid flat as one or more sheets: one tile per face, joined
+// by hinges where an unfolding tree keeps an edge and by seams where one is cut. Open edges are boundary.
 namespace chitos {
 
 using vec2 = Eigen::Vector2d;
 using vec3 = Eigen::Vector3d;
 
-enum class side_kind { hinge, seam };
+enum class side_kind { hinge, seam, boundary };
 
 // Side k of a face runs from corner k to corner k+1.
 struct face_side {
     side_kind kind{side_kind::hinge};
-    int partner_face{-1};
+    int partner_face{-1};  // -1 on a boundary side
     int partner_side{-1};  // runs the opposite way, so t along this side is 1-t along the partner
 };
 
@@ -28,8 +28,9 @@ enum class face_role { centre, flap };
 struct face {
     int id{};
     face_role role{face_role::centre};
-    int parent{-1};               // face this one hangs from in the unfolding tree; -1 for the root
-    std::vector<vec2> flat;       // convex, CCW seen from the top side
+    int parent{-1};               // face this one hangs from in the unfolding tree; -1 for a sheet's root
+    int sheet{};                  // connected flat piece this tile belongs to
+    std::vector<vec2> flat;       // simple polygon, CCW seen from the top side
     std::vector<vec3> folded;
     Eigen::Matrix3d rotation{Eigen::Matrix3d::Identity()};  // folded = rotation * (x, y, 0) + offset
     vec3 offset{vec3::Zero()};
@@ -59,7 +60,7 @@ struct hinge {
 };
 
 struct net {
-    std::vector<face> faces;  // faces[0] is the root, which stays flat
+    std::vector<face> faces;  // faces[0] is sheet 0's root, which stays flat
     std::vector<seam> seams;  // each seam once
     std::vector<hinge> hinges;
     std::vector<int> fold_order;  // non-root faces, each folding its whole subtree, leaves first
@@ -68,7 +69,7 @@ struct net {
     bool in_subtree(int f, int top) const;
 
     // The face whose fold brings faces a and b to their folded places relative to each other: the last fold
-    // on the tree path between them.
+    // on the tree path between them. -1 if they lie on different sheets, which are joined by hand.
     int closing_fold(int a, int b) const;
 };
 
@@ -76,8 +77,8 @@ struct net {
 // fold down, so the top side of every tile ends up outside.
 net make_tet_net(double edge_length);
 
-// OBJ mesh (v and f lines, faces CCW seen from outside) unfolded from its largest face along a breadth-first
-// tree. Throws std::runtime_error on a malformed or open mesh, or if two flat tiles overlap.
+// OBJ mesh (v and f lines, faces CCW seen from outside) unfolded with unfold(). Throws std::runtime_error on
+// a malformed mesh.
 net load_obj_net(const std::string& path, double scale = 1.0);
 
 }  // namespace chitos

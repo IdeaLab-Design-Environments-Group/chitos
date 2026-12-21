@@ -1,0 +1,45 @@
+/** A saved project, also the router's input. See schema/design.schema.json. mm and degrees. */
+import type { Vec2, Vec3 } from "./route-result.js";
+
+export interface PolyMesh {
+  vertices: readonly Vec3[];
+  faces: readonly (readonly number[])[];
+}
+
+export interface DesignPart {
+  /** Unique, such as D1 or BT1 */
+  id: string;
+  /** fab library footprint name */
+  footprint: string;
+  tile: number;
+  /** Flat-net coordinates */
+  pos: Vec2;
+  /** Degrees anticlockwise seen from the top side */
+  rot: number;
+}
+
+export interface DesignNet {
+  name: string;
+  color: string;
+}
+
+/** One pad on one net. Every pad with that name in the footprint is on it. */
+export interface DesignPad {
+  part: string;
+  pad: string;
+  net: string;
+}
+
+export interface Design {
+  version: 1;
+  name: string;
+  mesh: PolyMesh;
+  longestEdge: number;
+  maxTiles: number;
+  parts: readonly DesignPart[];
+  nets: readonly DesignNet[];
+  pads: readonly DesignPad[];
+  /** Pins per connector for each joint; joints past the end get 2 */
+  jointPins: readonly number[];
+  params?: Readonly<Record<string, number>>;
+}

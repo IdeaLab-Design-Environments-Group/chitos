@@ -13,3 +13,10 @@ ocaml/*.tmp.ts
 
 # scratch
 .scratch/
+
+# C++ core
+core/build*/
+public/core/
+
+# local
+.claude/

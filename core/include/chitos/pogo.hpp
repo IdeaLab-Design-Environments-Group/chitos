@@ -76,9 +76,14 @@ double pogo_housing_length(int pins, const params& p);
 double pogo_female_length(int pins, const params& p);
 
 // Up to params::pogoCandidatesPerJoint housings of params::pogoPins pins per joint, every pin inside a
-// closing interval, spaced by housing length plus params::pogoConnectorGap. A joint closes in the last fold
-// of net::fold_order on the tree path between its faces. Pins run along the pad tile's normal.
+// closing interval, spaced by housing length plus params::pogoConnectorGap, both housings whole on their tiles.
+// A joint closes in the last fold of net::fold_order on the tree path between its faces; one between two sheets
+// is closed by hand, straight along the pins. Pins run along the pad tile's normal.
 pogo_set pogo_candidates(const net& net, const params& p);
+
+// Pins of the largest connector, 5 down to 2, that fits the joint with no other housing about; 0 if none does.
+// Flat and inward joints take none.
+int max_pins(const net& net, const joint& j, const params& p);
 
 // Intervals of t in [0, 1] along joint side_a where a pin closes within params::pogoMaxAxisAngle of its axis.
 std::vector<std::pair<double, double>> closing_intervals(const net& net, const joint& j, const params& p);

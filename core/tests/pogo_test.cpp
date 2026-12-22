@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "chitos/pogo.hpp"
+#include "mesh_fixtures.hpp"
 
 namespace {
 
@@ -472,6 +473,231 @@ TEST(PogoCube, JointsPastTheListTakeTheLastPinCount)
     p.pogoPins = {2, 2, 2, 2, 2, 3};
     const auto set = chitos::pogo_candidates(cube(), p);
     for (const auto& c : set.connectors) EXPECT_EQ(c.pins, c.seam >= 5 ? 3 : 2) << "joint " << c.seam;
+}
+
+}  // namespace
+
+namespace {
+
+namespace fx = chitos::fixtures;
+
+chitos::mesh scaled(chitos::mesh m, double by)
+{
+    for (auto& v : m.vertices) v *= by;
+    return m;
+}
+
+// Prism over an outline given anticlockwise.
+chitos::mesh prism(const std::vector<vec2>& outline, double height)
+{
+    const int n = static_cast<int>(outline.size());
+    chitos::mesh m;
+    m.faces.resize(2);
+    for (const double z : {0.0, height})
+        for (const vec2& p : outline) m.vertices.emplace_back(p.x(), p.y(), z);
+    for (int k = 0; k < n; ++k) {
+        m.faces[0].push_back(n - 1 - k);
+        m.faces[1].push_back(n + k);
+        m.faces.push_back({k, (k + 1) % n, n + (k + 1) % n, n + k});
+    }
+    return m;
+}
+
+bool inside_ring(const std::vector<vec2>& ring, const vec2& p)
+{
+    bool in = false;
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        const vec2& a = ring[i];
+        const vec2& b = ring[(i + 1) % ring.size()];
+        if ((a.y() > p.y()) != (b.y() > p.y()) && p.x() < a.x() + (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y())) in = !in;
+    }
+    return in;
+}
+
+// Every point round and across the housing's footprint lies on its tile.
+void expect_on_tile(const chitos::face& f, const vec2& centre, const vec2& dir, double length, double width)
+{
+    const vec2 across{-dir.y(), dir.x()};
+    for (int i = -20; i <= 20; ++i)
+        for (int j = -4; j <= 4; ++j)
+            EXPECT_TRUE(inside_ring(f.flat, centre + dir * (i / 20.0 * (length / 2 - 1e-6)) + across * (j / 4.0 * (width / 2 - 1e-6))))
+                << "face " << f.id << " at " << i << " " << j;
+}
+
+void expect_housings_on_tiles(const chitos::net& net, const chitos::params& p)
+{
+    for (const auto& c : chitos::pogo_candidates(net, p).connectors) {
+        expect_on_tile(net.faces[c.pin_face], c.male_centre, c.male_dir, c.length, p.pogoHousingWidth);
+        expect_on_tile(net.faces[c.pad_face], c.female_centre, c.female_dir, c.female_length, p.pogoFemaleWidth);
+    }
+}
+
+TEST(PogoMaxPins, FallsWithTheJointLength)
+{
+    const chitos::params p;
+    int before = 5;
+    for (const double edge : {70.0, 55.0, 50.0, 45.0, 40.0, 35.0, 10.0}) {
+        const auto net = chitos::make_tet_net(edge);
+        const int pins = chitos::max_pins(net, chitos::net_joints(net)[0], p);
+        EXPECT_LE(pins, before) << edge;
+        EXPECT_NE(pins, 1);
+        before = pins;
+    }
+    EXPECT_EQ(before, 0);
+    const auto net = chitos::make_tet_net(70);
+    for (const auto& j : chitos::net_joints(net)) EXPECT_EQ(chitos::max_pins(net, j, p), 5);
+}
+
+// A cube joint holds a housing between the corner insets: 2 pins need 18.9 + 12 mm, 5 pins 26.4 + 12 mm.
+TEST(PogoMaxPins, CubeJointHoldsWhatItsLengthAllows)
+{
+    const chitos::params p;
+    for (const auto& [edge, pins] : {std::pair{30.8, 0}, {31.0, 2}, {33.3, 2}, {33.5, 3}, {38.3, 4}, {38.5, 5}}) {
+        const auto net = chitos::unfold(fx::box({0, 0, 0}, {edge, edge, edge}));
+        for (const auto& j : chitos::net_joints(net)) EXPECT_EQ(chitos::max_pins(net, j, p), pins) << edge;
+    }
+}
+
+TEST(PogoMaxPins, IgnoresTheChosenPinCounts)
+{
+    chitos::params p;
+    p.pogoPins = {2};
+    const auto net = chitos::make_tet_net(70);
+    EXPECT_EQ(chitos::max_pins(net, chitos::net_joints(net)[4], p), 5);
+}
+
+// The box's top is two tiles in one plane.
+TEST(PogoJoints, FlatJointGetsNoHousing)
+{
+    chitos::mesh m;
+    for (const double z : {0.0, 60.0})
+        for (const auto& [x, y] : {std::pair{0.0, 0.0}, {60.0, 0.0}, {120.0, 0.0}, {120.0, 60.0}, {60.0, 60.0}, {0.0, 60.0}})
+            m.vertices.emplace_back(x, y, z);
+    m.faces = {{5, 4, 3, 2, 1, 0}, {6, 7, 10, 11}, {7, 8, 9, 10}, {0, 1, 2, 8, 7, 6}, {2, 3, 9, 8}, {3, 4, 5, 11, 10, 9}, {5, 0, 6, 11}};
+    const auto net = chitos::unfold(m);
+    const chitos::params p;
+    const auto joints = chitos::net_joints(net);
+    const auto set = chitos::pogo_candidates(net, p);
+    int flat = 0;
+    for (std::size_t i = 0; i < joints.size(); ++i) {
+        const bool is_flat = std::abs(chitos::dihedral_angle(net, joints[i]) - M_PI) < 1e-6;
+        flat += is_flat ? 1 : 0;
+        EXPECT_EQ(chitos::max_pins(net, joints[i], p) == 0, is_flat) << "joint " << i;
+        EXPECT_EQ(connectors_on(set, static_cast<int>(i)) == 0, is_flat) << "joint " << i;
+    }
+    EXPECT_EQ(flat, 1);
+}
+
+// A joint this flat would need the female housing on a spacer longer than its tile.
+TEST(PogoJoints, NearlyFlatJointGetsNoHousing)
+{
+    const auto ridge_pins = [](double dihedral) {
+        const double rise = 60 / std::tan(dihedral / 2);
+        const auto net = chitos::unfold(prism({{0, 0}, {120, 0}, {120, 30}, {60, 30 + rise}, {0, 30}}, 60));
+        for (const auto& j : chitos::net_joints(net))
+            if (std::abs(chitos::dihedral_angle(net, j) - dihedral) < 1e-6) return chitos::max_pins(net, j, any_angle());
+        return -1;
+    };
+    EXPECT_EQ(ridge_pins(175 * M_PI / 180), 0);
+    EXPECT_EQ(ridge_pins(150 * M_PI / 180), 5);
+}
+
+TEST(PogoJoints, ReflexJointGetsNoHousing)
+{
+    const auto net = chitos::unfold(scaled(fx::l_prism(), 60));
+    const auto p = any_angle();
+    int reflex = 0;
+    for (const auto& j : chitos::net_joints(net)) {
+        const bool inward = chitos::dihedral_angle(net, j) > M_PI + 1e-6;
+        reflex += inward ? 1 : 0;
+        EXPECT_EQ(chitos::max_pins(net, j, p), inward ? 0 : 5);
+    }
+    EXPECT_EQ(reflex, 1);
+    expect_housings_on_tiles(net, p);
+}
+
+TEST(PogoJoints, GeometryStaysFiniteForEveryAngle)
+{
+    const chitos::params p;
+    for (int deg = 0; deg <= 360; ++deg) {
+        const auto g = chitos::pogo_geometry(deg * M_PI / 180, p);
+        for (const double v : {g.standoff, g.pad_setback, g.pin_setback}) EXPECT_LT(std::abs(v), 1e6) << deg;
+    }
+}
+
+TEST(PogoJoints, OpenSidesAreNotJoints)
+{
+    const auto net = chitos::unfold(scaled(fx::open_box(), 60));
+    EXPECT_EQ(chitos::net_joints(net).size(), 8u);
+    const chitos::params p;
+    for (const auto& j : chitos::net_joints(net)) EXPECT_EQ(chitos::max_pins(net, j, p), 5);
+}
+
+// The strip right of x = 40 is narrower than a housing, so the long bottom joint has room only on the left.
+TEST(PogoJoints, HousingsKeepToANonConvexTile)
+{
+    const auto net = chitos::unfold(prism({{0, 0}, {90, 0}, {90, 6}, {42, 6}, {42, 60}, {0, 60}}, 60));
+    for (const int pins : {2, 5}) {
+        chitos::params p;
+        p.pogoPins = {pins};
+        expect_housings_on_tiles(net, p);
+    }
+    const chitos::params p;
+    const auto joints = chitos::net_joints(net);
+    int long_joints = 0;
+    for (const auto& j : joints) {
+        const auto& a = net.faces[j.face_a];
+        if (a.side_length(j.side_a) < 89) continue;
+        ++long_joints;
+        EXPECT_EQ(chitos::max_pins(net, j, p), 5);
+    }
+    EXPECT_EQ(long_joints, 2);
+}
+
+// The corner of a tetrahedron's tile is sharp enough to push a housing at the inset over its side.
+TEST(PogoJoints, HousingsKeepToATriangle)
+{
+    for (const int pins : {2, 5}) {
+        chitos::params p;
+        p.pogoPins = {pins};
+        expect_housings_on_tiles(chitos::make_tet_net(p.L), p);
+    }
+}
+
+// Cuts a leaf tile off the tree, as if it had been laid out on a sheet of its own.
+chitos::net with_loose_leaf(chitos::net net)
+{
+    auto& leaf = net.faces[net.fold_order.front()];
+    const int side = *leaf.hinge_side;
+    const auto to = leaf.sides[side];
+    leaf.sides[side].kind = net.faces[to.partner_face].sides[to.partner_side].kind = chitos::side_kind::seam;
+    net.seams.push_back({leaf.id, side, to.partner_face, to.partner_side});
+    std::erase_if(net.hinges, [&](const auto& h) { return h.child == leaf.id; });
+    net.fold_order.erase(net.fold_order.begin());
+    leaf.parent = -1;
+    leaf.sheet = 1;
+    leaf.hinge_side.reset();
+    leaf.fold_angle = 0;
+    return net;
+}
+
+TEST(PogoJoints, JointsBetweenSheetsCloseStraight)
+{
+    const chitos::params p;
+    const auto net = with_loose_leaf(cube());
+    const auto joints = chitos::net_joints(net);
+    const auto set = chitos::pogo_candidates(net, p);
+    int across = 0;
+    for (std::size_t i = 0; i < joints.size(); ++i) {
+        const auto& j = joints[i];
+        if (net.faces[j.face_a].sheet == net.faces[j.face_b].sheet) continue;
+        ++across;
+        EXPECT_EQ(chitos::max_pins(net, j, p), 5);
+        EXPECT_GE(connectors_on(set, static_cast<int>(i)), 1);
+        for (const auto& q : set.pairs)
+            if (q.seam == static_cast<int>(i)) EXPECT_EQ(q.axis_angle, 0);
+    }
+    EXPECT_EQ(across, 4);
 }
 
 }  // namespace

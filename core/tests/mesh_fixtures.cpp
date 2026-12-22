@@ -14,6 +14,8 @@ namespace chitos::fixtures {
 
 namespace {
 
+constexpr double touch_tolerance = 1e-3;  // mm
+
 double cross2(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
 
 bool inside(const std::vector<vec2>& ring, const vec2& p)
@@ -34,15 +36,16 @@ double signed_area(const std::vector<vec2>& ring)
     return sum;
 }
 
+// Whether the segments cross, each end more than touch_tolerance past the other's line.
 bool crosses(const vec2& a, const vec2& b, const vec2& c, const vec2& d)
 {
-    const double den = cross2(b - a, d - c);
-    if (std::abs(den) < 1e-9 * (b - a).norm() * (d - c).norm()) return false;
-    const double t = cross2(c - a, d - c) / den;
-    const double u = cross2(c - a, b - a) / den;
-    const double et = 1e-5 / (b - a).norm();
-    const double eu = 1e-5 / (d - c).norm();
-    return t > et && t < 1 - et && u > eu && u < 1 - eu;
+    const auto parted = [](const vec2& p, const vec2& q, const vec2& r, const vec2& s) {
+        const vec2 u = (q - p).normalized();
+        const double x = cross2(u, r - p);
+        const double y = cross2(u, s - p);
+        return x * y < 0 && std::min(std::abs(x), std::abs(y)) > touch_tolerance;
+    };
+    return parted(a, b, c, d) && parted(c, d, a, b);
 }
 
 double point_segment(const vec2& p, const vec2& a, const vec2& b)
@@ -253,7 +256,7 @@ bool polygons_overlap(const std::vector<vec2>& a, const std::vector<vec2>& b)
     const auto reaches_into = [](const std::vector<vec2>& x, const std::vector<vec2>& y) {
         for (std::size_t i = 0; i < x.size(); ++i) {
             const vec2 d = (x[(i + 1) % x.size()] - x[i]).normalized();
-            const vec2 p = (x[i] + x[(i + 1) % x.size()]) / 2 + 1e-4 * vec2{-d.y(), d.x()};
+            const vec2 p = (x[i] + x[(i + 1) % x.size()]) / 2 + 2 * touch_tolerance * vec2{-d.y(), d.x()};
             if (inside(x, p) && inside(y, p)) return true;
         }
         return false;

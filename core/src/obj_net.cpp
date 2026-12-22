@@ -1,7 +1,6 @@
 #include "chitos/mesh.hpp"
 #include "chitos/net.hpp"
 
-#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -69,18 +68,6 @@ net load_obj_net(const std::string& path, double scale)
         for (const face_side& s : f.sides)
             if (s.kind == side_kind::boundary) throw std::runtime_error{path + ": mesh is not closed"};
     return n;
-}
-
-tile_net make_tiles(const mesh& m, const tile_options& o)
-{
-    mesh scaled = m;
-    double longest = 0;
-    for (const std::vector<int>& f : m.faces)
-        for (std::size_t k = 0; k < f.size(); ++k)
-            longest = std::max(longest, (m.vertices[f[(k + 1) % f.size()]] - m.vertices[f[k]]).norm());
-    if (!(longest > 0)) throw std::runtime_error{"mesh has no edges"};
-    for (vec3& v : scaled.vertices) v *= o.longest_edge / longest;
-    return {unfold(scaled), {}};
 }
 
 }  // namespace chitos

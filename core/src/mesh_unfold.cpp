@@ -23,12 +23,12 @@ namespace chitos {
 namespace {
 
 constexpr double plane_tolerance = 1e-7;    // of the mesh's extent, for meshes unfolded as given
-constexpr double overlap_tolerance = 1e-8;  // shared area two tiles may have, of the longest side squared
+constexpr double overlap_tolerance = 1e-6;  // how deep two tiles may reach into one another, of the longest side
 constexpr double sheet_gap = 0.2;           // between sheets, of the longest side
 constexpr int clip_precision = 8;
-constexpr int max_attempts = 400;
+constexpr int max_attempts = 2000;
 constexpr int min_attempts = 8;
-constexpr double attempt_work = 4e5;  // attempts times tiles squared
+constexpr double attempt_work = 2e6;  // attempts times tiles squared
 
 double cross2(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
 
@@ -207,7 +207,9 @@ private:
         };
         const Clipper2Lib::PathsD shared =
             Clipper2Lib::Intersect({path(a.flat)}, {path(b.flat)}, Clipper2Lib::FillRule::NonZero, clip_precision);
-        return std::abs(Clipper2Lib::Area(shared)) > overlap_tolerance;
+        return std::any_of(shared.begin(), shared.end(), [](const Clipper2Lib::PathD& p) {
+            return 2 * std::abs(Clipper2Lib::Area(p)) > overlap_tolerance * Clipper2Lib::Length(p, true);
+        });
     }
 
     const tile_mesh& m_;

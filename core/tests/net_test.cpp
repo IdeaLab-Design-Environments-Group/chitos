@@ -361,14 +361,13 @@ TEST(ObjNet, RejectsBadFiles)
     EXPECT_THROW(chitos::load_obj_net(data_path("cube.obj"), 0), std::runtime_error);
 }
 
-TEST(ObjNet, RejectsOverlappingUnfolding)
+// Its breadth-first unfolding overlaps, another tree does not.
+TEST(ObjNet, FindsATreeThatDoesNotOverlap)
 {
-    try {
-        chitos::load_obj_net(data_path("overlap.obj"));
-        FAIL() << "expected an overlap";
-    } catch (const std::runtime_error& e) {
-        EXPECT_NE(std::string{e.what()}.find("overlap"), std::string::npos) << e.what();
-    }
+    const auto net = chitos::load_obj_net(data_path("overlap.obj"));
+    EXPECT_EQ(net.faces.size(), 8u);
+    for (const auto& f : net.faces) EXPECT_EQ(f.sheet, 0);
+    expect_consistent_net(net);
 }
 
 }  // namespace

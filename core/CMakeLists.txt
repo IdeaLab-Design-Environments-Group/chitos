@@ -149,3 +149,9 @@ target_sources(chitos PRIVATE src/pogo.cpp src/board.cpp src/solve.cpp src/expor
 if(CHITOS_BUILD_TESTS)
   target_sources(chitos_tests PRIVATE tests/pogo_test.cpp tests/board_test.cpp)
 endif()
+
+# mesh to tiles
+target_sources(chitos PRIVATE src/mesh_unfold.cpp)
+if(CHITOS_BUILD_TESTS)
+  target_sources(chitos_tests PRIVATE tests/mesh_fixtures.cpp tests/mesh_unfold_test.cpp)
+endif()

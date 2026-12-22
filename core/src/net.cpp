@@ -55,6 +55,7 @@ bool net::in_subtree(int f, int top) const
 
 int net::closing_fold(int a, int b) const
 {
+    if (faces[a].sheet != faces[b].sheet) return -1;
     // the path's folds are its faces below the common ancestor; fold_order says which comes last
     int last = -1;
     for (const int f : fold_order)

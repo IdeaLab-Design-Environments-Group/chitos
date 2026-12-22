@@ -1,107 +1,134 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <map>
 #include <set>
+#include <string>
 #include <vector>
 
-#include "chitos/select.hpp"
+#include "chitos/placement.hpp"
 #include "chitos/solve.hpp"
-#include "solutions.hpp"
+#include "designs.hpp"
 
 namespace {
 
-int total(const chitos::solution& s, chitos::edge_kind kind)
-{
-    return chitos::count_edges(s, 0, kind) + chitos::count_edges(s, 1, kind);
-}
+using chitos::testing::solved;
 
-void expect_verified(const chitos::solution& s)
+const char* const designs[] = {"tetra", "tetra_five_pin", "cube", "three_net"};
+
+class SolvedDesign : public ::testing::TestWithParam<const char*> {
+protected:
+    const chitos::solution& s = solved(GetParam());
+};
+
+INSTANTIATE_TEST_SUITE_P(Designs, SolvedDesign, ::testing::ValuesIn(designs),
+                         [](const auto& info) { return std::string{info.param}; });
+
+TEST_P(SolvedDesign, Verifies)
 {
-    EXPECT_TRUE(s.routes.converged);
     EXPECT_TRUE(s.check.ok);
+    EXPECT_EQ(s.check.messages, std::vector<std::string>{});
     EXPECT_TRUE(s.check.shorts.empty());
-    ASSERT_EQ(s.check.nets.size(), 2u);
-    int pads = 0;
+    ASSERT_EQ(s.check.nets.size(), s.b.terminals.size());
     for (const auto& n : s.check.nets) {
         EXPECT_TRUE(n.connected) << n.net;
-        EXPECT_EQ(n.reached, 13) << n.net;
-        pads += n.terminals;
+        EXPECT_EQ(n.reached, n.terminals) << n.net;
+        EXPECT_GE(n.terminals, 2) << n.net;
     }
-    EXPECT_EQ(pads, 26);  // 24 LED pads plus 2 battery pads
+    ASSERT_TRUE(s.stats.gap.has_value());
+    EXPECT_LE(*s.stats.gap, s.b.params.milpGap + 1e-9);
+}
+
+// The verifier's own checks, one by one, so that a failure names the rule.
+TEST_P(SolvedDesign, CablesLieWhereTheyCan)
+{
+    EXPECT_EQ(chitos::piece_errors(s.b, s.routes), std::vector<std::string>{});
+    EXPECT_EQ(chitos::hole_errors(s.b, s.routes), std::vector<std::string>{});
+    EXPECT_EQ(chitos::housing_errors(s.b, s.routes), std::vector<std::string>{});
 }
 
 // Faces connect only through pogo connectors: every other used edge stays on one face.
-void expect_pogo_only(const chitos::solution& s)
+TEST_P(SolvedDesign, FacesMeetOnlyThroughPogoPins)
 {
-    EXPECT_GT(total(s, chitos::edge_kind::pogo), 0);
     const auto& g = s.b.graph;
-    for (const auto& r : s.routes.nets)
+    int contacts = 0;
+    for (const auto& r : s.routes)
+        for (const int i : r.edges) {
+            const bool contact = g.edges[i].kind == chitos::edge_kind::pogo;
+            contacts += contact ? 1 : 0;
+            EXPECT_EQ(g.nodes[g.edges[i].a].face == g.nodes[g.edges[i].b].face, !contact) << r.net << " edge " << i;
+        }
+    EXPECT_GT(contacts, 0);
+}
+
+TEST_P(SolvedDesign, OneHousingPerJoint)
+{
+    std::set<int> joints;
+    for (const int c : chitos::connectors_used(s))
+        EXPECT_TRUE(joints.insert(s.b.connectors[c].seam).second) << "joint " << s.b.connectors[c].seam;
+}
+
+TEST_P(SolvedDesign, PadsTakeNoMoreCablesThanFit)
+{
+    std::map<int, int> cables;
+    for (const auto& r : s.routes)
         for (const int i : r.edges)
-            if (g.edges[i].kind != chitos::edge_kind::pogo)
-                EXPECT_EQ(g.nodes[g.edges[i].a].face, g.nodes[g.edges[i].b].face) << r.net << " edge " << i;
+            if (s.b.graph.edges[i].kind == chitos::edge_kind::pad)
+                for (const int v : {s.b.graph.edges[i].a, s.b.graph.edges[i].b}) ++cables[v];
+    for (const auto& [v, count] : cables)
+        if (s.b.graph.nodes[v].kind == chitos::node_kind::pad)
+            EXPECT_LE(count, s.b.graph.nodes[v].cable_limit) << s.b.graph.nodes[v].label;
 }
 
-using chitos::testing::default_solution;
-using chitos::testing::five_pin_solution;
-
-// At least three joints link four faces, and one housing per joint can carry both nets.
-TEST(Solve, DefaultParamsVerify)
+// Every better routing handed out on the way is one a user could build.
+TEST(Solve, BetterRoutingsAreCompleteAndGetCheaper)
 {
-    const auto& s = default_solution();
-    expect_verified(s);
-    expect_pogo_only(s);
-    EXPECT_GE(chitos::connectors_used(s).size(), 3u);
+    std::vector<double> costs;
+    const auto last = chitos::solve(chitos::testing::design_board("three_net"), [&](const chitos::solution& s) {
+        EXPECT_TRUE(s.check.ok);
+        EXPECT_EQ(s.routes.size(), 4u);
+        EXPECT_TRUE(s.stats.gap.has_value());
+        costs.push_back(s.stats.objective);
+    });
+    ASSERT_FALSE(costs.empty());
+    EXPECT_TRUE(std::is_sorted(costs.rbegin(), costs.rend()));
+    EXPECT_GE(costs.back(), last.stats.objective - 1e-6);
 }
 
-TEST(Solve, OneHousingPerJoint)
+// Two cables cannot both leave a pad that takes one: the router keeps what fits and names what does not.
+TEST(Solve, CrowdedPadIsNamed)
 {
-    for (const auto* s : {&default_solution(), &five_pin_solution()}) {
-        std::set<int> joints;
-        for (const int c : chitos::connectors_used(*s))
-            EXPECT_TRUE(joints.insert(s->b.connectors[c].seam).second) << "joint " << s->b.connectors[c].seam;
-    }
-}
-
-// Cables end at a pin's tail: no hole under a housing in use, no cable over a pin it does not end at.
-TEST(Solve, NoCableThreadsThroughAPogoHousing)
-{
-    const auto& s = default_solution();
-    EXPECT_EQ(chitos::pogo_threading_errors(s.b, s.routes.nets), std::vector<std::string>{});
-}
-
-TEST(Solve, NoHoleThroughAPad)
-{
-    const auto& s = default_solution();
-    EXPECT_EQ(chitos::pad_hole_errors(s.b, s.routes.nets), std::vector<std::string>{});
-}
-
-TEST(Solve, FivePinConnectorsVerify)
-{
-    const auto& s = five_pin_solution();
-    expect_verified(s);
-    expect_pogo_only(s);
+    auto b = chitos::testing::design_board("three_net");
+    for (auto& n : b.graph.nodes)
+        if (n.kind == chitos::node_kind::pad) n.cable_limit = 1;
+    const auto s = chitos::solve(b);
+    EXPECT_FALSE(s.check.ok);
+    ASSERT_FALSE(s.check.messages.empty());
+    EXPECT_NE(s.check.messages[0].find("no room for a cable to"), std::string::npos) << s.check.messages[0];
+    EXPECT_FALSE(s.b.holes.empty());
 }
 
 TEST(Solve, VerifierCatchesBridgeBetweenNets)
 {
-    auto s = default_solution();
+    auto s = solved("three_net");
     auto& g = s.b.graph;
-    // a wire from a PWR pad to a GND pad, added to PWR, joins the two trees
-    const int pwr = s.b.terminals[0].nodes.front();
-    const int gnd = s.b.terminals[1].nodes.front();
-    s.routes.nets[0].edges.push_back(static_cast<int>(g.edges.size()));
-    g.edges.push_back({pwr, gnd, chitos::edge_kind::run, chitos::layer_side::top, 1.0});
-    const auto v = chitos::verify(g, s.b.terminals, s.routes.nets, chitos::pogo_close_tol);
+    // a wire from a pad of one net to a pad of the next, added to the first, joins the two trees
+    const int bat = s.b.terminals[0].nodes.front();
+    const int sw = s.b.terminals[1].nodes.front();
+    s.routes[0].edges.push_back(static_cast<int>(g.edges.size()));
+    g.edges.push_back({bat, sw, chitos::edge_kind::run, chitos::layer_side::top, 1.0});
+    const auto v = chitos::verify(g, s.b.terminals, s.routes, chitos::pogo_close_tol, s.b.params);
     EXPECT_FALSE(v.ok);
     EXPECT_FALSE(v.shorts.empty());
 }
 
 TEST(Solve, VerifierCatchesCutWire)
 {
-    auto s = default_solution();
-    auto& pwr = s.routes.nets[0].edges;
-    ASSERT_FALSE(pwr.empty());
-    pwr.erase(pwr.begin());  // a tree edge: removing it cuts a terminal off
-    const auto v = chitos::verify(s.b.graph, s.b.terminals, s.routes.nets, chitos::pogo_close_tol);
+    auto s = solved("three_net");
+    auto& bat = s.routes[0].edges;
+    ASSERT_FALSE(bat.empty());
+    bat.erase(bat.begin());  // a tree edge: removing it cuts a terminal off
+    const auto v = chitos::verify(s.b.graph, s.b.terminals, s.routes, chitos::pogo_close_tol, s.b.params);
     EXPECT_FALSE(v.ok);
     EXPECT_LT(v.nets[0].reached, v.nets[0].terminals);
 }

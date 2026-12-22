@@ -83,13 +83,14 @@ describe("ThreadingView", () => {
   it("goes to a cable or a step that is clicked", () => {
     const view = open();
     view.setScene(routedScene("tetra"));
-    by(view, "threading-cable")[3]!.click();
+    by(view, "threading-net")[1]!.click();
+    by(view, "threading-cable")[1]!.click();
     dom.frame(0);
     expect(text(by(view, "threading-caption"))[0]).toContain("Step 1 of 7");
     by(view, "threading-step")[2]!.click();
     dom.frame(0);
     expect(text(by(view, "threading-caption"))[0]).toContain("Pull through hole 1 to the underside");
-    expect(cables().filter((c) => c.visible)).toHaveLength(4);
+    expect(cables().filter((c) => c.visible)).toHaveLength(2);
   });
 
   it("plays at the chosen speed, stops at the end and starts over", () => {

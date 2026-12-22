@@ -38,7 +38,7 @@ struct net_plan {
 
 // Splits the routed tree into cables between solder points (the net's terminals), in the order a
 // person threads them: the first starts at the net's first terminal, and each later one starts at
-// a pad an earlier cable already reached.
+// a pad an earlier cable already reached, or at another pad of the same pin.
 net_plan plan_threading(const routing_graph& g, const terminal_set& terminals, const net_route& route);
 
 const char* action_name(thread_action a);

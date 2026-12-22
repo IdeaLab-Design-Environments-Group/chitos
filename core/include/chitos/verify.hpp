@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "chitos/graph.hpp"
+#include "chitos/params.hpp"
 
 // Connectivity check in the folded pose against the schematic.
 namespace chitos {

@@ -13,7 +13,6 @@ constexpr int cable_awg = 22;
 template <typename Json, typename Params, typename Visit>
 void each_field(Json& j, Params& p, Visit visit)
 {
-    visit(j, "L", p.L);
     visit(j, "wPogo", p.wPogo);
     visit(j, "wConnector", p.wConnector);
     visit(j, "wHole", p.wHole);
@@ -47,9 +46,7 @@ void each_field(Json& j, Params& p, Visit visit)
     visit(j, "holeClearance", p.holeClearance);
     visit(j, "holeWeb", p.holeWeb);
     visit(j, "holeEdgeClearance", p.holeEdgeClearance);
-    visit(j, "ledInset", p.ledInset);
-    visit(j, "ledPadCables", p.ledPadCables);
-    visit(j, "batteryPadCables", p.batteryPadCables);
+    visit(j, "maxPadCables", p.maxPadCables);
 }
 
 }  // namespace

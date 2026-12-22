@@ -144,8 +144,8 @@ TEST(Verify, HolesTooCloseOnOneTileAreRejected)
         for (const int v : {id.h2t, id.h2b}) pr.g.nodes[v].pos = pr.g.nodes[id.h1t].pos + chitos::vec2(d, 0);
         return chitos::verify(pr.g, pr.terminals, routes, close_tol, p);
     };
-    EXPECT_TRUE(holes_apart(p.hole_diameter() + p.holeWeb).ok);
-    const auto v = holes_apart(p.hole_diameter() + p.holeWeb - 0.01);
+    EXPECT_TRUE(holes_apart(p.wire_pitch()).ok);
+    const auto v = holes_apart(p.wire_pitch() - 0.01);
     EXPECT_FALSE(v.ok);
     ASSERT_FALSE(v.messages.empty());
     EXPECT_NE(v.messages[0].find("apart"), std::string::npos) << v.messages[0];
@@ -183,16 +183,15 @@ TEST(Verify, PadOverItsCableLimitIsRejected)
     std::vector<int> t;
     for (int i = 0; i < 4; ++i) {
         t.push_back(fx::add_node(g));
-        g.nodes.back().kind = chitos::node_kind::led_pad;
+        g.nodes.back().kind = chitos::node_kind::pad;
     }
     std::vector<int> edges;
     for (int i = 1; i < 4; ++i) edges.push_back(fx::add_edge(g, t[0], t[i], chitos::edge_kind::run, 1));
     pr.terminals = {{"SIG", t}};
-    chitos::params p;
-    p.ledPadCables = 2;
-    EXPECT_FALSE(chitos::verify(g, pr.terminals, {{"SIG", edges}}, close_tol, p).ok);
-    p.ledPadCables = 3;
-    EXPECT_TRUE(chitos::verify(g, pr.terminals, {{"SIG", edges}}, close_tol, p).ok);
+    g.nodes[t[0]].cable_limit = 2;
+    EXPECT_FALSE(chitos::verify(g, pr.terminals, {{"SIG", edges}}, close_tol).ok);
+    g.nodes[t[0]].cable_limit = 3;
+    EXPECT_TRUE(chitos::verify(g, pr.terminals, {{"SIG", edges}}, close_tol).ok);
 }
 
 // PWR and GND laid along the same line on one face: one cable on top of the other.

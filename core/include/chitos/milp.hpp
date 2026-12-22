@@ -1,6 +1,7 @@
 #ifndef CHITOS_MILP_HPP
 #define CHITOS_MILP_HPP
 
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -30,14 +31,21 @@ struct milp_result {
     milp_status status{milp_status::error};
     std::vector<double> values;
     double objective{};
+    double gap{};  // between incumbent and bound, relative to the incumbent
+};
+
+struct milp_options {
+    double time_limit{300.0};  // s, wall time
+    double rel_gap{1e-4};      // stop once the incumbent is this close to the bound
+    std::function<void(const milp_result&)> on_better;  // called with each new incumbent
 };
 
 // Greedy cover of a conflict graph's edges (pairs i < j of 0..n-1) by cliques, so that one
 // sum <= 1 row per clique replaces a row per edge.
 std::vector<std::vector<int>> clique_cover(int n, const std::vector<std::pair<int, int>>& edges);
 
-// Stops once the incumbent is within rel_gap of the bound.
-milp_result solve_milp(const milp_model& m, double time_limit_s, double rel_gap = 1e-4);
+// Runs on one thread, so that the browser and the command line give the same answer.
+milp_result solve_milp(const milp_model& m, const milp_options& o = {});
 
 }  // namespace chitos
 

@@ -46,8 +46,8 @@ TEST(Cable, OtherGaugesAreRejected)
 // Older params files still load: keys no longer read are ignored.
 TEST(Params, UnknownKeysAreIgnored)
 {
-    const auto p = nlohmann::json{{"L", 70.0}, {"wField", 2.0}, {"maxIterations", 5}}.get<chitos::params>();
-    EXPECT_NEAR(p.L, 70.0, 1e-12);
+    const auto p = nlohmann::json{{"wHole", 9.0}, {"wField", 2.0}, {"maxIterations", 5}}.get<chitos::params>();
+    EXPECT_NEAR(p.wHole, 9.0, 1e-12);
     const nlohmann::json j = p;
     EXPECT_FALSE(j.contains("wField"));
     EXPECT_FALSE(j.contains("maxIterations"));

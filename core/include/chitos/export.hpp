@@ -3,13 +3,18 @@
 
 #include <nlohmann/json.hpp>
 
+#include "chitos/mesh.hpp"
 #include "chitos/params.hpp"
 #include "chitos/solve.hpp"
 
-// The result JSON, as schema/result.schema.json describes it.
+// JSON for the app.
 namespace chitos {
 
-nlohmann::json result_json(const solution& s, const params& p);
+// schema/result.schema.json
+nlohmann::json result_json(const solution& s);
+
+// schema/tiles.schema.json
+nlohmann::json tiles_json(const tile_net& tiles, const params& p);
 
 }  // namespace chitos
 

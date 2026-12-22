@@ -5,6 +5,7 @@
 
 #include "chitos/cables.hpp"
 #include "chitos/freespace.hpp"
+#include "designs.hpp"
 
 namespace {
 
@@ -12,7 +13,7 @@ using chitos::layer_side;
 
 const chitos::board& default_board()
 {
-    static const chitos::board b = chitos::build_board(chitos::params{});
+    static const chitos::board b = chitos::testing::design_board("tetra");
     return b;
 }
 
@@ -39,6 +40,7 @@ TEST(CableFreeSpace, HousingClearUndersideAvoidsEveryHousing)
 {
     const auto& b = default_board();
     for (std::size_t i = 0; i < b.connectors.size(); ++i) {
+        if (b.connector_blocker[i] >= 0) continue;
         const chitos::pogo_connector& c = b.connectors[i];
         const chitos::face_sides fs = chitos::face_free_space(b, c.pad_face);
         const chitos::face_sides clear = chitos::clear_of_housings(b, fs);
@@ -112,7 +114,7 @@ TEST(CableCandidates, HolesOfOneCableKeepTheirWeb)
                 for (const auto& c : chitos::cable_candidates(g, f.id, i, j, p))
                     for (std::size_t h = 0; h < c.holes.size(); ++h)
                         for (std::size_t k = h + 1; k < c.holes.size(); ++k)
-                            EXPECT_GE((c.holes[h] - c.holes[k]).norm(), p.hole_diameter() + p.holeWeb - 1e-9)
+                            EXPECT_GE((c.holes[h] - c.holes[k]).norm(), p.wire_pitch() - 1e-9)
                                 << "face " << f.id << " holes " << h << " and " << k;
     }
 }
@@ -142,6 +144,45 @@ TEST(CableFreeSpace, PointOnAPadIsNotClear)
             const double reach = pad.size.x() / 2;
             EXPECT_FALSE(chitos::clear_of_pads(b, pt.face, pad.pos + pt.axis * (reach + 0.4), 0.5)) << pt.id;
         }
+}
+
+// A wired pad opens the way out from its part; the package beside it, an unwired pad and the cell stay closed.
+TEST(CableFreeSpace, OnlyWiredPadsOpenTheirPart)
+{
+    const auto b = chitos::testing::design_board("three_net");
+    const auto& sw = chitos::testing::part_called(b, "S1");
+    const auto fs = chitos::face_free_space(b, sw.face);
+    for (const char* name : {"1", "2"}) {
+        const auto& pad = chitos::testing::pad_called(sw, name);
+        EXPECT_TRUE(chitos::segment_inside(fs.top, pad.pos, pad.pos + 8 * pad.out)) << name;
+    }
+    const auto& unwired = chitos::testing::pad_called(sw, "3");
+    EXPECT_FALSE(chitos::contains(fs.top, unwired.pos));
+    EXPECT_FALSE(chitos::contains(fs.top, unwired.pos + unwired.out * 1.5));
+    EXPECT_TRUE(chitos::contains(fs.bottom, unwired.pos));
+
+    const auto& holder = chitos::testing::part_called(b, "BT1");
+    const auto root = chitos::face_free_space(b, holder.face);
+    EXPECT_TRUE(chitos::contains(root.top, holder.pads[0].pos));
+    EXPECT_FALSE(chitos::contains(root.top, holder.pos));
+    EXPECT_TRUE(chitos::contains(root.bottom, holder.pos));
+}
+
+// No hole under a part, even where its pads have opened the way for cables.
+TEST(CableFreeSpace, HoleSlotsStayOffCourtyards)
+{
+    for (const char* name : {"tetra", "cube", "three_net"}) {
+        const auto b = chitos::testing::design_board(name);
+        const chitos::params& p = b.params;
+        for (const auto& f : b.net.faces) {
+            const chitos::face_sides fs = chitos::face_free_space(b, f.id);
+            std::vector<chitos::solder_point> points;
+            for (std::size_t n = 0; n < b.terminals.size(); ++n)
+                for (const auto& sp : net_points(b, static_cast<int>(n), f.id)) points.push_back(sp);
+            for (const chitos::vec2& q : chitos::hole_slots(fs, points, p))
+                EXPECT_TRUE(chitos::clear_of(fs.courtyards, q, p.hole_diameter() / 2)) << name << " face " << f.id;
+        }
+    }
 }
 
 }  // namespace

@@ -15,8 +15,7 @@ namespace chitos {
 
 namespace {
 
-constexpr double coin_cell_radius = 10.0;  // CR2032: 20 mm across
-constexpr int cell_sides = 32;
+constexpr double beyond = 1e3;  // mm, past any tile
 constexpr double same_point = 1e-6;
 constexpr double pass_step = 0.25;  // mm between tried pass-through positions
 constexpr int pass_shifts = 2;  // pass-through positions tried per piece end
@@ -48,17 +47,10 @@ const region& side_region(const face_sides& fs, layer_side s) { return s == laye
 
 layer_side other(layer_side s) { return s == layer_side::top ? layer_side::bottom : layer_side::top; }
 
-bool clear_of(const std::vector<polygon>& pads, const vec2& q, double clearance)
-{
-    return std::none_of(pads.begin(), pads.end(), [&](const polygon& pad) {
-        return contains(region{{pad}, {}}, q) || edge_distance(pad, q) < clearance;
-    });
-}
-
 bool hole_fits(const face_sides& fs, const vec2& q, const params& p)
 {
     return contains(fs.top, q) && contains(fs.bottom, q) && edge_distance(fs.tile, q) >= p.holeEdgeClearance &&
-           clear_of(fs.pads, q, p.hole_diameter() / 2 + p.holeWeb);
+           clear_of(fs.pads, q, p.hole_diameter() / 2 + p.holeWeb) && clear_of(fs.courtyards, q, p.hole_diameter() / 2);
 }
 
 bool piece_ok(const face_sides& fs, layer_side s, const vec2& a, const vec2& b)
@@ -87,7 +79,7 @@ bool holes_spaced(const std::vector<vec2>& holes, const params& p)
 {
     for (std::size_t i = 0; i < holes.size(); ++i)
         for (std::size_t j = i + 1; j < holes.size(); ++j)
-            if ((holes[i] - holes[j]).norm() < p.hole_diameter() + p.holeWeb - same_point) return false;
+            if ((holes[i] - holes[j]).norm() < p.wire_pitch() - same_point) return false;
     return true;
 }
 
@@ -196,53 +188,61 @@ std::vector<path_result> k_shortest(const cable_graph& g, int s, int t, int k, c
 
 }  // namespace
 
+bool clear_of(const std::vector<polygon>& rings, const vec2& q, double clearance)
+{
+    return std::none_of(rings.begin(), rings.end(), [&](const polygon& ring) {
+        return contains(region{{ring}, {}}, q) || edge_distance(ring, q) < clearance;
+    });
+}
+
 double cable_margin(const params& p) { return p.cableDiameter / 2 + p.holeClearance; }
 
-std::vector<polygon> part_obstacles(const board& b, int face)
+std::vector<obstacle> part_obstacles(const board& b, int face, layer_side side)
 {
-    const double m = cable_margin(b.params);
-    std::vector<polygon> out;
+    // from the pad's inner edge outwards, half_width to either side
+    const auto way_in = [](const part& pt, const part_pad& pad, double half_width) {
+        const vec2 across(-pt.axis.y(), pt.axis.x());
+        const double depth = std::abs(pad.out.dot(pt.axis)) * pad.size.x() + std::abs(pad.out.dot(across)) * pad.size.y();
+        return box_polygon(pad.pos, pad.out, -depth / 2, beyond, half_width);
+    };
+    std::vector<obstacle> out;
     for (const part& pt : b.parts) {
         if (pt.face != face) continue;
-        if (pt.kind == part_kind::battery) {
-            polygon cell;
-            // circumscribed, so the polygon covers the round cell
-            const double r = coin_cell_radius / std::cos(M_PI / cell_sides);
-            for (int i = 0; i < cell_sides; ++i) {
-                const double a = 2 * M_PI * i / cell_sides;
-                cell.push_back(pt.pos + r * vec2(std::cos(a), std::sin(a)));
-            }
-            out.push_back(cell);
-            double tab_inner = -pt.body.x() / 2;
-            for (const part_pad& pad : pt.pads)
-                if (!pad.round) tab_inner = (pad.pos - pt.pos).dot(pt.axis) + pad.size.x() / 2;
-            // pulled back by the margin so the + tab stays reachable once grown
-            out.push_back(box_polygon(pt.pos, pt.axis, tab_inner + m, pt.body.x() / 2, pt.body.y() / 2));
-            continue;
-        }
-        double inner = std::numeric_limits<double>::infinity();
-        double half_height = 0;
+        std::vector<const part_pad*> wired;
+        for (const part_pad& pad : pt.pads)
+            if (pad.wired && pad.side == layer_side::top) wired.push_back(&pad);
         for (const part_pad& pad : pt.pads) {
-            inner = std::min(inner, std::abs((pad.pos - pt.pos).dot(pt.axis)) - pad.size.x() / 2);
-            half_height = std::max(half_height, pad.size.y() / 2);
+            if (pad.wired || (side == layer_side::bottom && !pad.leg)) continue;
+            obstacle o{pad_outline(pt, pad), {}};
+            if (side == layer_side::top)
+                for (const part_pad* w : wired) {
+                    const vec2 across(-w->out.y(), w->out.x());
+                    const double width = std::abs(across.dot(pt.axis)) > 0.5 ? w->size.x() : w->size.y();
+                    o.openings.push_back(way_in(pt, *w, width / 2));
+                }
+            out.push_back(std::move(o));
         }
-        // the package between its pads; pulled back along the axis so the pads stay reachable
-        const double half = std::max(inner - m, 0.05);
-        out.push_back(box_polygon(pt.pos, pt.axis, -half, half, half_height));
+        if (side == layer_side::bottom) continue;
+        obstacle body{pt.body, {}};
+        for (const part_pad* w : wired) body.openings.push_back(way_in(pt, *w, beyond));
+        out.push_back(std::move(body));
+        if (pt.cell) out.push_back({circle_polygon(pt.pos, *pt.cell), {}});
     }
     return out;
 }
 
-std::vector<polygon> housing_footprints(const board& b, int face)
+std::vector<obstacle> housing_obstacles(const board& b, int face)
 {
     const params& p = b.params;
-    std::vector<polygon> out;
-    for (const pogo_connector& c : b.connectors) {
+    std::vector<obstacle> out;
+    for (std::size_t i = 0; i < b.connectors.size(); ++i) {
+        const pogo_connector& c = b.connectors[i];
+        if (b.connector_blocker[i] >= 0) continue;
         if (c.pin_face == face)
-            out.push_back(box_polygon(c.male_centre, c.male_dir, -c.length / 2, c.length / 2, p.pogoHousingWidth / 2));
+            out.push_back({box_polygon(c.male_centre, c.male_dir, -c.length / 2, c.length / 2, p.pogoHousingWidth / 2), {}});
         if (c.pad_face == face)
-            out.push_back(box_polygon(c.female_centre, c.female_dir, -c.female_length / 2, c.female_length / 2,
-                                      p.pogoFemaleWidth / 2));
+            out.push_back({box_polygon(c.female_centre, c.female_dir, -c.female_length / 2, c.female_length / 2,
+                                       p.pogoFemaleWidth / 2), {}});
     }
     return out;
 }
@@ -250,22 +250,9 @@ std::vector<polygon> housing_footprints(const board& b, int face)
 std::vector<polygon> pad_outlines(const board& b, int face)
 {
     std::vector<polygon> out;
-    for (const part& pt : b.parts) {
-        if (pt.face != face) continue;
-        for (const part_pad& pad : pt.pads) {
-            if (!pad.round) {
-                out.push_back(box_polygon(pad.pos, pt.axis, -pad.size.x() / 2, pad.size.x() / 2, pad.size.y() / 2));
-                continue;
-            }
-            polygon disc;
-            const double r = pad.size.x() / 2 / std::cos(M_PI / cell_sides);
-            for (int i = 0; i < cell_sides; ++i) {
-                const double a = 2 * M_PI * i / cell_sides;
-                disc.push_back(pad.pos + r * vec2(std::cos(a), std::sin(a)));
-            }
-            out.push_back(disc);
-        }
-    }
+    for (const part& pt : b.parts)
+        if (pt.face == face)
+            for (const part_pad& pad : pt.pads) out.push_back(pad_outline(pt, pad));
     return out;
 }
 
@@ -278,20 +265,23 @@ face_sides face_free_space(const board& b, int face)
 {
     face_sides fs;
     fs.face = face;
-    const auto& corners = b.net.faces[face].flat;
-    fs.tile.assign(corners.begin(), corners.end());
+    fs.tile = b.net.faces[face].flat;
     const double m = cable_margin(b.params);
-    fs.top = free_region(fs.tile, part_obstacles(b, face), m);
-    fs.bottom = free_region(fs.tile, {}, m);
+    fs.top = free_region(fs.tile, part_obstacles(b, face, layer_side::top), m);
+    fs.bottom = free_region(fs.tile, part_obstacles(b, face, layer_side::bottom), m);
     fs.top_tri = triangulate(fs.top);
     fs.top_corners = free_corners(fs.top);
     fs.pads = pad_outlines(b, face);
+    for (const part& pt : b.parts)
+        if (pt.face == face) fs.courtyards.push_back(pt.courtyard);
     return fs;
 }
 
 face_sides clear_of_housings(const board& b, face_sides fs)
 {
-    fs.bottom = free_region(fs.tile, housing_footprints(b, fs.face), cable_margin(b.params));
+    std::vector<obstacle> blocked = part_obstacles(b, fs.face, layer_side::bottom);
+    for (obstacle& o : housing_obstacles(b, fs.face)) blocked.push_back(std::move(o));
+    fs.bottom = free_region(fs.tile, blocked, cable_margin(b.params));
     return fs;
 }
 
@@ -312,12 +302,12 @@ std::vector<vec2> hole_slots(const face_sides& fs, const std::vector<solder_poin
             const corner& c = fs.top_corners[ci];
             const vec2 q = c.pos + c.bisector * (p.hole_diameter() / 2 + p.holeWeb + k * p.wire_pitch());
             if (!hole_fits(fs, q, p)) continue;
-            if (std::any_of(slots.begin(), slots.end(), [&](const vec2& s) { return (s - q).norm() < p.hole_diameter() + p.holeWeb; }))
+            if (std::any_of(slots.begin(), slots.end(), [&](const vec2& s) { return (s - q).norm() < p.wire_pitch(); }))
                 continue;
             slots.push_back(q);
         }
     // a ring around each top pad, so several cables leaving one pad can each dive through their own hole
-    const double ring = p.hole_diameter() + p.holeWeb;
+    const double ring = p.wire_pitch();
     for (const solder_point& sp : points) {
         if (sp.side != layer_side::top) continue;
         for (int k = 0; k < pad_ring_slots; ++k) {
@@ -327,7 +317,7 @@ std::vector<vec2> hole_slots(const face_sides& fs, const std::vector<solder_poin
             while (d <= ring + ring_reach && !hole_fits(fs, sp.pos + d * dir, p)) d += pass_step;
             const vec2 q = sp.pos + d * dir;
             if (d > ring + ring_reach) continue;
-            if (std::any_of(slots.begin(), slots.end(), [&](const vec2& s) { return (s - q).norm() < p.hole_diameter() + p.holeWeb; }))
+            if (std::any_of(slots.begin(), slots.end(), [&](const vec2& s) { return (s - q).norm() < p.wire_pitch(); }))
                 continue;
             slots.push_back(q);
         }
@@ -409,7 +399,7 @@ cable_graph build_cable_graph(const face_sides& fs, const std::vector<vec2>& slo
         ends.push_back({g.end_of[i], points[i].pos, points[i].side, false});
     }
 
-    const double hole_spacing = p.hole_diameter() + p.holeWeb;
+    const double hole_spacing = p.wire_pitch();
     // how far a pass-through hole stays off a piece's end
     const auto gap = [&](const end& e) { return e.hole ? hole_spacing : p.hole_diameter() / 2 + p.holeWeb; };
     for (const end& u : starts)

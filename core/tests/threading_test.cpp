@@ -102,6 +102,35 @@ TEST(PlanThreading, PogoPinEndsOneCableAndItsPadStartsTheNext)
     EXPECT_NEAR(plan.cables[0].length + plan.cables[1].length, 5.0, 1e-12);
 }
 
+// Both tabs of a battery holder are one pin: a cable may leave from the tab no cable has reached.
+TEST(PlanThreading, CablesLeaveFromEveryPadOfAPin)
+{
+    chitos::routing_graph g;
+    const int tab = fx::add_node(g);
+    const int other_tab = fx::add_node(g, g.nodes[tab].resource);
+    const int a = fx::add_node(g);
+    const int b = fx::add_node(g);
+    fx::add_edge(g, tab, a, chitos::edge_kind::run, 1);
+    fx::add_edge(g, other_tab, b, chitos::edge_kind::run, 2);
+    const auto plan = chitos::plan_threading(g, {"SIG", {tab, other_tab, a, b}}, {"SIG", {0, 1}});
+    ASSERT_EQ(plan.cables.size(), 2u);
+    EXPECT_EQ(plan.cables[0].steps.front().node, tab);
+    EXPECT_EQ(plan.cables[1].steps.front().node, other_tab);
+}
+
+// A net that could not be joined up still lists the cables it has.
+TEST(PlanThreading, UnjoinedPartsAreThreadedOneAfterAnother)
+{
+    chitos::routing_graph g;
+    std::vector<int> t;
+    for (int i = 0; i < 4; ++i) t.push_back(fx::add_node(g));
+    fx::add_edge(g, t[0], t[1], chitos::edge_kind::run, 1);
+    fx::add_edge(g, t[3], t[2], chitos::edge_kind::run, 1);
+    const auto plan = chitos::plan_threading(g, {"SIG", t}, {"SIG", {0, 1}});
+    ASSERT_EQ(plan.cables.size(), 2u);
+    EXPECT_EQ(plan.cables[1].steps.front().node, t[2]);
+}
+
 TEST(PlanThreading, EmptyRouteHasNoCables)
 {
     fx::stitch_ids id{};

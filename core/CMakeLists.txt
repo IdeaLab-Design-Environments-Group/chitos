@@ -69,6 +69,9 @@ add_library(chitos
   src/overlap.cpp
   src/cables.cpp
   src/select.cpp
+  src/placement.cpp
+  src/reach.cpp
+  src/design.cpp
 )
 target_include_directories(chitos PUBLIC include)
 target_link_libraries(chitos PUBLIC geometry_deps nlohmann_json::nlohmann_json)
@@ -82,11 +85,13 @@ target_include_directories(chitos SYSTEM PRIVATE ${highs_includes})
 add_library(kicad STATIC third_party/kicad/kicad.cpp)
 target_include_directories(kicad PUBLIC third_party/kicad)
 target_link_libraries(chitos PRIVATE kicad)
-target_compile_definitions(chitos PRIVATE CHITOS_FOOTPRINT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../footprints/fab")
 target_compile_options(chitos PRIVATE -Wall -Wextra -Wpedantic)
 
-add_executable(route src/route_main.cpp)
-target_link_libraries(route PRIVATE chitos)
+set(CHITOS_FOOTPRINT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../footprints/fab")
+add_executable(chitos_cli src/main.cpp)
+set_target_properties(chitos_cli PROPERTIES OUTPUT_NAME chitos)
+target_link_libraries(chitos_cli PRIVATE chitos)
+target_compile_definitions(chitos_cli PRIVATE CHITOS_FOOTPRINT_DIR="${CHITOS_FOOTPRINT_DIR}")
 
 option(CHITOS_BUILD_TESTS "Build the tests" ON)
 if(CHITOS_BUILD_TESTS)
@@ -110,13 +115,20 @@ if(CHITOS_BUILD_TESTS)
     tests/homotopy_test.cpp
     tests/funnel_test.cpp
     tests/milp_test.cpp
+    tests/design_test.cpp
+    tests/placement_test.cpp
+    tests/reach_test.cpp
+    tests/designs.cpp
   )
   target_link_libraries(chitos_tests PRIVATE chitos GTest::gtest_main)
-  target_compile_definitions(chitos_tests PRIVATE CHITOS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
-  # full solves, about a minute; skip with ctest -LE slow
-  add_executable(chitos_slow_tests tests/solve_test.cpp tests/export_test.cpp tests/solutions.cpp)
+  # full solves, about two minutes; skip with ctest -LE slow
+  add_executable(chitos_slow_tests tests/solve_test.cpp tests/export_test.cpp tests/designs.cpp)
   target_link_libraries(chitos_slow_tests PRIVATE chitos GTest::gtest_main)
+  foreach(suite chitos_tests chitos_slow_tests)
+    target_compile_definitions(${suite} PRIVATE CHITOS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+      CHITOS_FOOTPRINT_DIR="${CHITOS_FOOTPRINT_DIR}")
+  endforeach()
 
   enable_testing()
   add_test(NAME chitos_tests COMMAND chitos_tests)

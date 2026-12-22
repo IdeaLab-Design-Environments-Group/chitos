@@ -22,9 +22,20 @@ net_plan plan_threading(const routing_graph& g, const terminal_set& terminals, c
     const auto stops = [&](int v) { return pads.count(v) > 0 || incident[v].size() != 2; };
 
     std::set<int> walked;
-    std::set<int> reached{terminals.nodes.front()};
-    std::deque<int> queue{terminals.nodes.front()};
-    while (!queue.empty()) {
+    std::set<int> reached;
+    std::deque<int> queue;
+    const auto reach = [&](int v) {
+        if (reached.insert(v).second) queue.push_back(v);
+        for (const int w : terminals.nodes)
+            if (g.nodes[w].resource == g.nodes[v].resource && reached.insert(w).second) queue.push_back(w);
+    };
+    // a net that could not be joined up is threaded one part of it after another
+    std::size_t next_terminal = 0;
+    while (!queue.empty() || next_terminal < terminals.nodes.size()) {
+        if (queue.empty()) {
+            reach(terminals.nodes[next_terminal++]);
+            continue;
+        }
         const int start = queue.front();
         queue.pop_front();
         for (const int first : incident[start]) {
@@ -33,7 +44,7 @@ net_plan plan_threading(const routing_graph& g, const terminal_set& terminals, c
                 // the pin presses on its pad: carry on from the other side
                 walked.insert(first);
                 const int other = g.edges[first].a == start ? g.edges[first].b : g.edges[first].a;
-                if (reached.insert(other).second) queue.push_back(other);
+                reach(other);
                 continue;
             }
             cable_plan cable;
@@ -53,7 +64,7 @@ net_plan plan_threading(const routing_graph& g, const terminal_set& terminals, c
             }
             const bool pad = pads.count(v) > 0;
             cable.steps.push_back({pad ? thread_action::solder : thread_action::end, v, -1, g.nodes[v].side, 0});
-            if (reached.insert(v).second) queue.push_back(v);
+            reach(v);
             plan.cables.push_back(std::move(cable));
         }
     }

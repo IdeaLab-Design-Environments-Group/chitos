@@ -1,164 +1,196 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <map>
+#include <set>
+#include <string>
 
 #include "chitos/board.hpp"
-#include "chitos/footprint.hpp"
 #include "chitos/mesh.hpp"
 #include "chitos/solve.hpp"
+#include "designs.hpp"
 
 namespace {
 
 using chitos::edge_kind;
+using chitos::layer_side;
 using chitos::node_kind;
+using chitos::testing::design_board;
+using chitos::testing::design_json;
+using chitos::testing::fab_library;
+using chitos::testing::pad_called;
+using chitos::testing::part_called;
 
-class BoardTest : public ::testing::Test {
-protected:
-    static void SetUpTestSuite() { b_ = new chitos::board{chitos::build_board(chitos::params{})}; }
-    static void TearDownTestSuite()
-    {
-        delete b_;
-        b_ = nullptr;
-    }
-    static const chitos::board& b() { return *b_; }
-
-private:
-    static chitos::board* b_;
-};
-
-chitos::board* BoardTest::b_ = nullptr;
+const chitos::board& tetra()
+{
+    static const chitos::board b = design_board("tetra");
+    return b;
+}
 
 // A pin's tail passes through the tile, so its cable is soldered on the outer side.
-TEST_F(BoardTest, PogoTailsAreSolderedOnTop)
+TEST(Board, PogoTailsAreSolderedOnTop)
 {
-    for (std::size_t q = 0; q < b().pogos.size(); ++q)
-        for (const int v : {b().pogo_pin_nodes[q], b().pogo_pad_nodes[q]})
-            EXPECT_EQ(b().graph.nodes[v].side, chitos::layer_side::top) << "pair " << q;
+    const auto& b = tetra();
+    ASSERT_FALSE(b.pogos.empty());
+    for (std::size_t q = 0; q < b.pogos.size(); ++q)
+        for (const int v : {b.pogo_pin_nodes[q], b.pogo_pad_nodes[q]})
+            EXPECT_EQ(b.graph.nodes[v].side, layer_side::top) << "pair " << q;
 }
 
-TEST_F(BoardTest, PlacesTwelveLedsAndOneBattery)
+TEST(Board, PlacesPartsWhereTheDesignSays)
 {
-    int leds = 0;
-    int batteries = 0;
-    std::vector<int> per_face(4, 0);
-    for (const auto& p : b().parts) {
-        ASSERT_EQ(p.pads.size(), 2u);
-        EXPECT_NE(p.pads[0].net, p.pads[1].net);
-        if (p.kind == chitos::part_kind::led) {
-            ++leds;
-            ++per_face[p.face];
-        } else {
-            ++batteries;
-            EXPECT_EQ(p.face, 0);
+    const auto j = design_json("tetra");
+    ASSERT_EQ(tetra().parts.size(), j["parts"].size());
+    for (const auto& in : j["parts"]) {
+        const auto& pt = part_called(tetra(), in["id"]);
+        EXPECT_EQ(pt.face, in["tile"].get<int>());
+        EXPECT_NEAR(pt.pos.x(), in["pos"][0].get<double>(), 1e-12);
+        const double turn = in["rot"].get<double>() * M_PI / 180;
+        EXPECT_NEAR(pt.axis.x(), std::cos(turn), 1e-9);
+        EXPECT_NEAR(pt.axis.y(), std::sin(turn), 1e-9);
+    }
+}
+
+// Footprint x runs along the part's axis and y to its left, seen from the top.
+TEST(Board, PadsTurnWithTheirPart)
+{
+    const auto& led = part_called(tetra(), "D00");
+    EXPECT_LT((pad_called(led, "2").pos - (led.pos + 1.7 * led.axis)).norm(), 1e-9);
+    EXPECT_LT((pad_called(led, "1").pos - (led.pos - 1.7 * led.axis)).norm(), 1e-9);
+    EXPECT_NEAR(pad_called(led, "2").size.x(), 1.4, 1e-9);
+    EXPECT_LT((pad_called(led, "2").out - led.axis).norm(), 1e-9);
+}
+
+// Its courtyard is not centred on the origin of the slide switch.
+TEST(Board, CourtyardCentreTurnsWithThePart)
+{
+    const auto b = design_board("three_net");
+    for (const auto& pt : b.parts) {
+        chitos::vec2 lo = pt.courtyard.front();
+        chitos::vec2 hi = lo;
+        const auto local = [&](const chitos::vec2& v) {
+            const chitos::vec2 d = v - pt.pos;
+            return chitos::vec2(d.dot(pt.axis), -d.x() * pt.axis.y() + d.y() * pt.axis.x());
+        };
+        lo = hi = local(lo);
+        for (const auto& c : pt.courtyard) {
+            lo = lo.cwiseMin(local(c));
+            hi = hi.cwiseMax(local(c));
         }
-    }
-    EXPECT_EQ(leds, 12);
-    EXPECT_EQ(batteries, 1);
-    for (int n : per_face) EXPECT_EQ(n, 3);
-}
-
-// Part sizes come from the fab footprints, rotated with the part.
-TEST_F(BoardTest, PartsTakeTheirPadsFromFootprints)
-{
-    const auto lib = chitos::load_parts_library(chitos::default_footprint_dir());
-    for (const auto& p : b().parts) {
-        const auto& fp = p.kind == chitos::part_kind::led ? lib.led : lib.battery;
-        EXPECT_EQ(p.footprint, fp.name);
-        EXPECT_NEAR(p.body.x(), fp.courtyard.x(), 1e-9);
-        EXPECT_NEAR(p.body.y(), fp.courtyard.y(), 1e-9);
-        EXPECT_NEAR(p.axis.norm(), 1, 1e-9);
-        const auto& pwr = p.pads[0].net == chitos::pwr_net ? p.pads[0] : p.pads[1];
-        const auto& gnd = p.pads[0].net == chitos::pwr_net ? p.pads[1] : p.pads[0];
-        if (p.kind == chitos::part_kind::led) {
-            EXPECT_NEAR((pwr.pos - gnd.pos).norm(), 3.4, 1e-9);
-            EXPECT_NEAR(pwr.size.x(), 1.4, 1e-9);
-        } else {
-            // + on a holder tab, - on the pad under the cell
-            EXPECT_NEAR((pwr.pos - p.pos).norm(), 11.45, 1e-9);
-            EXPECT_NEAR((gnd.pos - p.pos).norm(), 0, 1e-9);
-            EXPECT_TRUE(gnd.round);
-        }
+        EXPECT_LT((local(pt.centre) - (lo + hi) / 2).norm(), 1e-9) << pt.id;
+        EXPECT_LT((pt.size - (hi - lo)).norm(), 1e-9) << pt.id;
     }
 }
 
-// Each LED points at its corner with PWR inward, so PWR rings the inside of a face and GND the
-// outside, and the two nets never have to cross.
-TEST_F(BoardTest, EveryLedPointsAtItsCornerWithPwrInward)
+// The - pad lies under the cell, so its one cable comes up through the tile from underneath.
+TEST(Board, PadUnderTheCellIsReachedFromUnderneath)
 {
-    for (const auto& pt : b().parts) {
-        if (pt.kind != chitos::part_kind::led) continue;
-        const auto& f = b().net.faces[pt.face];
-        const chitos::vec2 centre = (f.flat[0] + f.flat[1] + f.flat[2]) / 3;
-        EXPECT_NEAR(std::abs(pt.axis.dot((pt.pos - centre).normalized())), 1.0, 1e-9) << pt.id;
-        const auto& pwr = pt.pads[0].net == "PWR" ? pt.pads[0] : pt.pads[1];
-        const auto& gnd = pt.pads[0].net == "PWR" ? pt.pads[1] : pt.pads[0];
-        EXPECT_LT((pwr.pos - centre).norm(), (gnd.pos - centre).norm()) << pt.id;
+    const auto& holder = part_called(tetra(), "BT1");
+    ASSERT_TRUE(holder.cell.has_value());
+    for (std::size_t i = 0; i < holder.pads.size(); ++i) {
+        const auto& n = tetra().graph.nodes[holder.pad_nodes[i]];
+        const bool minus = holder.pads[i].name == "2";
+        EXPECT_EQ(n.side, minus ? layer_side::bottom : layer_side::top);
+        EXPECT_EQ(n.cable_limit, minus ? 1 : 3);
     }
 }
 
-TEST_F(BoardTest, BatteryPointsAtCornerZeroSquareToItsHinge)
+TEST(Board, SmallPadsTakeACableInAndOneOut)
 {
-    const auto& f = b().net.faces[0];
-    ASSERT_EQ(f.sides[1].kind, chitos::side_kind::hinge);
-    const chitos::vec2 hinge = (f.flat[2] - f.flat[1]).normalized();
-    for (const auto& pt : b().parts) {
-        if (pt.kind != chitos::part_kind::battery) continue;
-        EXPECT_NEAR(pt.axis.dot(hinge), 0, 1e-9);
-        EXPECT_GT(pt.axis.dot(f.flat[0] - pt.pos), 0);
-    }
+    for (const int v : part_called(tetra(), "D00").pad_nodes) EXPECT_EQ(tetra().graph.nodes[v].cable_limit, 2);
 }
 
-// The - pad lies under the cell, so its cable comes up through the tile from underneath.
-TEST_F(BoardTest, PadsUnderTheCellAreReachedFromUnderneath)
+TEST(Board, LegsAreSolderedFromUnderneath)
 {
-    for (const auto& pt : b().parts) {
-        if (pt.kind != chitos::part_kind::battery) continue;
-        for (std::size_t i = 0; i < pt.pads.size(); ++i) {
-            const auto& n = b().graph.nodes[pt.pad_nodes[i]];
-            const bool under = (pt.pads[i].pos - pt.pos).norm() < 10.0;
-            EXPECT_EQ(n.side, under ? chitos::layer_side::bottom : chitos::layer_side::top) << pt.pads[i].net;
-        }
-    }
-}
-
-TEST(Board, KeepsTheGivenPogoPitch)
-{
-    chitos::params p;
-    p.pogoPitch = 2.2;
-    EXPECT_NEAR(chitos::build_board(p).params.pogoPitch, 2.2, 1e-12);
+    auto j = design_json("three_net");
+    for (auto& p : j["parts"])
+        if (p["id"] == "R1") p["footprint"] = "SeeedStudio_XIAO_RP2040";
+    for (auto& p : j["parts"])
+        if (p["id"] == "D1") p["tile"] = 1;
+    j["parts"].erase(3);  // D1 would overlap the board
+    for (auto it = j["pads"].begin(); it != j["pads"].end();) it = (*it)["part"] == "D1" ? j["pads"].erase(it) : it + 1;
+    const auto b = chitos::build_board(chitos::parse_design(j), fab_library());
+    for (const auto& pad : part_called(b, "R1").pads)
+        if (pad.leg) EXPECT_EQ(pad.side, layer_side::bottom) << pad.name;
 }
 
 // Pogo connectors are the only links between faces.
-TEST_F(BoardTest, FacesMeetOnlyThroughPogoPins)
+TEST(Board, FacesMeetOnlyThroughPogoPins)
 {
-    const auto& g = b().graph;
+    const auto& g = tetra().graph;
     for (const auto& e : g.edges) {
-        if (e.kind != chitos::edge_kind::pogo) EXPECT_EQ(g.nodes[e.a].face, g.nodes[e.b].face);
+        EXPECT_EQ(e.kind, edge_kind::pogo);
+        EXPECT_NE(g.nodes[e.a].face, g.nodes[e.b].face);
+    }
+    EXPECT_EQ(g.edges.size(), tetra().pogos.size());
+}
+
+TEST(Board, NetsHoldTheirPadsBatteryFirst)
+{
+    const auto& b = tetra();
+    ASSERT_EQ(b.terminals.size(), 2u);
+    EXPECT_EQ(b.terminals[0].net, "PWR");
+    EXPECT_EQ(b.terminals[0].nodes.size(), 14u);  // 12 LEDs and both + tabs
+    EXPECT_EQ(b.terminals[1].nodes.size(), 13u);
+    for (const auto& t : b.terminals) {
+        EXPECT_EQ(chitos::pin_count(b, t), 13);
+        EXPECT_EQ(b.graph.nodes[t.nodes.front()].label.rfind("BT1", 0), 0u);
     }
 }
 
-TEST_F(BoardTest, TerminalsCoverEveryPadBatteryFirst)
+// The holder's two + tabs are one piece of metal; other pads are not joined.
+TEST(Board, PadsOfOneNameAreOnePin)
 {
-    ASSERT_EQ(b().terminals.size(), 2u);
-    EXPECT_EQ(b().terminals[0].net, "PWR");
-    EXPECT_EQ(b().terminals[1].net, "GND");
-    for (const auto& t : b().terminals) {
-        EXPECT_EQ(t.nodes.size(), 13u);
-        EXPECT_EQ(b().graph.nodes[t.nodes.front()].kind, node_kind::battery_pad);
-    }
+    std::set<int> pins;
+    for (const auto& pt : tetra().parts)
+        for (const int v : pt.pad_nodes) pins.insert(tetra().graph.nodes[v].resource);
+    EXPECT_EQ(pins.size(), 12u * 2 + 2);
 }
 
-TEST_F(BoardTest, PogoEdgesJoinPinAndPad)
+TEST(Board, OnlyPadsWithSomewhereToGoAreWired)
 {
-    const auto& g = b().graph;
-    int pogo_edges = 0;
-    for (const auto& e : g.edges)
-        if (e.kind == edge_kind::pogo) {
-            ++pogo_edges;
-            EXPECT_NEAR((g.nodes[e.a].folded - g.nodes[e.b].folded).norm(), 0, 1e-9);
+    const auto b = design_board("three_net");
+    const auto& sw = part_called(b, "S1");
+    EXPECT_TRUE(pad_called(sw, "1").wired);
+    EXPECT_FALSE(pad_called(sw, "3").wired);
+    EXPECT_EQ(pad_called(sw, "3").net, -1);
+
+    auto j = design_json("three_net");
+    j["nets"].push_back({{"name", "NC"}, {"color", "#888888"}});
+    j["pads"].push_back({{"part", "S1"}, {"pad", "3"}, {"net", "NC"}});
+    const auto lone = chitos::build_board(chitos::parse_design(j), fab_library());
+    EXPECT_EQ(pad_called(part_called(lone, "S1"), "3").net, 4);
+    EXPECT_FALSE(pad_called(part_called(lone, "S1"), "3").wired);
+}
+
+// On a 70 mm triangle the holder's + tab reaches over the tails at the middle of the side it points to.
+TEST(Board, HolderTabBlocksTheConnectorItPointsTo)
+{
+    const std::map<std::string, int> expected{{"tetra", 1}, {"three_net", 1}, {"cube", 0}};
+    for (const auto& [name, count] : expected) {
+        const auto b = design_board(name);
+        int blocked = 0;
+        for (const int part : b.connector_blocker) {
+            if (part < 0) continue;
+            ++blocked;
+            EXPECT_EQ(b.parts[part].id, "BT1") << name;
         }
-    EXPECT_EQ(pogo_edges, static_cast<int>(b().pogos.size()));
-    EXPECT_GT(pogo_edges, 0);
+        EXPECT_EQ(blocked, count) << name;
+    }
+}
+
+// A pin's tail would come out under the part standing there.
+TEST(Board, PartOverAConnectorBlocksIt)
+{
+    const auto& c = tetra().connectors.front();
+    auto j = design_json("three_net");
+    auto& led = j["parts"][3];
+    led["tile"] = c.pad_face;
+    led["pos"] = {c.female_centre.x(), c.female_centre.y()};
+    led["rot"] = std::atan2(c.female_dir.y(), c.female_dir.x()) * 180 / M_PI;
+    const auto b = chitos::build_board(chitos::parse_design(j), fab_library());
+    ASSERT_GE(b.connector_blocker.front(), 0);
+    EXPECT_EQ(b.parts[b.connector_blocker.front()].id, "D1");
 }
 
 // Regular octahedron: obtuse joints, so the female housings stand on spacers.
@@ -208,36 +240,44 @@ TEST(Contact, ShiftedPinOrTileMissesThePad)
 }
 
 // A contact whose pin is built off its pad stays open, so the net it carries is not connected.
-TEST_F(BoardTest, VerifierRejectsAShiftedContact)
+TEST(Contact, VerifierRejectsAShiftedContact)
 {
     for (const double shift : {0.0, 0.5}) {
-        chitos::board moved = b();
+        chitos::board moved = tetra();
         moved.pogos[0].pin += chitos::vec2(shift, 0);
         chitos::place_contacts(moved);
         const std::vector<chitos::terminal_set> ends{{"SIG", {moved.pogo_pin_nodes[0], moved.pogo_pad_nodes[0]}}};
-        ASSERT_EQ(moved.graph.edges[0].kind, edge_kind::pogo);
         const auto v = chitos::verify(moved.graph, ends, {{"SIG", {0}}}, chitos::pogo_close_tol, moved.params);
         EXPECT_EQ(v.ok, shift == 0.0);
     }
 }
 
 // Two nets on the two ends of one closed contact touch even if neither claims it.
-TEST_F(BoardTest, NetsOnBothEndsOfAContactAreShorted)
+TEST(Contact, NetsOnBothEndsOfAContactAreShorted)
 {
-    const std::vector<chitos::terminal_set> ends{{"A", {b().pogo_pin_nodes[0]}}, {"B", {b().pogo_pad_nodes[0]}}};
-    const auto v = chitos::verify(b().graph, ends, {{"A", {}}, {"B", {}}}, chitos::pogo_close_tol, b().params);
+    const auto& b = tetra();
+    const std::vector<chitos::terminal_set> ends{{"A", {b.pogo_pin_nodes[0]}}, {"B", {b.pogo_pad_nodes[0]}}};
+    const auto v = chitos::verify(b.graph, ends, {{"A", {}}, {"B", {}}}, chitos::pogo_close_tol, b.params);
     EXPECT_FALSE(v.ok);
     EXPECT_EQ(v.shorts.size(), 1u);
 }
 
-TEST_F(BoardTest, ResourcesInRangeAndFoldedMatchesFace)
+TEST(Contact, PinAndPadMeetWhenFolded)
 {
-    const auto& g = b().graph;
-    for (const auto& n : g.nodes) {
+    const auto& g = tetra().graph;
+    ASSERT_FALSE(g.edges.empty());
+    for (const auto& e : g.edges) EXPECT_NEAR((g.nodes[e.a].folded - g.nodes[e.b].folded).norm(), 0, 1e-9);
+}
+
+TEST(Board, ResourcesInRangeAndFoldedMatchesFace)
+{
+    const auto& b = tetra();
+    for (const auto& n : b.graph.nodes) {
         EXPECT_GE(n.resource, 0);
-        EXPECT_LT(n.resource, g.resource_count);
-        if (n.kind == node_kind::pogo_end && n.face == b().pogos[n.source_id].pin_face) continue;  // a pin tip
-        EXPECT_NEAR((b().net.faces[n.face].to_folded(n.pos) - n.folded).norm(), 0, 1e-9);
+        EXPECT_LT(n.resource, b.graph.resource_count);
+        EXPECT_FALSE(n.label.empty());
+        if (n.kind == node_kind::pogo_end && n.face == b.pogos[n.source_id].pin_face) continue;  // a pin tip
+        EXPECT_NEAR((b.net.faces[n.face].to_folded(n.pos) - n.folded).norm(), 0, 1e-9);
     }
 }
 

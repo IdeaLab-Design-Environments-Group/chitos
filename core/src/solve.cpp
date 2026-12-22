@@ -1,59 +1,106 @@
 #include "chitos/solve.hpp"
 
+#include "chitos/placement.hpp"
+#include "chitos/reach.hpp"
 #include "chitos/select.hpp"
 
 #include <algorithm>
-#include <map>
-#include <utility>
+#include <chrono>
+#include <set>
+#include <sstream>
 
 namespace chitos {
 
 namespace {
 
-// Pins used per connector housing.
-std::map<int, int> pins_used(const routing_graph& g, const route_result& r)
+bool found(const selection& s) { return s.status == milp_status::optimal || s.status == milp_status::feasible; }
+
+class stopwatch {
+public:
+    double seconds() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count(); }
+
+private:
+    std::chrono::steady_clock::time_point start_{std::chrono::steady_clock::now()};
+};
+
+solution routed(const board& b, const selection& sel, const stopwatch& clock)
 {
-    std::map<int, int> out;
-    for (const auto& n : r.nets)
-        for (const int e : n.edges)
-            if (g.edges[e].group >= 0) ++out[g.edges[e].group];
-    return out;
+    solution s{b, {}, {}, {}};
+    s.routes = apply_selection(s.b, sel);
+    s.check = check_routes(s.b, s.routes);
+    s.stats.seconds = clock.seconds();
+    if (found(sel)) s.stats.gap = sel.gap;
+    s.stats.objective = sel.objective;
+    s.stats.notes = b.notes;
+    return s;
+}
+
+std::string no_answer(const selection& sel, double limit)
+{
+    if (sel.status == milp_status::infeasible) return "the cables and connectors do not all fit; there is not even a partial routing";
+    std::ostringstream out;
+    out << "no routing was found within " << limit << " s; move parts apart or raise milpTimeLimit";
+    return out.str();
 }
 
 }  // namespace
 
-solution solve(const params& p) { return solve(p, make_tet_net(p.L)); }
-
-solution solve(const params& p, net n)
+verification check_routes(const board& b, const std::vector<net_route>& routes)
 {
-    solution s;
-    s.b = build_board(p, std::move(n));
-    const selection sel = select_cables(s.b, s.b.params);
-    s.routes.nets = apply_selection(s.b, sel);
-    s.routes.converged = sel.status == milp_status::optimal || sel.status == milp_status::feasible;
-    s.routes.iterations = 1;
-    s.check = verify(s.b.graph, s.b.terminals, s.routes.nets, pogo_close_tol, s.b.params);
-    if (!s.routes.converged) s.check.messages.push_back("cable selection found no solution");
-    std::vector<std::string> placement = pogo_threading_errors(s.b, s.routes.nets);
-    const std::vector<std::string> on_pads = pad_hole_errors(s.b, s.routes.nets);
-    placement.insert(placement.end(), on_pads.begin(), on_pads.end());
-    s.check.messages.insert(s.check.messages.end(), placement.begin(), placement.end());
-    s.check.ok = s.check.ok && s.routes.converged && placement.empty();
+    board posed = b;
+    place_contacts(posed);
+    verification v = verify(posed.graph, posed.terminals, routes, pogo_close_tol, posed.params);
+    const std::vector<std::string> misplaced = placement_errors(posed, routes);
+    v.messages.insert(v.messages.end(), misplaced.begin(), misplaced.end());
+    v.ok = v.ok && misplaced.empty();
+    return v;
+}
+
+solution solve(const board& b, const std::function<void(const solution&)>& on_better)
+{
+    const stopwatch clock;
+    const std::vector<offered_cable> offered = offer_cables(b);
+    const reach_report reach = check_reach(b, offered);
+    select_options o;
+    o.lost = reach.lost;
+    o.time_limit = b.params.milpTimeLimit;
+    if (on_better)
+        o.on_better = [&](const selection& sel) {
+            const solution s = routed(b, sel, clock);
+            if (s.check.ok) on_better(s);
+        };
+    selection sel = select_cables(b, offered, o);
+    if (sel.status == milp_status::infeasible) {
+        o.may_skip = true;
+        o.on_better = {};
+        o.time_limit = std::max(1.0, b.params.milpTimeLimit - clock.seconds());
+        sel = select_cables(b, offered, o);
+    }
+
+    solution s = routed(b, sel, clock);
+    std::vector<std::string> why = reach.messages;
+    for (const net_pin& pin : sel.skipped)
+        why.push_back(b.terminals[pin.net].net + ": no room for a cable to " + pin_label(b, pin) +
+                      " beside the other cables, holes and connectors");
+    if (!found(sel)) why.push_back(no_answer(sel, b.params.milpTimeLimit));
+    s.check.messages.insert(s.check.messages.begin(), why.begin(), why.end());
+    s.check.ok = s.check.ok && why.empty();
     return s;
 }
 
 std::vector<int> connectors_used(const solution& s)
 {
-    std::vector<int> out;
-    for (const auto& [grp, n] : pins_used(s.b.graph, s.routes)) out.push_back(grp);
-    return out;
+    std::set<int> out;
+    for (const net_route& r : s.routes)
+        for (const int e : r.edges)
+            if (s.b.graph.edges[e].kind == edge_kind::pogo) out.insert(s.b.graph.edges[e].group);
+    return {out.begin(), out.end()};
 }
 
 int count_edges(const solution& s, int net, edge_kind kind)
 {
-    int n = 0;
-    for (const int e : s.routes.nets.at(net).edges) n += s.b.graph.edges[e].kind == kind ? 1 : 0;
-    return n;
+    const std::vector<int>& edges = s.routes.at(net).edges;
+    return static_cast<int>(std::count_if(edges.begin(), edges.end(), [&](int e) { return s.b.graph.edges[e].kind == kind; }));
 }
 
 }  // namespace chitos

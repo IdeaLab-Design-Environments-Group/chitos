@@ -18,7 +18,7 @@ polygon square(double x0, double y0, double x1, double y1) { return {{x0, y0}, {
 // 10x10 tile minus a centred 2x2 obstacle at margin 0.5
 region centred_obstacle()
 {
-    return chitos::free_region(square(0, 0, 10, 10), {square(4, 4, 6, 6)}, 0.5);
+    return chitos::free_region(square(0, 0, 10, 10), {{square(4, 4, 6, 6), {}}}, 0.5);
 }
 
 double cross(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
@@ -69,7 +69,7 @@ TEST(FreeSpace, SegmentInside)
 
 TEST(FreeSpace, ObstacleTouchingTileEdge)
 {
-    const auto r = chitos::free_region(square(0, 0, 10, 10), {square(4, 0, 6, 2)}, 0.5);
+    const auto r = chitos::free_region(square(0, 0, 10, 10), {{square(4, 0, 6, 2), {}}}, 0.5);
     // 9x9 inset minus the 3x2 notch the grown obstacle bites from it
     EXPECT_NEAR(chitos::area(r), 81 - 6, tol);
     EXPECT_EQ(r.outer.size(), 1u);
@@ -104,7 +104,7 @@ TEST(FreeSpace, TileCornersAreNotReflex)
 
 TEST(FreeSpace, NotchCornersAreReflex)
 {
-    const auto r = chitos::free_region(square(0, 0, 10, 10), {square(4, 0, 6, 2)}, 0.5);
+    const auto r = chitos::free_region(square(0, 0, 10, 10), {{square(4, 0, 6, 2), {}}}, 0.5);
     const auto corners = chitos::free_corners(r);
     ASSERT_EQ(corners.size(), 2u);
     for (const auto& c : corners) EXPECT_NEAR(c.pos.y(), 2.5, tol);
@@ -191,6 +191,24 @@ TEST(FreeSpace, LocateOutsideIsMinusOne)
     const int hit = chitos::locate(t, {2, 2});
     ASSERT_GE(hit, 0);
     EXPECT_TRUE(triangle_contains(t, hit, {2, 2}));
+}
+
+// The way in to a pad stays free although the part around it is grown.
+TEST(FreeRegion, OpeningsStayFree)
+{
+    const auto r = chitos::free_region(square(0, 0, 20, 20), {{square(8, 8, 12, 12), {square(11, 0, 20, 20)}}}, 1.0);
+    EXPECT_FALSE(chitos::contains(r, {10, 10}));
+    EXPECT_FALSE(chitos::contains(r, {7.5, 10}));
+    EXPECT_TRUE(chitos::contains(r, {11.5, 10}));
+}
+
+TEST(Rings, GrowShrinkAndOverlap)
+{
+    EXPECT_NEAR(chitos::area({{chitos::grown(square(0, 0, 4, 4), 1)}, {}}), 36, 1e-6);
+    EXPECT_NEAR(chitos::area({{chitos::grown(square(0, 0, 4, 4), -1)}, {}}), 4, 1e-6);
+    EXPECT_TRUE(chitos::grown(square(0, 0, 4, 4), -3).empty());
+    EXPECT_NEAR(chitos::shared_area(square(0, 0, 4, 4), square(3, 3, 8, 8)), 1, 1e-6);
+    EXPECT_NEAR(chitos::shared_area(square(0, 0, 4, 4), square(4, 0, 8, 8)), 0, 1e-6);
 }
 
 }  // namespace

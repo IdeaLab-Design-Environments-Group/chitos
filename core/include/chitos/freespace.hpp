@@ -16,10 +16,28 @@ struct region {
     std::vector<polygon> holes;  // CW rings, each inside one outer
 };
 
+// A keep-out. Its openings, such as the way in to a pad, stay free once it is grown.
+struct obstacle {
+    polygon body;
+    std::vector<polygon> openings;
+};
+
 // The tile inset by margin, minus every obstacle grown by margin (mitered corners).
-region free_region(const polygon& tile, const std::vector<polygon>& obstacles, double margin);
+region free_region(const polygon& tile, const std::vector<obstacle>& obstacles, double margin);
 
 double area(const region& r);
+
+// The same ring in the winding contains() expects of an outline.
+polygon counter_clockwise(polygon ring);
+
+// The ring moved out by margin, or in if negative; empty if nothing is left.
+polygon grown(const polygon& ring, double margin);
+
+// Regular polygon around a circle, so that it covers it.
+polygon circle_polygon(const vec2& centre, double radius);
+
+// Area two rings share.
+double shared_area(const polygon& a, const polygon& b);
 
 // Inside an outer ring and outside every hole; the boundary counts as inside.
 bool contains(const region& r, const vec2& p);

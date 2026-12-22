@@ -1,109 +1,240 @@
 #include "chitos/board.hpp"
 
+#include "chitos/overlap.hpp"
+
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <set>
+#include <sstream>
 #include <utility>
 
 namespace chitos {
 
 namespace {
 
-constexpr double coin_cell_radius = 10.0;  // CR2032: 20 mm across
+constexpr double area_tol = 1e-4;  // mm2, below clipping noise
 
-class graph_builder {
-public:
-    explicit graph_builder(board& b) : b_{b} {}
+std::string millimetres(double v)
+{
+    std::ostringstream out;
+    out.precision(3);
+    out << v << " mm";
+    return out.str();
+}
 
-    int add_node(node_kind kind, int face, layer_side side, const vec2& pos, int resource, int source = -1)
-    {
-        node n;
-        n.kind = kind;
-        n.face = face;
-        n.side = side;
-        n.pos = pos;
-        n.folded = b_.net.faces[face].to_folded(pos);
-        n.resource = resource;
-        n.source_id = source;
-        b_.graph.nodes.push_back(n);
-        return static_cast<int>(b_.graph.nodes.size()) - 1;
-    }
+std::string pad_label(const part& pt, const part_pad& pad) { return pt.id + " pad " + pad.name; }
 
-    int new_resource() { return b_.graph.resource_count++; }
+// A small pad holds the cable in and the cable out; a longer one as many as lie side by side on it.
+int pad_cable_limit(const part_pad& pad, bool covered, const params& p)
+{
+    // one cable fits through the tile to a pad under the part
+    if (covered) return 1;
+    constexpr int in_and_out = 2;
+    return std::clamp(static_cast<int>(pad.size.maxCoeff() / p.cableDiameter), in_and_out,
+                      std::max(in_and_out, p.maxPadCables));
+}
 
-    void add_edge(int a, int b, edge_kind kind, layer_side side, double length)
-    {
-        b_.graph.edges.push_back({a, b, kind, side, length});
-    }
-
-    // Each pin and pad has a tail through the tile; its cable is soldered to the tail on top.
-    void add_pogos()
-    {
-        for (int i = 0; i < static_cast<int>(b_.pogos.size()); ++i) {
-            const pogo_pair& q = b_.pogos[i];
-            const int pin = add_node(node_kind::pogo_end, q.pin_face, layer_side::top, q.pin, new_resource(), i);
-            const int pad = add_node(node_kind::pogo_end, q.pad_face, layer_side::top, q.pad, new_resource(), i);
-            add_edge(pin, pad, edge_kind::pogo, layer_side::none, 0);
-            b_.graph.edges.back().group = q.connector;
-            b_.pogo_pin_nodes.push_back(pin);
-            b_.pogo_pad_nodes.push_back(pad);
-        }
-        place_contacts(b_);
-    }
-
-    void add_parts()
-    {
-        terminal_set pwr{pwr_net, {}};
-        terminal_set gnd{gnd_net, {}};
-        // battery first so each net's tree grows out of it
-        std::stable_sort(b_.parts.begin(), b_.parts.end(), [](const part& x, const part& y) {
-            return x.kind == part_kind::battery && y.kind != part_kind::battery;
-        });
-        for (part& pt : b_.parts)
-            for (const part_pad& pad : pt.pads) {
-                const bool battery = pt.kind == part_kind::battery;
-                const node_kind kind = battery ? node_kind::battery_pad : node_kind::led_pad;
-                // a pad under the cell is soldered from underneath, through the tile
-                const bool under_cell = battery && (pad.pos - pt.pos).norm() < coin_cell_radius;
-                const int v = add_node(kind, pt.face, under_cell ? layer_side::bottom : layer_side::top, pad.pos,
-                                       new_resource());
-                pt.pad_nodes.push_back(v);
-                (pad.net == pwr_net ? pwr : gnd).nodes.push_back(v);
-            }
-        b_.terminals = {pwr, gnd};
-    }
-
-private:
-    board& b_;
-};
-
-// Footprint pads mapped onto the face, footprint x along `axis`. LEDs: 1 cathode, 2 anode.
-// Coin-cell holder: 1 the + tab, 2 the - pad under the cell.
-part make_part(std::string id, part_kind kind, int face, const vec2& pos, const vec2& axis, const footprint_info& fp)
+part place_part(const design_part& in, const footprint_info& fp)
 {
     part pt;
-    pt.id = std::move(id);
-    pt.kind = kind;
-    pt.face = face;
-    pt.pos = pos;
+    pt.id = in.id;
     pt.footprint = fp.name;
-    pt.axis = axis.normalized();
-    pt.body = fp.courtyard;
+    pt.face = in.tile;
+    pt.pos = in.pos;
+    const double turn = in.rot * M_PI / 180;
+    pt.axis = {std::cos(turn), std::sin(turn)};
+    pt.size = fp.size;
+    pt.cell = fp.cell;
     const vec2 across(-pt.axis.y(), pt.axis.x());
-    const auto place = [&](const std::string& net, const char* name) {
-        const footprint_pad& pad = fp.pad(name);
-        pt.pads.push_back({net, pos + pt.axis * pad.pos.x() + across * pad.pos.y(), pad.size, pad.round});
-    };
-    if (kind == part_kind::led) {
-        place(pwr_net, "2");
-        place(gnd_net, "1");
-    } else {
-        place(pwr_net, "1");
-        place(gnd_net, "2");
+    const auto turned = [&](const vec2& v) -> vec2 { return pt.axis * v.x() + across * v.y(); };
+    pt.centre = pt.pos + turned(fp.centre);
+    for (const vec2& c : fp.courtyard) pt.courtyard.push_back(pt.pos + turned(c));
+    for (const vec2& c : fp.body) pt.body.push_back(pt.pos + turned(c));
+    for (const footprint_pad& pad : fp.pads) {
+        part_pad q;
+        q.name = pad.name;
+        q.pos = pt.pos + turned(pad.pos);
+        q.size = pad.size;
+        q.out = turned(pad.out);
+        q.round = pad.round;
+        q.leg = pad.leg;
+        // a leg pokes through the tile; a pad under the part is reached through it
+        q.side = pad.leg || pad.covered ? layer_side::bottom : layer_side::top;
+        pt.pads.push_back(std::move(q));
     }
     return pt;
 }
 
+void check_on_tile(const part& pt, const net& net)
+{
+    if (pt.face < 0 || pt.face >= static_cast<int>(net.faces.size()))
+        throw design_error{pt.id + " is on tile " + std::to_string(pt.face) + ", but there are only " +
+                           std::to_string(net.faces.size()) + " tiles"};
+    const polygon& tile = net.faces[pt.face].flat;
+    const auto off = [&](const polygon& ring) { return area({{ring}, {}}) - shared_area(ring, tile) > area_tol; };
+    const std::string over = " reaches over the edge of tile " + std::to_string(pt.face);
+    for (const part_pad& pad : pt.pads)
+        if (off(pad_outline(pt, pad))) throw design_error{pad_label(pt, pad) + over};
+    if (off(pt.body)) throw design_error{pt.id + over};
+    if (pt.cell && off(circle_polygon(pt.pos, *pt.cell))) throw design_error{pt.id + "'s cell" + over};
+}
+
+void check_overlaps(const std::vector<part>& parts)
+{
+    const auto rings = [](const part& pt) {
+        std::vector<polygon> out{pt.courtyard};
+        if (pt.cell) out.push_back(circle_polygon(pt.pos, *pt.cell));
+        return out;
+    };
+    for (std::size_t i = 0; i < parts.size(); ++i)
+        for (std::size_t j = i + 1; j < parts.size(); ++j) {
+            if (parts[i].face != parts[j].face) continue;
+            for (const polygon& a : rings(parts[i]))
+                for (const polygon& b : rings(parts[j]))
+                    if (shared_area(a, b) > area_tol) throw design_error{parts[i].id + " and " + parts[j].id + " overlap"};
+        }
+}
+
+// Two nets' cables end side by side on neighbouring pads, so the pads stand at least that far apart.
+void check_solder_room(const std::vector<part>& parts, const params& p)
+{
+    struct end {
+        const part* pt;
+        const part_pad* pad;
+    };
+    std::vector<end> ends;
+    for (const part& pt : parts)
+        for (const part_pad& pad : pt.pads)
+            if (pad.wired) ends.push_back({&pt, &pad});
+    for (std::size_t i = 0; i < ends.size(); ++i)
+        for (std::size_t j = i + 1; j < ends.size(); ++j) {
+            const auto& [a, pa] = ends[i];
+            const auto& [b, pb] = ends[j];
+            if (a->face != b->face || pa->side != pb->side || pa->net == pb->net) continue;
+            const double apart = (pa->pos - pb->pos).norm();
+            if (apart < strip_touch_fraction * p.cableDiameter)
+                throw design_error{pad_label(*a, *pa) + " and " + pad_label(*b, *pb) + " are " + millimetres(apart) +
+                                   " apart, too close to solder a " + millimetres(p.cableDiameter) + " cable to each"};
+        }
+}
+
+// Puts each listed pad on its net and marks the ones that need a cable.
+void assign_nets(std::vector<part>& parts, const design& d)
+{
+    std::vector<std::set<std::pair<std::string, std::string>>> pins(d.nets.size());
+    for (const design_pad& in : d.pads) {
+        part& pt = *std::find_if(parts.begin(), parts.end(), [&](const part& q) { return q.id == in.part; });
+        const int net = static_cast<int>(std::find(d.nets.begin(), d.nets.end(), in.net) - d.nets.begin());
+        bool found = false;
+        for (part_pad& pad : pt.pads)
+            if (pad.name == in.pad) {
+                pad.net = net;
+                found = true;
+            }
+        if (!found) throw design_error{pt.id + " (" + pt.footprint + ") has no pad " + in.pad};
+        pins[net].insert({in.part, in.pad});
+    }
+    for (part& pt : parts)
+        for (part_pad& pad : pt.pads) pad.wired = pad.net >= 0 && pins[pad.net].size() > 1;
+}
+
+int add_node(board& b, node_kind kind, int face, layer_side side, const vec2& pos, int resource, int source = -1)
+{
+    node n;
+    n.kind = kind;
+    n.face = face;
+    n.side = side;
+    n.pos = pos;
+    n.folded = b.net.faces[face].to_folded(pos);
+    n.resource = resource;
+    n.source_id = source;
+    b.graph.nodes.push_back(std::move(n));
+    return static_cast<int>(b.graph.nodes.size()) - 1;
+}
+
+// Joints are numbered from 1 within their kind.
+std::string joint_label(const std::vector<joint>& joints, int j)
+{
+    int number = 0;
+    for (int i = 0; i <= j; ++i) number += joints[i].hinge == joints[j].hinge ? 1 : 0;
+    return (joints[j].hinge ? "hinge " : "seam ") + std::to_string(number);
+}
+
+// Each pin and pad has a tail through the tile; its cable is soldered to the tail on top.
+void add_pogos(board& b)
+{
+    const std::vector<joint> joints = net_joints(b.net);
+    for (int i = 0; i < static_cast<int>(b.pogos.size()); ++i) {
+        const pogo_pair& q = b.pogos[i];
+        const std::string label = joint_label(joints, q.seam) + " pin " + std::to_string(q.index + 1);
+        const auto add_end = [&](int face, const vec2& pos, const char* end) {
+            const int v = add_node(b, node_kind::pogo_end, face, layer_side::top, pos, b.graph.resource_count++, i);
+            b.graph.nodes[v].label = label + end;
+            return v;
+        };
+        const int pin = add_end(q.pin_face, q.pin, " (male)");
+        const int pad = add_end(q.pad_face, q.pad, " (female)");
+        edge e{pin, pad, edge_kind::pogo, layer_side::none, 0};
+        e.group = q.connector;
+        b.graph.edges.push_back(e);
+        b.pogo_pin_nodes.push_back(pin);
+        b.pogo_pad_nodes.push_back(pad);
+    }
+    place_contacts(b);
+}
+
+void add_pads(board& b)
+{
+    for (part& pt : b.parts) {
+        std::map<std::string, int> pin;  // resource per pad name
+        for (const part_pad& pad : pt.pads) {
+            // unnamed pads are only mechanical
+            auto it = pin.find(pad.name);
+            if (it == pin.end() || pad.name.empty()) it = pin.insert_or_assign(pad.name, b.graph.resource_count++).first;
+            const int v = add_node(b, node_kind::pad, pt.face, pad.side, pad.pos, it->second);
+            b.graph.nodes[v].cable_limit = pad_cable_limit(pad, pad.out.isZero(), b.params);
+            b.graph.nodes[v].label = pad_label(pt, pad);
+            pt.pad_nodes.push_back(v);
+        }
+    }
+    // a cell's pads first, so that each net's tree grows out of the battery
+    for (const bool cell : {true, false})
+        for (const part& pt : b.parts)
+            for (std::size_t i = 0; i < pt.pads.size(); ++i)
+                if (pt.pads[i].net >= 0 && pt.cell.has_value() == cell)
+                    b.terminals[pt.pads[i].net].nodes.push_back(pt.pad_nodes[i]);
+}
+
+// A connector's tails come out on top and its housing lies underneath; no part may be in the way of either.
+int blocker_of(const board& b, const pogo_connector& c)
+{
+    const double rim = b.params.hole_diameter() / 2;
+    for (std::size_t i = 0; i < b.parts.size(); ++i) {
+        const part& pt = b.parts[i];
+        const region keep_out{{grown(pt.courtyard, rim)}, {}};
+        for (const int q : c.pairs) {
+            const pogo_pair& pair = b.pogos[q];
+            if ((pair.pin_face == pt.face && contains(keep_out, pair.pin)) ||
+                (pair.pad_face == pt.face && contains(keep_out, pair.pad)))
+                return static_cast<int>(i);
+        }
+        for (const part_pad& pad : pt.pads)
+            if (pad.side == layer_side::bottom && (pad.leg || pad.wired) && pogo_covers(c, pt.face, pad.pos, rim, b.params))
+                return static_cast<int>(i);
+    }
+    return -1;
+}
+
 }  // namespace
+
+polygon pad_outline(const part& pt, const part_pad& pad)
+{
+    if (pad.round) return circle_polygon(pad.pos, pad.size.x() / 2);
+    const vec2 u = pt.axis * (pad.size.x() / 2);
+    const vec2 v = vec2(-pt.axis.y(), pt.axis.x()) * (pad.size.y() / 2);
+    return {pad.pos - u - v, pad.pos + u - v, pad.pos + u + v, pad.pos - u + v};
+}
 
 vec3 pin_tip(const net& net, const pogo_pair& q, double standoff)
 {
@@ -127,42 +258,44 @@ void place_contacts(board& b)
     }
 }
 
-std::vector<part> place_parts(const net& net, const params& p, const parts_library& lib)
+int pin_count(const board& b, const terminal_set& t)
 {
-    std::vector<part> parts;
-    for (const face& f : net.faces) {
-        const vec2 c = f.centroid();
-        for (int k = 0; k < f.corners(); ++k) {
-            const vec2 pos = c + p.ledInset * (f.flat[k] - c);
-            // pointing at the corner, PWR inward: PWR rings the inside of the face, GND the outside
-            const vec2 radial = (f.flat[k] - c).normalized();
-            parts.push_back(make_part("D" + std::to_string(f.id) + std::to_string(k), part_kind::led, f.id, pos,
-                                      -radial, lib.led));
-        }
-    }
-    const face& root = net.faces[0];
-    // towards corner 0; on the tetrahedron that is square to the hinge opposite it
-    const vec2 axis = (root.flat[0] - root.centroid()).normalized();
-    parts.push_back(make_part("BT1", part_kind::battery, root.id, root.centroid(), axis, lib.battery));
-    return parts;
+    std::set<int> pins;
+    for (const int v : t.nodes) pins.insert(b.graph.nodes[v].resource);
+    return static_cast<int>(pins.size());
 }
 
-board build_board(const params& p) { return build_board(p, make_tet_net(p.L)); }
-
-board build_board(const params& p, chitos::net net)
+board build_board(const design& d, const footprint_texts& footprints)
 {
     board b;
-    const parts_library lib = load_parts_library(default_footprint_dir());
-    b.params = p;
-    b.net = std::move(net);
+    b.params = d.params;
+    tile_net tiles = make_tiles(d.mesh, d.tiles);
+    b.net = std::move(tiles.net);
+    b.notes = std::move(tiles.notes);
+    b.params.pogoPins = d.joint_pins;
+    b.params.pogoPins.resize(net_joints(b.net).size(), 2);
+    // a surface of one tile has no joints, but the list may not be empty
+    if (b.params.pogoPins.empty()) b.params.pogoPins = {2};
+
+    std::map<std::string, footprint_info> parsed;
+    for (const design_part& in : d.parts) {
+        const auto text = footprints.find(in.footprint);
+        if (text == footprints.end()) throw design_error{in.id + " uses footprint " + in.footprint + ", which is not in the library"};
+        if (!parsed.count(in.footprint)) parsed.emplace(in.footprint, parse_footprint(text->first, text->second));
+        b.parts.push_back(place_part(in, parsed.at(in.footprint)));
+        check_on_tile(b.parts.back(), b.net);
+    }
+    check_overlaps(b.parts);
+    assign_nets(b.parts, d);
+    check_solder_room(b.parts, b.params);
+    for (const std::string& name : d.nets) b.terminals.push_back({name, {}});
+
     pogo_set pogo = pogo_candidates(b.net, b.params);
     b.connectors = std::move(pogo.connectors);
     b.pogos = std::move(pogo.pairs);
-    b.parts = place_parts(b.net, b.params, lib);
-
-    graph_builder g{b};
-    g.add_pogos();
-    g.add_parts();
+    add_pogos(b);
+    add_pads(b);
+    for (const pogo_connector& c : b.connectors) b.connector_blocker.push_back(blocker_of(b, c));
     return b;
 }
 

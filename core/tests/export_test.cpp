@@ -6,7 +6,7 @@
 #include <string>
 
 #include "chitos/export.hpp"
-#include "solutions.hpp"
+#include "designs.hpp"
 
 namespace {
 
@@ -14,11 +14,10 @@ class ExportTest : public ::testing::Test {
 protected:
     static void SetUpTestSuite()
     {
-        j_ = new nlohmann::json(chitos::result_json(s(), chitos::params{}));
+        j_ = new nlohmann::json(chitos::result_json(s()));
     }
     static void TearDownTestSuite() { delete j_; }
-    // faces link only through pogo connectors, so the default solve has holes and connectors to export
-    static const chitos::solution& s() { return chitos::testing::default_solution(); }
+    static const chitos::solution& s() { return chitos::testing::solved("three_net"); }
     static const nlohmann::json& j() { return *j_; }
 
 private:
@@ -29,11 +28,14 @@ nlohmann::json* ExportTest::j_ = nullptr;
 
 TEST_F(ExportTest, HasEveryTopLevelKey)
 {
-    for (const char* key : {"version", "params", "faces", "field", "lanes", "holes", "hingeSlots", "pogoPairs", "pogoConnectors",
-                            "components", "nets", "verification", "stats"})
-        EXPECT_TRUE(j().contains(key)) << key;
-    EXPECT_EQ(j()["version"], 1);
-    EXPECT_EQ(j()["params"]["L"], 70.0);
+    const std::set<std::string> expected{"version", "params", "faces", "joints", "holes", "pogoPairs", "pogoConnectors",
+                                         "components", "nets", "threading", "verification", "stats"};
+    std::set<std::string> keys;
+    for (const auto& [key, value] : j().items()) keys.insert(key);
+    EXPECT_EQ(keys, expected);
+    EXPECT_EQ(j()["version"], 2);
+    for (const char* key : {"wPogo", "wirePitch", "pogoPitch", "pogoPins", "cableAwg", "cableDiameter", "holeDiameter"})
+        EXPECT_TRUE(j()["params"].contains(key)) << key;
 }
 
 TEST_F(ExportTest, FacesCarryPoseAndHinge)
@@ -44,23 +46,35 @@ TEST_F(ExportTest, FacesCarryPoseAndHinge)
         const auto& h = j()["faces"][f]["hinge"];
         ASSERT_TRUE(h.is_object());
         EXPECT_NEAR(h["foldAngle"].get<double>(), s().b.net.faces[f].fold_angle, 1e-12);
+        EXPECT_EQ(j()["faces"][f]["sheet"], 0);
     }
     const auto& r = j()["faces"][1]["rotation"];
     EXPECT_NEAR(r[0][1].get<double>(), s().b.net.faces[1].rotation(0, 1), 1e-12);
 }
 
+TEST_F(ExportTest, JointsDescribeEveryPairOfTilesThatMeet)
+{
+    ASSERT_EQ(j()["joints"].size(), 6u);
+    for (const auto& q : j()["joints"]) {
+        EXPECT_NEAR(q["length"].get<double>(), 70, 1e-9);
+        EXPECT_NEAR(q["dihedral"].get<double>(), std::acos(1.0 / 3), 1e-9);
+        EXPECT_EQ(q["maxPins"], 5);
+        const auto& side = j()["faces"][q["faceA"].get<int>()]["sides"][q["sideA"].get<int>()];
+        EXPECT_EQ(side["partnerFace"], q["faceB"]);
+        EXPECT_EQ(side["kind"], q["hinge"].get<bool>() ? "hinge" : "seam");
+    }
+    for (const auto& c : j()["pogoConnectors"]) EXPECT_LT(c["joint"].get<int>(), 6);
+}
+
 TEST_F(ExportTest, FacesNameTheirParent)
 {
     EXPECT_EQ(j()["faces"][0]["parent"], -1);
-    for (int f = 1; f < 4; ++f) EXPECT_EQ(j()["faces"][f]["parent"], 0);
+    for (int f = 1; f < 4; ++f) EXPECT_EQ(j()["faces"][f]["parent"], s().b.net.faces[f].parent);
 }
 
 TEST_F(ExportTest, CountsMatchTheSolution)
 {
     EXPECT_EQ(j()["holes"].size(), s().b.holes.size());
-    EXPECT_TRUE(j()["field"].empty());
-    EXPECT_TRUE(j()["lanes"].empty());
-    EXPECT_TRUE(j()["hingeSlots"].empty());
     EXPECT_EQ(j()["pogoPairs"].size(), s().b.pogos.size());
     EXPECT_EQ(j()["pogoConnectors"].size(), s().b.connectors.size());
     for (const auto& c : j()["pogoConnectors"]) {
@@ -74,9 +88,25 @@ TEST_F(ExportTest, CountsMatchTheSolution)
             EXPECT_GT(q["riser"].get<double>(), 0.0);
         }
     }
-    EXPECT_EQ(j()["components"].size(), 13u);
-    ASSERT_EQ(j()["nets"].size(), 2u);
-    for (int n = 0; n < 2; ++n) EXPECT_EQ(j()["nets"][n]["segments"].size(), s().routes.nets[n].edges.size());
+    ASSERT_EQ(j()["nets"].size(), 4u);
+    for (int n = 0; n < 4; ++n) EXPECT_EQ(j()["nets"][n]["segments"].size(), s().routes[n].edges.size());
+}
+
+TEST_F(ExportTest, ComponentsCarryTheirFootprintAndNets)
+{
+    ASSERT_EQ(j()["components"].size(), 6u);
+    const auto& holder = j()["components"][0];
+    EXPECT_EQ(holder["id"], "BT1");
+    EXPECT_NEAR(holder["cell"]["radius"].get<double>(), 10, 1e-9);
+    EXPECT_EQ(holder["pads"].size(), 3u);
+    const auto& sw = j()["components"][1];
+    EXPECT_EQ(sw["footprint"], "Switch_Slide_Top_CnK_JS102011SCQN_8.5x3.5mm");
+    EXPECT_FALSE(sw.contains("cell"));
+    for (const auto& pad : sw["pads"]) {
+        const std::string name = pad["name"];
+        EXPECT_EQ(pad["net"], name == "1" ? nlohmann::json("SW") : name == "2" ? nlohmann::json("BAT") : nlohmann::json(nullptr));
+        EXPECT_EQ(pad["side"], "top");
+    }
 }
 
 TEST_F(ExportTest, UsedHolesNamedByNet)
@@ -89,18 +119,23 @@ TEST_F(ExportTest, UsedHolesNamedByNet)
             nets.insert(h["net"].get<std::string>());
         }
     EXPECT_GT(used, 0);
-    EXPECT_EQ(nets, (std::set<std::string>{"PWR", "GND"}));
+    std::set<std::string> threaded;
+    for (const auto& n : j()["nets"])
+        for (const auto& seg : n["segments"])
+            if (seg["kind"] == "through") threaded.insert(n["name"].get<std::string>());
+    EXPECT_EQ(nets, threaded);
 }
 
-// Threading steps cover each net's cables once, solder point to solder point, starting at the battery.
+// Threading steps cover each net's cables once, solder point to solder point, a net with the battery starting there.
 TEST_F(ExportTest, ThreadingCoversEveryCableFromTheBattery)
 {
-    ASSERT_EQ(j()["threading"].size(), 2u);
-    for (std::size_t n = 0; n < 2; ++n) {
+    ASSERT_EQ(j()["threading"].size(), 4u);
+    for (std::size_t n = 0; n < 4; ++n) {
         const auto& t = j()["threading"][n];
         EXPECT_EQ(t["net"], j()["nets"][n]["name"]);
         ASSERT_FALSE(t["cables"].empty());
-        EXPECT_EQ(t["cables"][0]["steps"][0]["label"].get<std::string>().rfind("BT1", 0), 0u);
+        if (t["net"] == "BAT" || t["net"] == "GND")
+            EXPECT_EQ(t["cables"][0]["steps"][0]["label"].get<std::string>().rfind("BT1", 0), 0u);
         std::size_t moves = 0;
         double length = 0;
         for (const auto& c : t["cables"]) {
@@ -142,7 +177,9 @@ TEST_F(ExportTest, ThroughHolesMatchThroughSegments)
 TEST_F(ExportTest, VerificationAndStatsCopied)
 {
     EXPECT_EQ(j()["verification"]["ok"], s().check.ok);
-    EXPECT_EQ(j()["stats"]["iterations"], s().routes.iterations);
+    EXPECT_NEAR(j()["stats"]["objective"].get<double>(), s().stats.objective, 1e-9);
+    EXPECT_TRUE(j()["stats"]["gap"].is_number());
+    EXPECT_TRUE(j()["stats"]["notes"].is_array());
 }
 
 TEST_F(ExportTest, SegmentSidesOnRunsAndPads)
@@ -161,7 +198,6 @@ TEST_F(ExportTest, HolePathsListEveryUsedHoleInStitchOrder)
     for (const auto& n : j()["nets"]) {
         const std::string name = n["name"];
         std::set<int> listed;
-        ASSERT_FALSE(n["holePaths"].empty()) << name;
         for (const auto& path : n["holePaths"]) {
             ASSERT_FALSE(path.empty());
             for (std::size_t k = 0; k < path.size(); ++k) {

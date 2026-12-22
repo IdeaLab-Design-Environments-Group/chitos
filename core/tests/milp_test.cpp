@@ -20,7 +20,7 @@ TEST(Milp, KnapsackPicksTheBestItems)
     EXPECT_EQ(a, 0);
     EXPECT_EQ(c, 2);
     m.add_row({{a, 5}, {b, 4}, {c, 3}}, -1e30, 8);
-    const auto r = chitos::solve_milp(m, 10);
+    const auto r = chitos::solve_milp(m);
     ASSERT_EQ(r.status, milp_status::optimal);
     EXPECT_NEAR(r.objective, -14, 1e-6);
     ASSERT_EQ(r.values.size(), 3u);
@@ -34,7 +34,7 @@ TEST(Milp, ContradictoryBoundsAreInfeasible)
     chitos::milp_model m;
     const int x = m.add_var(1, 0, 1, false);
     m.add_row({{x, 1}}, 2, 1e30);
-    EXPECT_EQ(chitos::solve_milp(m, 10).status, milp_status::infeasible);
+    EXPECT_EQ(chitos::solve_milp(m).status, milp_status::infeasible);
 }
 
 TEST(Milp, ContinuousLp)
@@ -43,7 +43,7 @@ TEST(Milp, ContinuousLp)
     const int x = m.add_var(1, 0, 1e30, false);
     const int y = m.add_var(1, 0, 1e30, false);
     m.add_row({{x, 1}, {y, 1}}, 1, 1e30);
-    const auto r = chitos::solve_milp(m, 10);
+    const auto r = chitos::solve_milp(m);
     ASSERT_EQ(r.status, milp_status::optimal);
     EXPECT_NEAR(r.objective, 1, 1e-6);
     EXPECT_NEAR(r.values[x] + r.values[y], 1, 1e-6);
@@ -54,10 +54,32 @@ TEST(Milp, IntegralityRoundsUp)
     chitos::milp_model m;
     const int x = m.add_var(1, 0, 3, true);
     m.add_row({{x, 2}}, 3, 1e30);
-    const auto r = chitos::solve_milp(m, 10);
+    const auto r = chitos::solve_milp(m);
     ASSERT_EQ(r.status, milp_status::optimal);
     EXPECT_NEAR(r.values[x], 2, 1e-6);
     EXPECT_NEAR(r.objective, 2, 1e-6);
+}
+
+TEST(Milp, NothingToDecideIsOptimal) { EXPECT_EQ(chitos::solve_milp({}).status, milp_status::optimal); }
+
+TEST(Milp, ReportsEachBetterSolution)
+{
+    chitos::milp_model m;
+    std::vector<std::pair<int, double>> weight;
+    for (int i = 0; i < 12; ++i) weight.push_back({m.add_var(-10.0 - (i * 7) % 5, 0, 1, true), 3.0 + (i * 5) % 7});
+    m.add_row(weight, -1e30, 20);
+    std::vector<double> seen;
+    chitos::milp_options o;
+    o.on_better = [&](const chitos::milp_result& r) {
+        EXPECT_EQ(r.values.size(), 12u);
+        seen.push_back(r.objective);
+    };
+    const auto r = chitos::solve_milp(m, o);
+    ASSERT_EQ(r.status, milp_status::optimal);
+    ASSERT_FALSE(seen.empty());
+    EXPECT_TRUE(std::is_sorted(seen.rbegin(), seen.rend()));
+    EXPECT_NEAR(seen.back(), r.objective, 1e-6);
+    EXPECT_LE(r.gap, 1e-4);
 }
 
 TEST(CliqueCover, CoversEveryEdgeWithCliques)

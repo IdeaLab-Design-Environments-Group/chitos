@@ -1,9 +1,10 @@
-#include <algorithm>
-#include <set>
-#include <map>
 #include "chitos/export.hpp"
+
 #include "chitos/threading.hpp"
 
+#include <algorithm>
+#include <map>
+#include <set>
 #include <string>
 
 namespace chitos {
@@ -33,13 +34,23 @@ const char* kind_name(edge_kind k)
     return "run";
 }
 
+const char* side_kind_name(side_kind k)
+{
+    switch (k) {
+    case side_kind::hinge: return "hinge";
+    case side_kind::seam: return "seam";
+    case side_kind::boundary: return "boundary";
+    }
+    return "boundary";
+}
+
 json face_json(const face& f)
 {
     json rot = json::array();
     for (int r = 0; r < 3; ++r) rot.push_back({f.rotation(r, 0), f.rotation(r, 1), f.rotation(r, 2)});
     json sides = json::array();
     for (const face_side& s : f.sides)
-        sides.push_back({{"kind", s.kind == side_kind::hinge ? "hinge" : "seam"},
+        sides.push_back({{"kind", side_kind_name(s.kind)},
                          {"partnerFace", s.partner_face},
                          {"partnerSide", s.partner_side}});
     json hinge = nullptr;
@@ -52,7 +63,7 @@ json face_json(const face& f)
     json folded = json::array();
     for (const vec3& p : f.folded) folded.push_back(pt(p));
     return {{"id", f.id},
-            {"role", f.role == face_role::centre ? "centre" : "flap"},
+            {"sheet", f.sheet},
             {"parent", f.parent},
             {"flat", flat},
             {"folded", folded},
@@ -62,12 +73,53 @@ json face_json(const face& f)
             {"hinge", hinge}};
 }
 
+json faces_json(const net& n)
+{
+    json out = json::array();
+    for (const face& f : n.faces) out.push_back(face_json(f));
+    return out;
+}
+
+// Stands in for max_pins of pogo.hpp until that is merged: the most pins of a connector that closes on this joint.
+int largest_fit(const net& n, const joint& j, const params& p)
+{
+    constexpr int fewest = 2;
+    constexpr int most = 5;
+    const double length = n.faces[j.face_a].side_length(j.side_a);
+    const auto spans = closing_intervals(n, j, p);
+    for (int pins = most; pins >= fewest; --pins) {
+        const double pin_span = (pins - 1) * p.pogoPitch;
+        const double housing = pogo_housing_length(pins, p);
+        for (const auto& [from, to] : spans)
+            if (std::max(from * length + pin_span / 2, p.pogoCornerInset + housing / 2) <=
+                std::min(to * length - pin_span / 2, length - p.pogoCornerInset - housing / 2))
+                return pins;
+    }
+    return 0;
+}
+
+json joints_json(const net& n, const params& p)
+{
+    json out = json::array();
+    for (const joint& j : net_joints(n))
+        out.push_back({{"id", out.size()},
+                       {"faceA", j.face_a},
+                       {"sideA", j.side_a},
+                       {"faceB", j.face_b},
+                       {"sideB", j.side_b},
+                       {"hinge", j.hinge},
+                       {"length", n.faces[j.face_a].side_length(j.side_a)},
+                       {"dihedral", dihedral_angle(n, j)},
+                       {"maxPins", largest_fit(n, j, p)}});
+    return out;
+}
+
 // Which net uses each node: -1 if none.
 std::vector<int> node_nets(const solution& s)
 {
     std::vector<int> out(s.b.graph.nodes.size(), -1);
-    for (int n = 0; n < static_cast<int>(s.routes.nets.size()); ++n)
-        for (const int e : s.routes.nets[n].edges) out[s.b.graph.edges[e].a] = out[s.b.graph.edges[e].b] = n;
+    for (int n = 0; n < static_cast<int>(s.routes.size()); ++n)
+        for (const int e : s.routes[n].edges) out[s.b.graph.edges[e].a] = out[s.b.graph.edges[e].b] = n;
     return out;
 }
 
@@ -81,8 +133,7 @@ json hole_paths(const routing_graph& g, const std::vector<int>& edges)
         incident[g.edges[i].b].push_back(i);
     }
     const auto is_stop = [&](int v) {
-        return incident[v].size() != 2 || g.nodes[v].kind == node_kind::led_pad ||
-               g.nodes[v].kind == node_kind::battery_pad;
+        return incident[v].size() != 2 || g.nodes[v].kind == node_kind::pad;
     };
     std::set<int> walked;
     json out = json::array();
@@ -113,7 +164,7 @@ json nets_json(const solution& s)
 {
     const routing_graph& g = s.b.graph;
     json out = json::array();
-    for (const net_route& r : s.routes.nets) {
+    for (const net_route& r : s.routes) {
         json segs = json::array();
         double length = 0;
         for (const int i : r.edges) {
@@ -132,43 +183,19 @@ json nets_json(const solution& s)
     return out;
 }
 
-// Names a node the way a person threading the board finds it.
-std::string node_label(const board& b, int v)
-{
-    const node& n = b.graph.nodes[v];
-    switch (n.kind) {
-    case node_kind::led_pad:
-    case node_kind::battery_pad:
-        for (const part& pt : b.parts)
-            for (std::size_t i = 0; i < pt.pad_nodes.size(); ++i)
-                if (pt.pad_nodes[i] == v) return pt.id + " " + pt.pads[i].net + " pad";
-        break;
-    case node_kind::hole: return "hole " + std::to_string(n.source_id) + (n.side == layer_side::top ? " (top)" : " (underside)");
-    case node_kind::pogo_end: {
-        const pogo_pair& q = b.pogos[n.source_id];
-        const std::vector<joint> joints = net_joints(b.net);
-        int number = 1;  // joints are numbered within their kind
-        for (int j = 0; j < q.seam; ++j) number += joints[j].hinge == joints[q.seam].hinge ? 1 : 0;
-        const std::string joint = (joints[q.seam].hinge ? "hinge " : "seam ") + std::to_string(number);
-        return joint + " pin " + std::to_string(q.index + 1) + (n.face == q.pin_face ? " (male)" : " (female)");
-    }
-    }
-    return "node " + std::to_string(v);
-}
-
 json threading_json(const solution& s)
 {
     const routing_graph& g = s.b.graph;
     json out = json::array();
-    for (std::size_t n = 0; n < s.routes.nets.size(); ++n) {
-        const net_plan plan = plan_threading(g, s.b.terminals[n], s.routes.nets[n]);
+    for (std::size_t n = 0; n < s.routes.size(); ++n) {
+        const net_plan plan = plan_threading(g, s.b.terminals[n], s.routes[n]);
         json cables = json::array();
         for (const cable_plan& c : plan.cables) {
             json steps = json::array();
             for (const thread_step& st : c.steps) {
                 const node& at = g.nodes[st.node];
                 steps.push_back({{"action", action_name(st.action)},
-                                 {"label", node_label(s.b, st.node)},
+                                 {"label", at.label},
                                  {"at", anchor(at.face, at.pos)},
                                  {"side", st.side == layer_side::none ? json(nullptr) : json(side_name(st.side))},
                                  {"length", st.length}});
@@ -188,112 +215,126 @@ json verification_json(const verification& v)
     return {{"ok", v.ok}, {"nets", nets}, {"shorts", v.shorts}, {"messages", v.messages}};
 }
 
-json stats_json(const solution& s)
+json holes_json(const solution& s, const std::vector<int>& used)
 {
-    json notes = json::array();
-    if (!s.routes.converged)
-        notes.push_back("router did not converge in " + std::to_string(s.routes.iterations) + " iterations");
-    return {{"iterations", s.routes.iterations}, {"notes", notes}};
+    json out = json::array();
+    for (const hole_site& h : s.b.holes) {
+        const int net = std::max(used[h.top_node], used[h.bottom_node]);
+        out.push_back({{"id", out.size()},
+                       {"face", h.face},
+                       {"pos", pt(h.pos)},
+                       {"net", net_or_null(net, s.b.terminals)},
+                       {"through", true}});
+    }
+    return out;
+}
+
+json pogos_json(const board& b, const std::vector<int>& used)
+{
+    json out = json::array();
+    for (std::size_t i = 0; i < b.pogos.size(); ++i) {
+        const pogo_pair& q = b.pogos[i];
+        out.push_back({{"id", i},
+                       {"joint", q.seam},
+                       {"connector", q.connector},
+                       {"index", q.index},
+                       {"pin", anchor(q.pin_face, q.pin)},
+                       {"pad", anchor(q.pad_face, q.pad)},
+                       {"pos3d", pt(q.meet)},
+                       {"base3d", pt(q.base)},
+                       {"riser", q.riser},
+                       {"axisAngle", q.axis_angle},
+                       {"net", net_or_null(used[b.pogo_pin_nodes[i]], b.terminals)}});
+    }
+    return out;
+}
+
+json connectors_json(const board& b, const std::vector<int>& used)
+{
+    const params& p = b.params;
+    json out = json::array();
+    for (std::size_t i = 0; i < b.connectors.size(); ++i) {
+        const pogo_connector& c = b.connectors[i];
+        json net_per_pin = json::array();
+        for (const int k : c.pairs) net_per_pin.push_back(net_or_null(used[b.pogo_pin_nodes[k]], b.terminals));
+        const bool populated = std::any_of(net_per_pin.begin(), net_per_pin.end(), [](const json& n) { return !n.is_null(); });
+        out.push_back({{"id", i},
+                       {"joint", c.seam},
+                       {"pins", c.pins},
+                       {"male", {{"face", c.pin_face}, {"pos", pt(c.male_centre)}, {"dir", pt(c.male_dir)}}},
+                       {"female", {{"face", c.pad_face}, {"pos", pt(c.female_centre)}, {"dir", pt(c.female_dir)}}},
+                       {"length", c.length},
+                       {"width", p.pogoHousingWidth},
+                       {"femaleLength", c.female_length},
+                       {"femaleWidth", p.pogoFemaleWidth},
+                       {"maleHeight", p.pogoMaleHeight},
+                       {"femaleHeight", p.pogoStandoff},
+                       {"magnetDiameter", p.pogoMagnetDiameter},
+                       {"magnetOffset", (c.pins - 1) * p.pogoPitch / 2 + p.pogoMagnetOffset},
+                       {"standoff", c.standoff},
+                       {"pairs", c.pairs},
+                       {"pinNets", net_per_pin},
+                       {"used", populated}});
+    }
+    return out;
+}
+
+json parts_json(const board& b)
+{
+    json out = json::array();
+    for (const part& q : b.parts) {
+        json pads = json::array();
+        for (const part_pad& pad : q.pads)
+            pads.push_back({{"name", pad.name},
+                            {"net", net_or_null(pad.net, b.terminals)},
+                            {"pos", pt(pad.pos)},
+                            {"size", pt(pad.size)},
+                            {"round", pad.round},
+                            {"side", side_name(pad.side)}});
+        json one = {{"id", q.id},
+                    {"footprint", q.footprint},
+                    {"face", q.face},
+                    {"pos", pt(q.pos)},
+                    {"axis", pt(q.axis)},
+                    {"body", pt(q.size)},
+                    {"bodyCentre", pt(q.centre)},
+                    {"pads", pads}};
+        if (q.cell) one["cell"] = {{"pos", pt(q.pos)}, {"radius", *q.cell}};
+        out.push_back(std::move(one));
+    }
+    return out;
 }
 
 }  // namespace
 
-nlohmann::json result_json(const solution& s, const params& /*given*/)
+json tiles_json(const tile_net& tiles, const params& p)
+{
+    return {{"version", 1},
+            {"faces", faces_json(tiles.net)},
+            {"joints", joints_json(tiles.net, p)},
+            {"notes", tiles.notes}};
+}
+
+json result_json(const solution& s)
 {
     const board& b = s.b;
-    const params& p = b.params;  // as given, with sizes the footprints decide
     const std::vector<int> used = node_nets(s);
-
-    json faces = json::array();
-    for (const face& f : b.net.faces) faces.push_back(face_json(f));
-
-    // a cable may lie over a hole; only the ones it goes through are drilled
-    std::vector<char> through_node(b.graph.nodes.size(), 0);
-    for (const auto& r : s.routes.nets)
-        for (const int e : r.edges)
-            if (b.graph.edges[e].kind == edge_kind::through) through_node[b.graph.edges[e].a] = 1;
-    json holes = json::array();
-    for (std::size_t i = 0; i < b.holes.size(); ++i) {
-        const hole_site& h = b.holes[i];
-        const int net = std::max(used[h.top_node], used[h.bottom_node]);
-        const bool through = through_node[h.top_node] || through_node[h.bottom_node];
-        holes.push_back({{"id", i}, {"face", h.face}, {"pos", pt(h.pos)}, {"net", net_or_null(net, b.terminals)},
-                         {"through", through}});
-    }
-
-    json pogos = json::array();
-    for (std::size_t i = 0; i < b.pogos.size(); ++i) {
-        const pogo_pair& q = b.pogos[i];
-        const int net = std::max(used[b.pogo_pin_nodes[i]], used[b.pogo_pad_nodes[i]]);
-        pogos.push_back({{"id", i},
-                         {"seam", q.seam},
-                         {"connector", q.connector},
-                         {"index", q.index},
-                         {"pin", anchor(q.pin_face, q.pin)},
-                         {"pad", anchor(q.pad_face, q.pad)},
-                         {"pos3d", pt(q.meet)},
-                         {"base3d", pt(q.base)},
-                         {"riser", q.riser},
-                         {"axisAngle", q.axis_angle},
-                         {"net", net_or_null(net, b.terminals)}});
-    }
-
-    json connectors = json::array();
-    for (std::size_t i = 0; i < b.connectors.size(); ++i) {
-        const pogo_connector& c = b.connectors[i];
-        json net_per_pin = json::array();
-        for (const int k : c.pairs)
-            net_per_pin.push_back(net_or_null(std::max(used[b.pogo_pin_nodes[k]], used[b.pogo_pad_nodes[k]]), b.terminals));
-        const bool populated = std::any_of(net_per_pin.begin(), net_per_pin.end(), [](const json& n) { return !n.is_null(); });
-        connectors.push_back({{"id", i},
-                              {"seam", c.seam},
-                              {"pins", c.pins},
-                              {"male", {{"face", c.pin_face}, {"pos", pt(c.male_centre)}, {"dir", pt(c.male_dir)}}},
-                              {"female", {{"face", c.pad_face}, {"pos", pt(c.female_centre)}, {"dir", pt(c.female_dir)}}},
-                              {"length", c.length},
-                              {"width", p.pogoHousingWidth},
-                              {"femaleLength", c.female_length},
-                              {"femaleWidth", p.pogoFemaleWidth},
-                              {"maleHeight", p.pogoMaleHeight},
-                              {"femaleHeight", p.pogoStandoff},
-                              {"magnetDiameter", p.pogoMagnetDiameter},
-                              {"magnetOffset", (c.pins - 1) * p.pogoPitch / 2 + p.pogoMagnetOffset},
-                              {"standoff", c.standoff},
-                              {"pairs", c.pairs},
-                              {"pinNets", net_per_pin},
-                              {"used", populated}});
-    }
-
-    json parts = json::array();
-    for (const part& pt_ : b.parts) {
-        json pads = json::array();
-        for (const part_pad& pad : pt_.pads)
-            pads.push_back({{"net", pad.net}, {"pos", pt(pad.pos)}, {"size", pt(pad.size)}, {"round", pad.round}});
-        parts.push_back({{"id", pt_.id},
-                         {"kind", pt_.kind == part_kind::led ? "led" : "battery"},
-                         {"face", pt_.face},
-                         {"pos", pt(pt_.pos)},
-                         {"footprint", pt_.footprint},
-                         {"axis", pt(pt_.axis)},
-                         {"body", pt(pt_.body)},
-                         {"pads", pads}});
-    }
-
-    return {{"version", 1},
-            {"params", p},
-            {"faces", faces},
-            // kept empty for older viewers
-            {"field", json::array()},
-            {"lanes", json::array()},
-            {"holes", holes},
-            {"hingeSlots", json::array()},
-            {"pogoPairs", pogos},
-            {"pogoConnectors", connectors},
-            {"components", parts},
+    return {{"version", 2},
+            {"params", b.params},
+            {"faces", faces_json(b.net)},
+            {"joints", joints_json(b.net, b.params)},
+            {"holes", holes_json(s, used)},
+            {"pogoPairs", pogos_json(b, used)},
+            {"pogoConnectors", connectors_json(b, used)},
+            {"components", parts_json(b)},
             {"nets", nets_json(s)},
             {"threading", threading_json(s)},
             {"verification", verification_json(s.check)},
-            {"stats", stats_json(s)}};
+            {"stats",
+             {{"seconds", s.stats.seconds},
+              {"gap", s.stats.gap ? json(*s.stats.gap) : json(nullptr)},
+              {"objective", s.stats.objective},
+              {"notes", s.stats.notes}}}};
 }
 
 }  // namespace chitos

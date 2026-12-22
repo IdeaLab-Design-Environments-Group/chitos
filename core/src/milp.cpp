@@ -42,7 +42,8 @@ bool load(Highs& h, const milp_model& m)
 milp_status status_of(const Highs& h)
 {
     switch (h.getModelStatus()) {
-    case HighsModelStatus::kOptimal: return milp_status::optimal;
+    case HighsModelStatus::kOptimal:
+    case HighsModelStatus::kModelEmpty: return milp_status::optimal;
     case HighsModelStatus::kInfeasible: return milp_status::infeasible;
     case HighsModelStatus::kTimeLimit:
         return h.getInfo().primal_solution_status == kSolutionStatusFeasible ? milp_status::feasible
@@ -93,20 +94,29 @@ std::vector<std::vector<int>> clique_cover(int n, const std::vector<std::pair<in
     return out;
 }
 
-milp_result solve_milp(const milp_model& m, double time_limit_s, double rel_gap)
+milp_result solve_milp(const milp_model& m, const milp_options& o)
 {
     Highs h;
     h.setOptionValue("output_flag", false);
     h.setOptionValue("log_to_console", false);
-    h.setOptionValue("time_limit", time_limit_s);
+    h.setOptionValue("threads", 1);
+    h.setOptionValue("time_limit", o.time_limit);
     h.setOptionValue("mip_heuristic_effort", 0.3);
-    h.setOptionValue("mip_rel_gap", rel_gap);
+    h.setOptionValue("mip_rel_gap", o.rel_gap);
     milp_result out;
-    if (!load(h, m) || h.run() == HighsStatus::kError) return out;
+    if (!load(h, m)) return out;
+    if (o.on_better) {
+        h.setCallback([&](int, const std::string&, const HighsCallbackOutput* data, HighsCallbackInput*, void*) {
+            o.on_better({milp_status::feasible, data->mip_solution, data->objective_function_value, data->mip_gap});
+        });
+        h.startCallback(kCallbackMipImprovingSolution);
+    }
+    if (h.run() == HighsStatus::kError) return out;
     out.status = status_of(h);
     if (out.status == milp_status::optimal || out.status == milp_status::feasible) {
         out.values = h.getSolution().col_value;
         out.objective = h.getInfo().objective_function_value;
+        out.gap = h.getInfo().mip_gap;
     }
     return out;
 }

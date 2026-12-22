@@ -15,6 +15,7 @@ namespace {
 constexpr int clip_precision = 6;
 constexpr double miter_limit = 2.0;
 constexpr double eps = 1e-9;
+constexpr int circle_sides = 32;
 
 double cross(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
 
@@ -47,6 +48,12 @@ polygon to_ring(const Clipper2Lib::PathD& path)
     ring.reserve(path.size());
     for (const auto& p : path) ring.emplace_back(p.x, p.y);
     return ring;
+}
+
+Clipper2Lib::PathsD inflate(const Clipper2Lib::PathsD& paths, double margin)
+{
+    using namespace Clipper2Lib;
+    return InflatePaths(paths, margin, JoinType::Miter, EndType::Polygon, miter_limit, clip_precision);
 }
 
 void collect(const Clipper2Lib::PolyPathD& node, region& r)
@@ -143,21 +150,59 @@ triangulation from_cdt(const CDT::Triangulation<double>& cdt)
 
 }  // namespace
 
-region free_region(const polygon& tile, const std::vector<polygon>& obstacles, double margin)
+region free_region(const polygon& tile, const std::vector<obstacle>& obstacles, double margin)
 {
     using namespace Clipper2Lib;
-    const PathsD inset = InflatePaths({to_path(tile)}, -margin, JoinType::Miter, EndType::Polygon, miter_limit,
-                                      clip_precision);
+    const PathsD inset = inflate({to_path(tile)}, -margin);
+    PathsD plain;
     PathsD blocked;
-    for (const polygon& o : obstacles) blocked.push_back(to_path(o));
-    blocked = Union(blocked, FillRule::NonZero, clip_precision);
-    blocked = InflatePaths(blocked, margin, JoinType::Miter, EndType::Polygon, miter_limit, clip_precision);
+    for (const obstacle& o : obstacles) {
+        if (o.openings.empty()) {
+            plain.push_back(to_path(o.body));
+            continue;
+        }
+        PathsD openings;
+        for (const polygon& w : o.openings) openings.push_back(to_path(w));
+        for (PathD& path : Difference(inflate({to_path(o.body)}, margin), openings, FillRule::NonZero, clip_precision))
+            blocked.push_back(std::move(path));
+    }
+    // grown together, so that obstacles that touch leave no notch between them
+    for (PathD& path : inflate(Union(plain, FillRule::NonZero, clip_precision), margin)) blocked.push_back(std::move(path));
 
     PolyTreeD tree;
     BooleanOp(ClipType::Difference, FillRule::NonZero, inset, blocked, tree, clip_precision);
     region r;
     collect(tree, r);
     return r;
+}
+
+polygon counter_clockwise(polygon ring) { return oriented(std::move(ring), true); }
+
+polygon grown(const polygon& ring, double margin)
+{
+    polygon best;
+    for (const auto& path : inflate({to_path(ring)}, margin)) {
+        polygon out = to_ring(path);
+        if (best.empty() || std::abs(signed_area(out)) > std::abs(signed_area(best))) best = std::move(out);
+    }
+    return best;
+}
+
+polygon circle_polygon(const vec2& centre, double radius)
+{
+    const double r = radius / std::cos(M_PI / circle_sides);
+    polygon out;
+    for (int i = 0; i < circle_sides; ++i) {
+        const double a = 2 * M_PI * i / circle_sides;
+        out.push_back(centre + r * vec2(std::cos(a), std::sin(a)));
+    }
+    return out;
+}
+
+double shared_area(const polygon& a, const polygon& b)
+{
+    using namespace Clipper2Lib;
+    return std::abs(Area(Intersect({to_path(a)}, {to_path(b)}, FillRule::NonZero, clip_precision)));
 }
 
 double area(const region& r)

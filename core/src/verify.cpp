@@ -41,16 +41,19 @@ private:
     std::vector<int> parent_;
 };
 
-bool is_pad_kind(node_kind k) { return k == node_kind::led_pad || k == node_kind::battery_pad; }
-
 bool valid_node(const routing_graph& g, int v) { return v >= 0 && v < static_cast<int>(g.nodes.size()); }
+
+std::string name_of(const routing_graph& g, int v)
+{
+    return g.nodes[v].label.empty() ? "node " + std::to_string(v) : g.nodes[v].label;
+}
 
 // A cable runs straight and bends only where it is locked, so a run into a hole goes through it
 // and a run to a pogo pin crosses on it.
 // Pads sit on top, so each is reached on the top side. A cable splits only at its net's pads, each
 // holding at most its cable limit. Returns the problem count.
 int check_cables(const routing_graph& g, const std::vector<terminal_set>& terminals,
-                 const std::vector<net_route>& routes, const params& p, std::vector<std::string>& messages)
+                 const std::vector<net_route>& routes, std::vector<std::string>& messages)
 {
     const std::vector<int> through = through_edges(g);
     int problems = 0;
@@ -66,9 +69,9 @@ int check_cables(const routing_graph& g, const std::vector<terminal_set>& termin
             if (t.net == r.net) pads.insert(t.nodes.begin(), t.nodes.end());
         for (const auto [v, d] : degree) {
             if (!valid_node(g, v)) continue;
-            const int limit = pads.count(v) ? cable_limit(g.nodes[v], p) : 2;
+            const int limit = pads.count(v) ? g.nodes[v].cable_limit : 2;
             if (limit >= 0 && d > limit) {
-                messages.push_back(r.net + ": " + std::to_string(d) + " cables meet at node " + std::to_string(v) +
+                messages.push_back(r.net + ": " + std::to_string(d) + " cables meet at " + name_of(g, v) +
                                    (pads.count(v) ? ", over the pad's limit" : ", away from a pad"));
                 ++problems;
             }
@@ -83,17 +86,17 @@ int check_cables(const routing_graph& g, const std::vector<terminal_set>& termin
             // a pad or pin tail is reached on the side the board put it
             layer_side pad_side = layer_side::top;
             for (const int v : {e.a, e.b})
-                if (valid_node(g, v) && (is_pad_kind(g.nodes[v].kind) || g.nodes[v].kind == node_kind::pogo_end) &&
+                if (valid_node(g, v) && g.nodes[v].kind != node_kind::hole &&
                     g.nodes[v].side != layer_side::none)
                     pad_side = g.nodes[v].side;
             if (e.kind == edge_kind::pad && e.side != pad_side) {
-                messages.push_back(r.net + ": pad link " + std::to_string(i) + " does not reach its pad on " +
+                messages.push_back(r.net + ": cable from " + name_of(g, e.a) + " to " + name_of(g, e.b) + " does not reach its pad on " +
                                    (pad_side == layer_side::top ? "top" : "the underside"));
                 ++problems;
             }
             for (const int v : {e.a, e.b})
                 if (valid_node(g, v) && through[v] >= 0 && !uses[through[v]]) {
-                    messages.push_back(r.net + ": cable at node " + std::to_string(v) + " does not go through its hole or pin");
+                    messages.push_back(r.net + ": cable at " + name_of(g, v) + " does not go through its hole or pin");
                     ++problems;
                 }
         }
@@ -139,8 +142,9 @@ int check_room(const routing_graph& g, const std::vector<net_route>& routes, dou
                         clash = (e1 - e0).norm() > 0 && (f1 - f0).norm() > 0 && same_strip(e0, e1, f0, f1, cable);
                     }
                     if (!clash) continue;
-                    messages.push_back(routes[x].net + " edge " + std::to_string(i) + " and " + routes[y].net +
-                                       " edge " + std::to_string(j) + " lie in the same place");
+                    messages.push_back(routes[x].net + " from " + name_of(g, e.a) + " to " + name_of(g, e.b) + " and " +
+                                       routes[y].net + " from " + name_of(g, f.a) + " to " + name_of(g, f.b) +
+                                       " lie in the same place");
                     ++problems;
                 }
     return problems;
@@ -162,7 +166,7 @@ int check_holes(const routing_graph& g, const std::vector<net_route>& routes, co
             const node& a = g.nodes[drilled[i]];
             const node& b = g.nodes[drilled[j]];
             const double apart = (a.pos - b.pos).norm();
-            if (a.face != b.face || apart >= p.hole_diameter() + p.holeWeb - rounding) continue;
+            if (a.face != b.face || apart >= p.wire_pitch() - rounding) continue;
             messages.push_back("holes " + std::to_string(a.source_id) + " and " + std::to_string(b.source_id) +
                                " on tile " + std::to_string(a.face) + " are only " + std::to_string(apart) + " mm apart");
             ++problems;
@@ -202,7 +206,7 @@ verification verify(const routing_graph& g, const std::vector<terminal_set>& ter
             if (e.kind == edge_kind::pogo) {
                 const double gap = (g.nodes[e.a].folded - g.nodes[e.b].folded).norm();
                 if (gap > close_tol) {
-                    out.messages.push_back(r.net + ": pogo edge " + std::to_string(i) + " open, ends " +
+                    out.messages.push_back(r.net + ": contact at " + name_of(g, e.a) + " open, ends " +
                                            std::to_string(gap) + " mm apart when folded");
                     continue;
                 }
@@ -236,7 +240,7 @@ verification verify(const routing_graph& g, const std::vector<terminal_set>& ter
             if (!valid_node(g, v)) continue;
             const int rv = sets.find(v);
             if (rv == root) ++check.reached;
-            else out.messages.push_back(t.net + ": terminal node " + std::to_string(v) + " not reached");
+            else out.messages.push_back(t.net + ": " + name_of(g, v) + " not reached");
             auto& nets = nets_at_root[rv];
             if (nets.empty() || nets.back() != i) nets.push_back(i);
             example_node.try_emplace(rv, v);
@@ -252,11 +256,10 @@ verification verify(const routing_graph& g, const std::vector<terminal_set>& ter
                 if (!reported.insert({nets[a], nets[b]}).second) continue;
                 const int v = example_node[root];
                 out.shorts.push_back(terminals[nets[a]].net + "-" + terminals[nets[b]].net +
-                                     " short at node " + std::to_string(v) + " (resource " +
-                                     std::to_string(g.nodes[v].resource) + ")");
+                                     " short at " + name_of(g, v));
             }
 
-    const int cable_problems = check_cables(g, terminals, routes, p, out.messages) +
+    const int cable_problems = check_cables(g, terminals, routes, out.messages) +
                                check_room(g, routes, p.cableDiameter, p.pogoPitch, out.messages) +
                                check_holes(g, routes, p, out.messages);
     out.ok = out.shorts.empty() && cable_problems == 0;

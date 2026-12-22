@@ -10,7 +10,7 @@ namespace chitos {
 
 struct params {
     // shape
-    double L{70.0};  // tetrahedron edge length, when no mesh is given; 70 fits 5-pin EDAC housings on every joint
+    double L{70.0};  // edge of the tetrahedron the tests fold; 70 fits 5-pin EDAC housings on every joint
 
     // routing weights
     double wPogo{20.0};       // mm-equivalent cost per pogo edge
@@ -25,7 +25,7 @@ struct params {
     int cableCandidates{3};   // candidate cables per solder pair, per graph
     int maxCableHoles{6};
     int cableNeighbours{4};   // pogo ends each solder point is paired with, nearest first
-    double milpTimeLimit{120.0};  // s, per solve
+    double milpTimeLimit{300.0};  // s, per solve
     double milpGap{0.05};        // relative optimality gap accepted
 
     // magnetic pogo connectors: EDAC MPM (male) / MPF (female) VB0 series, from the part drawings
@@ -56,12 +56,10 @@ struct params {
     double holeWeb{1.3};            // material left between neighbouring holes
 
     double hole_diameter() const;
-    double wire_pitch() const;      // the shortest cable run between two holes
+    double wire_pitch() const;      // least distance between two holes' centres
 
     // parts
-    double ledInset{0.55};          // LED sits this fraction of the way from centroid to a corner
-    int ledPadCables{2};            // cables soldered to one LED pad: in and out
-    int batteryPadCables{3};        // cables soldered to one battery holder pad
+    int maxPadCables{3};  // most cables soldered to one pad, however large
 };
 
 void to_json(nlohmann::json& j, const params& p);

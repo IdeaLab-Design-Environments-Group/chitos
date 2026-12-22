@@ -13,18 +13,19 @@ namespace chitos {
 struct face_sides {
     int face{};
     polygon tile;
-    region top;     // tile and part bodies grown by the cable margin
-    region bottom;  // tile only; candidate housings are handled as conflicts
+    region top;     // tile less parts and unwired pads grown by the cable margin, open around wired pads
+    region bottom;  // tile less unwired legs; candidate housings are handled as conflicts
     triangulation top_tri;
     std::vector<corner> top_corners;
     std::vector<polygon> pads;  // part pads and legs: soldered, never drilled
+    std::vector<polygon> courtyards;  // never drilled either
 };
 
 // Margin a cable's centre keeps off tile edges and part bodies.
 double cable_margin(const params& p);
 
-// Part bodies on a face as polygons, in face coordinates.
-std::vector<polygon> part_obstacles(const board& b, int face);
+// What parts put in a cable's way on one side of a face: bodies, cells and unwired pads on top, unwired legs below.
+std::vector<obstacle> part_obstacles(const board& b, int face, layer_side side);
 
 // The same face with every candidate housing (pogo.hpp) cut from the underside, for cables that must
 // pass no housing whichever are chosen.
@@ -32,6 +33,9 @@ face_sides clear_of_housings(const board& b, face_sides fs);
 
 // Part pad outlines on a face, in face coordinates.
 std::vector<polygon> pad_outlines(const board& b, int face);
+
+// Whether q lies outside every ring by at least clearance.
+bool clear_of(const std::vector<polygon>& rings, const vec2& q, double clearance);
 
 // Whether q lies outside every pad on the face by at least clearance.
 bool clear_of_pads(const board& b, int face, const vec2& q, double clearance);

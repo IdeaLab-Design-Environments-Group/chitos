@@ -5,12 +5,11 @@
 #include <vector>
 
 #include "chitos/net.hpp"
-#include "chitos/params.hpp"
 
 // Routing graph over holes, pads and pogo ends.
 namespace chitos {
 
-enum class node_kind { hole, led_pad, battery_pad, pogo_end };
+enum class node_kind { hole, pad, pogo_end };
 enum class layer_side { none, top, bottom };
 
 struct node {
@@ -19,8 +18,10 @@ struct node {
     layer_side side{layer_side::none};
     vec2 pos{vec2::Zero()};     // flat coordinates on its face
     vec3 folded{vec3::Zero()};  // the same point in the folded pose
-    int resource{};             // capacity group: at most one net may use any node of a resource
+    int resource{};             // nodes of one resource are one piece of metal: a hole's cable, a part's pin
     int source_id{-1};          // index into the exported holes or pogoPairs, else -1
+    int cable_limit{-1};        // cables a pad can take, -1 for no limit
+    std::string label;          // what a person calls it, such as "D1 pad 2"
 };
 
 enum class edge_kind { run, through, pogo, pad };
@@ -49,15 +50,6 @@ struct net_route {
     std::string net;
     std::vector<int> edges;  // indices into routing_graph::edges, a tree spanning the net's terminals
 };
-
-struct route_result {
-    std::vector<net_route> nets;  // same order as the terminal sets
-    int iterations{};
-    bool converged{};  // cable selection found a solution
-};
-
-// Cables a terminal pad can take, or -1 for no limit (not a pad).
-int cable_limit(const node& n, const params& p);
 
 // Per node, the edge that locks a cable there, or -1: a hole's through edge, a pogo end's pogo
 // edge. A cable reaching such a node along any other edge must take that edge.

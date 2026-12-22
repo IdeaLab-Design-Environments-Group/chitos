@@ -1,7 +1,7 @@
 #ifndef CHITOS_SELECT_HPP
 #define CHITOS_SELECT_HPP
 
-#include <string>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -12,34 +12,48 @@
 // One MILP picks every net's cables and the pogo connectors together.
 namespace chitos {
 
+struct offered_cable {
+    cable_candidate cable;
+    int net{};
+};
+
+// Per face and net, candidate cables between each solder point and its params::cableNeighbours nearest.
+std::vector<offered_cable> offer_cables(const board& b);
+
+// A part's pin on a net, by the resource of its graph nodes.
+struct net_pin {
+    int net{};
+    int pin{};
+    bool operator==(const net_pin&) const = default;
+};
+
 struct selection {
     std::vector<cable_candidate> cables;  // chosen
     std::vector<int> cable_net;           // net index per chosen cable
     std::vector<int> connectors;          // chosen housings
     std::vector<std::pair<int, int>> pogo_use;  // (pogo pair, net) contacts in use
+    std::vector<net_pin> skipped;         // pins left without a cable, if that was allowed
     milp_status status{milp_status::error};
     double objective{};
-    int candidates{};  // cable candidates offered to the MILP
+    double gap{};
 };
 
-// Per face and net, candidate cables between each solder point and its params::cableNeighbours
-// nearest; then binaries for cables, housings and pin contacts, a single-commodity flow per net from its
-// first terminal through cables and closed pogo contacts, pad and pin cable limits, and conflicts:
-// two nets' cables sharing a strip or holes too close, any two cables sharing a hole, and a cable
-// crossing a housing it does not end at. Cost wLen per mm, wHole per hole, wCross per crossing of two
-// nets on one side, wConnector per housing, wPogo per contact.
-selection select_cables(const board& b, const params& p);
+struct select_options {
+    std::vector<net_pin> lost;  // pins no cable can reach, left out
+    bool may_skip{};            // leave out further pins, at a high price, rather than fail
+    double time_limit{300.0};   // s
+    std::function<void(const selection&)> on_better;
+};
+
+// Binaries for cables, housings and pin contacts, a single-commodity flow per net from its first pin through
+// cables and closed pogo contacts, pad and pin cable limits, and conflicts: two nets' cables sharing a strip or
+// holes too close, any two cables sharing a hole, and a cable crossing a housing. Cost wLen per mm, wHole per hole,
+// wCross per crossing of two nets on one side, wConnector per housing, wPogo per contact.
+selection select_cables(const board& b, const std::vector<offered_cable>& offered, const select_options& o);
 
 // Rebuilds b's graph from the chosen cables (pads, pogo ends, holes with through edges, one edge per
 // straight piece) and returns each net's route over it.
 std::vector<net_route> apply_selection(board& b, const selection& s);
-
-// A cable cannot be threaded through a pogo housing: per housing in use, holes under it and cable pieces
-// passing within a cable radius of a pin or pad they do not end at.
-std::vector<std::string> pogo_threading_errors(const board& b, const std::vector<net_route>& routes);
-
-// A pad or leg is soldered, not drilled: holes a cable passes through that cut into one.
-std::vector<std::string> pad_hole_errors(const board& b, const std::vector<net_route>& routes);
 
 }  // namespace chitos
 

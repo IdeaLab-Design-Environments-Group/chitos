@@ -77,6 +77,44 @@ function connectorSeats({ faces }: NetScene, c: PogoConnector, pads: readonly Ve
   return seats;
 }
 
+export interface HousingFootprint {
+  connector: PogoConnector;
+  half: "male" | "female";
+  face: number;
+  outline: readonly Vec2[];
+}
+
+/** What each housing in use covers of its own tile */
+export function housingFootprints(scene: NetScene): HousingFootprint[] {
+  return usedConnectors(scene).flatMap((c): HousingFootprint[] => {
+    const { female: { face, pos, dir }, male } = c;
+    const rim = stadium(pos, dir, c.length, c.width);
+    const ends = [-c.standoff, -c.standoff - c.maleHeight].flatMap((z) =>
+      rim.map((p): Vec2 => {
+        const [x, y] = ontoTile(scene.faces[male.face]!, applyPose(scene.faces[face]!, p, z));
+        return [x, y];
+      }));
+    return [
+      { connector: c, half: "male", face: male.face, outline: hull(ends) },
+      { connector: c, half: "female", face, outline: stadium(pos, dir, c.femaleLength, c.femaleWidth) },
+    ];
+  });
+}
+
+/** Smallest convex outline round the points */
+function hull(points: readonly Vec2[]): Vec2[] {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const chain = (row: readonly Vec2[]): Vec2[] => {
+    const out: Vec2[] = [];
+    for (const p of row) {
+      for (let [a, b] = out.slice(-2); a && b && (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) <= 1e-9; [a, b] = out.slice(-2)) out.pop();
+      out.push(p);
+    }
+    return out.slice(0, -1);
+  };
+  return [...chain(sorted), ...chain(sorted.reverse())];
+}
+
 /** The risers and spacers the connectors in use stand on */
 export function housingSeats(scene: NetScene): Seat[] {
   const pads = scene.result?.pogoPairs.map((p) => p.pad.pos) ?? [];

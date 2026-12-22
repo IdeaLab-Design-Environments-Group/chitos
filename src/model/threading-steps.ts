@@ -17,7 +17,12 @@ export function stepText({ action, label, side, length }: ThreadStep): string {
 }
 
 /** Where a cable starts and ends */
-export function cableTitle({ steps }: ThreadCable): string {
-  if (steps.length === 0) return "";
-  return `${place(steps[0]!.label).name} to ${place(steps[steps.length - 1]!.label).name}`;
+export function cableEnds({ steps }: ThreadCable): { from: string; to: string } {
+  const [first, last] = [steps[0], steps[steps.length - 1]];
+  return { from: first ? place(first.label).name : "", to: last ? place(last.label).name : "" };
+}
+
+export function cableTitle(cable: ThreadCable): string {
+  const { from, to } = cableEnds(cable);
+  return cable.steps.length === 0 ? "" : `${from} to ${to}`;
 }

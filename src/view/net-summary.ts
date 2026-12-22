@@ -10,9 +10,12 @@ function messages({ verification: { shorts, nets, messages } }: RouteResult): st
 }
 
 function facts(result: RouteResult): [string, string][] {
-  const pieces = (net: string): number => result.threading.find((t) => t.net === net)?.cables.length ?? 0;
+  const pieces = (net: string): string => {
+    const count = result.threading.find((t) => t.net === net)?.cables.length ?? 0;
+    return `${count} ${count === 1 ? "piece" : "pieces"}`;
+  };
   return [
-    ...result.nets.map((n): [string, string] => [`${n.name} cable`, `${n.length.toFixed(0)} mm in ${pieces(n.name)} pieces`]),
+    ...result.nets.map((n): [string, string] => [`${n.name} cable`, `${n.length.toFixed(0)} mm in ${pieces(n.name)}`]),
     ["Holes to drill", String(result.holes.filter((h) => h.through).length)],
     ["Connectors", String(result.pogoConnectors.filter((c) => c.used).length)],
     ["Crossings", String(countCrossings(result))],

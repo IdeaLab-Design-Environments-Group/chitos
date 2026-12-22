@@ -4,6 +4,8 @@ import type { ComponentPad, Joint, RoutedComponent, Tile, Vec2 } from "../model/
 
 export const TILE_COLOR = "#dfe3e8";
 export const CLOTH_COLOR = "#5a5048";
+/** The cloth where it shows between tiles in the flat drawing */
+export const CLOTH_EDGE_COLOR = "#c6beb6";
 export const HINGE_COLOR = "#b08d57";
 export const SEAM_COLOR = "#8a8f98";
 export const OPEN_COLOR = "#30343a";
@@ -82,7 +84,7 @@ export function stadium(centre: Vec2, dir: Vec2, length: number, width: number):
 }
 
 /** A rectangle in a part's own frame, on its tile */
-function box({ pos, axis }: RoutedComponent, x0: number, x1: number, y0: number, y1: number, centre: Vec2 = pos): Vec2[] {
+function box({ bodyCentre, axis }: RoutedComponent, x0: number, x1: number, y0: number, y1: number, centre: Vec2 = bodyCentre): Vec2[] {
   const at = (x: number, y: number): Vec2 => [centre[0] + axis[0] * x - axis[1] * y, centre[1] + axis[1] * x + axis[0] * y];
   return [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
 }
@@ -98,25 +100,31 @@ export function padOutline(part: RoutedComponent, pad: ComponentPad): Vec2[] {
   return box(part, -w, w, -h, h, pad.pos);
 }
 
-/** Share of the courtyard a pad must leave free on its inner side to count as beside the body */
-const BESIDE = 0.2;
+/** Pads reaching this far into the middle of the courtyard are under the body */
+const MIDDLE = 0.2;
 
-/** The rigid body: the courtyard cut back to the inner edge of the pads around it */
+/** The rigid body: the largest rectangle about the middle of the courtyard that is clear of the pads beside it */
 export function bodyOutline(part: RoutedComponent): Vec2[] {
-  const [w, h] = [part.body[0] / 2, part.body[1] / 2];
-  // free room on the +x, -x, +y and -y side of the part's centre
-  const room: [number, number, number, number] = [w, w, h, h];
-  for (const pad of part.pads) {
-    if (pad.side === "bottom") continue; // under the body, reached through the tile
-    const [dx, dy] = [pad.pos[0] - part.pos[0], pad.pos[1] - part.pos[1]];
-    const x = dx * part.axis[0] + dy * part.axis[1];
-    const y = dy * part.axis[0] - dx * part.axis[1];
-    const [px, py] = [pad.size[0] / 2, pad.size[1] / 2];
-    const inner = [x - px, -x - px, y - py, -y - py];
-    const shares = inner.map((edge, i) => edge / (i < 2 ? w : h));
-    const best = shares.indexOf(Math.max(...shares));
-    if (shares[best]! < BESIDE) return courtyard(part);
-    room[best] = Math.min(room[best]!, inner[best]!);
+  const { bodyCentre, axis, body, pads } = part;
+  const [w, h] = [body[0] / 2, body[1] / 2];
+  // how far the body could reach towards +x, -x, +y and -y before it met each pad
+  const reaches = pads.filter((pad) => pad.side === "top").map(({ pos, size }) => {
+    const [dx, dy] = [pos[0] - bodyCentre[0], pos[1] - bodyCentre[1]];
+    const x = dx * axis[0] + dy * axis[1];
+    const y = dy * axis[0] - dx * axis[1];
+    return { right: x - size[0] / 2, left: -x - size[0] / 2, up: y - size[1] / 2, down: -y - size[1] / 2 };
+  });
+  let best = { area: 0, outline: courtyard(part) };
+  const cuts = (all: number[], full: number): number[] => [full, ...all.filter((v) => v >= MIDDLE * full && v < full)];
+  for (const right of cuts(reaches.map((r) => r.right), w)) {
+    for (const left of cuts(reaches.map((r) => r.left), w)) {
+      const between = reaches.filter((r) => r.right < right && r.left < left);
+      const up = Math.min(h, ...between.filter((r) => r.up > r.down).map((r) => r.up));
+      const down = Math.min(h, ...between.filter((r) => r.up <= r.down).map((r) => r.down));
+      const area = (right + left) * (up + down);
+      if (Math.min(up, down) < MIDDLE * h || area <= best.area) continue;
+      best = { area, outline: box(part, -left, right, -down, up) };
+    }
   }
-  return box(part, -room[1], room[0], -room[3], room[2]);
+  return best.outline;
 }

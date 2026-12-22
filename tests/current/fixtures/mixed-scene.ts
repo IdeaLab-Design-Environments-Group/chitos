@@ -37,14 +37,14 @@ const joints: Joint[] = [
 
 const components: RoutedComponent[] = [
   {
-    id: "R1", footprint: "R_1206", face: 0, pos: [15, 45], axis: [1, 0], body: [5.2, 2.2],
+    id: "R1", footprint: "R_1206", face: 0, pos: [15, 45], axis: [1, 0], body: [5.2, 2.2], bodyCentre: [15, 45],
     pads: [
       { name: "1", net: "SIG", pos: [13.3, 45], size: [1.4, 1.7], round: false, side: "top" },
       { name: "2", net: "BUS", pos: [16.7, 45], size: [1.4, 1.7], round: false, side: "top" },
     ],
   },
   {
-    id: "U1", footprint: "SOIC-4", face: 0, pos: [45, 15], axis: [0, 1], body: [7.4, 5.4],
+    id: "U1", footprint: "SOIC-4", face: 0, pos: [45, 15], axis: [0, 1], body: [7.4, 5.4], bodyCentre: [45, 15],
     pads: [
       { name: "1", net: "SIG", pos: [43.7, 12.3], size: [1.6, 0.8], round: false, side: "top" },
       { name: "2", net: "BUS", pos: [46.3, 12.3], size: [1.6, 0.8], round: false, side: "top" },
@@ -53,7 +53,7 @@ const components: RoutedComponent[] = [
     ],
   },
   {
-    id: "TP1", footprint: "Test_Point", face: 3, pos: [125, 15], axis: [1, 0], body: [4, 4],
+    id: "TP1", footprint: "Test_Point", face: 3, pos: [125, 15], axis: [1, 0], body: [4, 4], bodyCentre: [125, 15],
     pads: [{ name: "1", net: "BUS", pos: [125, 15], size: [3, 3], round: true, side: "top" }],
   },
 ];

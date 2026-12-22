@@ -6,7 +6,7 @@ import type { NetScene } from "../model/net-scene.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2, Vec3 } from "../model/route-result.js";
 import { cableMesh } from "./net-cable-mesh.js";
 import {
-  BODY_COLOR, bodyOutline, CELL_COLOR, CLOTH_COLOR, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOUSING_COLOR, insetPolygon,
+  BODY_COLOR, bodyOutline, CELL_COLOR, CLOTH_COLOR, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR, insetPolygon,
   MAGNET_COLOR, netColor, PAD_COLOR, padOutline, sideGaps, stadium, TILE_COLOR,
 } from "./net-shapes.js";
 import { buildModel, partMatrix, partModel } from "./part-models.js";
@@ -19,6 +19,8 @@ export interface ModelLayers {
 
 /** Keeps coplanar layers from flickering */
 const LIFT = 0.04;
+/** Cosine below which a housing counts as square to its tile */
+const SQUARE = 0.02;
 /** Not in the footprint */
 const BODY_HEIGHT = 1;
 const CELL_HEIGHT = 3.2;
@@ -27,6 +29,8 @@ const TAIL_RADIUS = 0.35;
 const TAIL_PROUD = 1;
 const CONTACT_RADIUS = 0.5;
 const INSET_DEPTH = 0.15;
+/** Dark edge drawn round a drilled hole */
+const RIM = 0.25;
 const CORE_COLOR = "#c7905a";
 const SOLDER_COLOR = "#c4c8ce";
 const EDGE_COLOR = "#8f98a6";
@@ -54,9 +58,10 @@ function buildMaterials() {
   cloth.polygonOffsetUnits = 4;
   return {
     cloth,
-    tile: clear(TILE_COLOR, 0.35),
+    tile: clear(TILE_COLOR, 0.28),
     edge: new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.6 }),
     hinge: new THREE.LineBasicMaterial({ color: HINGE_COLOR }),
+    rim: matte(HOLE_COLOR, 0.8),
     riser: clear(TILE_COLOR, 0.55),
     body: matte(BODY_COLOR, 0.6),
     pad: matte(PAD_COLOR, 0.5),
@@ -137,11 +142,10 @@ export class NetModel {
     }
   }
 
-  /** A sphere round all tiles at fold fraction t */
-  bounds(t: number): THREE.Sphere {
+  /** Every tile corner at fold fraction t, to frame the view with */
+  corners(t: number): THREE.Vector3[] {
     const poses = foldPoses(this.scene.faces, t);
-    const corners = this.scene.faces.flatMap((f, i) => f.flat.map((p) => new THREE.Vector3(...applyPose(poses[i]!, p))));
-    return new THREE.Box3().setFromPoints(corners).getBoundingSphere(new THREE.Sphere());
+    return this.scene.faces.flatMap((f, i) => f.flat.map((p) => new THREE.Vector3(...applyPose(poses[i]!, p))));
   }
 
   netMaterial(net: string): THREE.Material {
@@ -192,7 +196,12 @@ export class NetModel {
     const group = this.tiles[tile.id]!;
     group.add(new THREE.Mesh(new THREE.ShapeGeometry(toShape(tile.flat)), this.materials.cloth));
     const shape = toShape(insetPolygon(tile.flat, sideGaps(tile, this.scene.joints)));
-    for (const { pos, radius } of drilled) shape.holes.push(new THREE.Path().absarc(pos[0], pos[1], radius, 0, 2 * Math.PI, true));
+    for (const { pos: [x, y], radius } of drilled) {
+      shape.holes.push(new THREE.Path().absarc(x, y, radius, 0, 2 * Math.PI, true));
+      for (const z of [-LIFT, TILE_THICK + LIFT]) {
+        group.add(new THREE.Mesh(new THREE.RingGeometry(radius, radius + RIM, 24).translate(x, y, z), this.materials.rim));
+      }
+    }
     const solid = new THREE.Mesh(slab(shape, 0, TILE_THICK), this.materials.tile);
     solid.name = "tile";
     group.add(solid, new THREE.LineSegments(new THREE.EdgesGeometry(solid.geometry, 40), this.materials.edge));
@@ -269,26 +278,34 @@ export class NetModel {
       const pairs = c.pairs.map((id) => result.pogoPairs[id]!);
       const pins = pairs.map((p) => p.pad.pos);
       const femaleSize: Vec2 = [c.femaleLength, c.femaleWidth];
-      const seat = c.femaleHeight - c.standoff;
+      // clear of the tile's inner side, which would flicker through
+      const seat = Math.min(-LIFT, c.femaleHeight - c.standoff);
       const tail = (at: Vec2, from: number): THREE.Mesh => new THREE.Mesh(disc(at, TAIL_RADIUS, from, TILE_THICK + TAIL_PROUD), this.materials.gold);
 
       const female = this.housing(c, c.female, femaleSize, seat, -c.standoff, pins, this.materials.female);
       female.name = `female-${c.id}`;
-      if (seat < 0) female.add(new THREE.Mesh(slab(toShape(stadium(c.female.pos, c.female.dir, ...femaleSize)), seat, 0), this.materials.riser));
+      if (seat < -2 * LIFT) female.add(new THREE.Mesh(slab(toShape(stadium(c.female.pos, c.female.dir, ...femaleSize)), seat + LIFT, -LIFT), this.materials.riser));
       this.put(c.female.face, "connectors", female);
 
       // the male half is laid out in the female's tile frame, where the two mate, then carried by its own tile
       const toMale = toMatrix(this.scene.faces[c.male.face]!).invert().multiply(toMatrix(this.scene.faces[c.female.face]!));
       const back = -c.standoff - c.maleHeight;
-      const male = this.housing(c, c.female, [c.length, c.width], back, -c.standoff, pins, this.materials.male);
+      // a hair small, so that a side lying on the tile does not flicker through it
+      const maleSize: Vec2 = [c.length - 2 * LIFT, c.width - 2 * LIFT];
+      const male = this.housing(c, c.female, maleSize, back, -c.standoff, pins, this.materials.male);
       male.name = `male-${c.id}`;
       male.matrixAutoUpdate = false;
       male.matrix.copy(toMale);
       this.put(c.male.face, "connectors", male);
 
-      const rim = stadium(c.female.pos, c.female.dir, c.length, c.width).map((p) => new THREE.Vector3(p[0], p[1], back).applyMatrix4(toMale));
-      const foot = rim.map((v) => new THREE.Vector3(v.x, v.y, 0));
-      this.put(c.male.face, "connectors", new THREE.Mesh(new ConvexGeometry([...rim, ...foot]), this.materials.riser));
+      // nothing to fill when the housing stands square on the tile
+      if (Math.abs(toMale.elements[10]!) > SQUARE) {
+        const rim = stadium(c.female.pos, c.female.dir, ...maleSize).map((p) => new THREE.Vector3(p[0], p[1], back - LIFT).applyMatrix4(toMale));
+        const foot = rim.map((v) => new THREE.Vector3(v.x, v.y, -LIFT));
+        const riser = new THREE.Mesh(new ConvexGeometry([...rim, ...foot]), this.materials.riser);
+        riser.name = `riser-${c.id}`;
+        this.put(c.male.face, "connectors", riser);
+      }
       for (const { pin, pad, riser } of pairs) {
         this.put(c.male.face, "connectors", tail(pin.pos, -Math.max(2 * wireRadius, riser - c.maleHeight)));
         this.put(c.female.face, "connectors", tail(pad.pos, seat));

@@ -109,7 +109,7 @@ export class ThreadingView {
     this.model = this.scene && this.threading().length > 0 ? new NetModel(this.scene, { cables: false }) : null;
     if (this.model) {
       this.stage.content.add(this.model.group);
-      this.stage.fit(this.model.bounds(1));
+      this.stage.fit(this.model.corners(1));
     }
     this.showNet();
   }

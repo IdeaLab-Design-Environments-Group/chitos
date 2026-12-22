@@ -37,6 +37,7 @@ describe("NetSummary", () => {
     view.setScene(mixedRouted);
     expect(texts(by(view, "net-verdict"))).toEqual(["Not verified"]);
     expect(texts(by(view, "net-message"))).toEqual(["BUS reaches 2 of 3 pads", "BUS: TP1 pad 1 is not reached"]);
+    expect(rows(view)["SIG cable"]).toBe("61 mm in 1 piece");
     expect(rows(view)["Holes to drill"]).toBe("4");
     expect(rows(view)["Crossings"]).toBe("2");
   });

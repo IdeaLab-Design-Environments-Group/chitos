@@ -467,6 +467,7 @@
           "footprint",
           "axis",
           "body",
+          "bodyCentre",
           "pads"
         ],
         "additionalProperties": false,
@@ -546,6 +547,10 @@
                 "type": "number"
               }
             }
+          },
+          "bodyCentre": {
+            "description": "Centre of body in flat-net coordinates; off pos for many connectors and modules",
+            "$ref": "#/definitions/vec2"
           }
         }
       }

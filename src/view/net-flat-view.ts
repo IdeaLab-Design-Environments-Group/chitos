@@ -3,8 +3,9 @@ import type { NetScene } from "../model/net-scene.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2 } from "../model/route-result.js";
 import { el } from "./dom.js";
 import { textButton, toggle, type Toggle } from "./net-controls.js";
+import { NAME_SIZE, placeLabels } from "./net-labels.js";
 import {
-  BODY_COLOR, bodyOutline, CELL_COLOR, CLOTH_COLOR, courtyard, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR,
+  BODY_COLOR, bodyOutline, CELL_COLOR, CLOTH_EDGE_COLOR, courtyard, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR,
   insetPolygon, jointName, MAGNET_COLOR, netColor, OPEN_COLOR, PAD_COLOR, padOutline, SEAM_COLOR, sideGaps, stadium, TILE_COLOR,
 } from "./net-shapes.js";
 import { circle, label, line, points, svgEl } from "./net-svg.js";
@@ -28,7 +29,8 @@ const LAYERS: readonly { key: keyof FlatLayers; text: string; routed: boolean }[
   { key: "names", text: "Names", routed: false },
 ];
 
-const MARGIN = 0.05;
+const HOUSING_NAME_SIZE = 1.5;
+const MARGIN = 0.04;
 const WHEEL_ZOOM = 0.0015;
 const MIN_SPAN = 8;
 const MAX_ZOOM_OUT = 3;
@@ -75,8 +77,8 @@ export class NetFlatView {
     const flipped = svgEl("g", { transform: "scale(1 -1)" }, this.svg);
     this.drawing = svgEl("g", {}, flipped);
     this.overlay = svgEl("g", {}, flipped);
-    this.element.append(this.svg);
     if (toolbar) this.buildToolbar();
+    this.element.append(this.svg);
     this.listen();
     this.show(this.home);
   }
@@ -93,6 +95,7 @@ export class NetFlatView {
     this.drawHoles(scene.result);
     this.drawContacts(scene);
     this.drawParts(scene);
+    this.drawNames(scene);
     this.applyLayers();
     const home = bounds(scene.faces.flatMap((f) => f.flat));
     if (JSON.stringify(home) !== JSON.stringify(this.home)) {
@@ -196,7 +199,7 @@ export class NetFlatView {
     const layer = svgEl("g", { "data-layer": "tiles" }, this.drawing);
     for (const tile of faces) {
       const g = svgEl("g", { "data-tile": tile.id }, layer);
-      svgEl("polygon", { points: points(tile.flat), fill: CLOTH_COLOR }, g);
+      svgEl("polygon", { points: points(tile.flat), fill: CLOTH_EDGE_COLOR }, g);
       svgEl("polygon", { points: points(insetPolygon(tile.flat, sideGaps(tile, joints))), fill: TILE_COLOR }, g);
       this.drawSides(g, tile);
     }
@@ -235,24 +238,13 @@ export class NetFlatView {
     }
   }
 
-  private drawConnectors({ result, joints, faces }: NetScene): void {
+  private drawConnectors({ result }: NetScene): void {
     const used = this.group("connectors", "connectors");
     const spare = this.group("spares", "spares");
     for (const c of result?.pogoConnectors ?? []) {
       const g = svgEl("g", { "data-connector": c.id, opacity: c.used ? 1 : 0.45 }, c.used ? used : spare);
       this.drawHousing(g, c, c.male, [c.length, c.width], HOUSING_COLOR);
       this.drawHousing(g, c, c.female, [c.femaleLength, c.femaleWidth], FEMALE_COLOR);
-      if (!c.used) continue;
-      const joint = joints[c.joint]!;
-      for (const housing of [c.male, c.female]) {
-        const side = housing.face === joint.faceA ? joint.sideA : joint.sideB;
-        const { flat } = faces[housing.face]!;
-        const [a, b] = [flat[side]!, flat[(side + 1) % flat.length]!];
-        const across: Vec2 = [-housing.dir[1], housing.dir[0]];
-        const outward = Math.sign(((a[0] + b[0]) / 2 - housing.pos[0]) * across[0] + ((a[1] + b[1]) / 2 - housing.pos[1]) * across[1]);
-        const off = outward * c.femaleWidth * 0.33;
-        label(jointName(joints, c.joint), [housing.pos[0] + across[0] * off, housing.pos[1] + across[1] * off], 1.7, g, housing.dir);
-      }
     }
   }
 
@@ -282,12 +274,26 @@ export class NetFlatView {
 
   private drawParts({ components, colors }: NetScene): void {
     const layer = this.group("parts", "parts", true);
-    const names = this.group("names", "names");
-    for (const part of components) {
-      this.drawPart(svgEl("g", { "data-part": part.id }, layer), part, colors);
-      const top = Math.max(...courtyard(part).map((p) => p[1]), part.cell ? part.cell.pos[1] + part.cell.radius : -Infinity);
-      label(part.id, [part.pos[0], top + 1.5], 2.4, names);
+    for (const part of components) this.drawPart(svgEl("g", { "data-part": part.id }, layer), part, colors);
+  }
+
+  private drawNames(scene: NetScene): void {
+    const layer = this.group("names", "names");
+    for (const c of scene.result?.pogoConnectors ?? []) {
+      if (c.used) for (const housing of [c.male, c.female]) this.nameHousing(layer, scene, c, housing);
     }
+    for (const { part, at } of placeLabels(scene)) label(part.id, at, NAME_SIZE, layer);
+  }
+
+  /** Between the pins and the joint's edge, where no cable comes in */
+  private nameHousing(layer: Element, { joints, faces }: NetScene, c: PogoConnector, { face, pos, dir }: Housing): void {
+    const joint = joints[c.joint]!;
+    const side = face === joint.faceA ? joint.sideA : joint.sideB;
+    const corner = faces[face]!.flat[side]!;
+    const across: Vec2 = [-dir[1], dir[0]];
+    const outward = Math.sign((corner[0] - pos[0]) * across[0] + (corner[1] - pos[1]) * across[1]);
+    const off = outward * c.femaleWidth * 0.32;
+    label(jointName(joints, c.joint), [pos[0] + across[0] * off, pos[1] + across[1] * off], HOUSING_NAME_SIZE, layer, dir);
   }
 
   private drawPart(g: Element, part: RoutedComponent, colors: NetScene["colors"]): void {

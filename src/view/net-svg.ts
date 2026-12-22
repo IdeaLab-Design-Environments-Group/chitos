@@ -30,6 +30,8 @@ export function label(text: string, at: Vec2, size: number, parent: Element, dir
   const node = svgEl("text", {
     transform: `translate(${at[0]} ${at[1]}) rotate(${turn}) scale(1 -1)`,
     "font-size": size, "text-anchor": "middle", "dominant-baseline": "central", class: "net-label",
+    // a white rim keeps it readable over cables
+    stroke: "#fff", "stroke-width": size * 0.22, "stroke-linejoin": "round", "paint-order": "stroke",
   }, parent);
   node.textContent = text;
   return node;

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NetFoldedView } from "../../../src/view/net-folded-view.js";
+import { applyPose, foldPoses } from "../../../src/model/fold-pose.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import type { MockElement } from "./mock-dom.js";
 import { button, descendants, installNetDom, type NetDom, uninstallNetDom, withAttribute } from "./net-dom.js";
@@ -144,6 +145,27 @@ describe("NetFoldedView", () => {
     expect(controls.camera.position.distanceTo(flat)).toBe(0);
     (controls.domElement as MockElement).dispatch("dblclick");
     expect(controls.camera.position.distanceTo(flat)).toBeGreaterThan(1);
+  });
+
+  it("frames the whole model, filling the picture", () => {
+    const view = open();
+    dom.resize(600, 400);
+    for (const [scene, t] of [[mixedUnrouted, 0], [mixedUnrouted, 1], [mixedUnrouted, 0.5]] as const) {
+      view.setScene(scene);
+      view.setFold(t);
+      const { camera, target } = OrbitControls.last!;
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+      const poses = foldPoses(scene.faces, t);
+      // the stage turns the model over
+      const seen = scene.faces.flatMap((f, i) => f.flat.map((p) => {
+        const [x, y, z] = applyPose(poses[i]!, p);
+        return new THREE.Vector3(x, -y, -z).project(camera);
+      }));
+      const reach = Math.max(...seen.flatMap((p) => [Math.abs(p.x), Math.abs(p.y)]));
+      expect(reach).toBeLessThan(0.95);
+      expect(reach).toBeGreaterThan(0.8);
+    }
   });
 
   it("says so when 3D cannot start", () => {

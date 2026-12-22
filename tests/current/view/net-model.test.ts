@@ -87,6 +87,27 @@ describe("NetModel", () => {
     }
   });
 
+  it("keeps housings clear of the tile they hang from", () => {
+    for (const name of ["tetra", "cube"] as const) {
+      const scene = routedScene(name);
+      const model = new NetModel(scene);
+      model.setFold(1);
+      for (const c of scene.result!.pogoConnectors.filter((c) => c.used)) {
+        const top = (part: string, face: number): number =>
+          Math.max(...named(model, `${part}-${c.id}`).flatMap((o) => vertices(o, model.tile(face)).map((v) => v.z)));
+        expect(top("male", c.male.face)).toBeLessThan(-0.01);
+        expect(top("female", c.female.face)).toBeLessThan(-0.01);
+        expect(top("riser", c.male.face)).toBeLessThan(-0.01);
+      }
+    }
+  });
+
+  it("puts a riser only under a housing that leans away from its tile", () => {
+    expect(named(new NetModel(routedScene("tetra")), /riser/)).not.toHaveLength(0);
+    // square corners: the housing lies on the tile with its side
+    expect(named(new NetModel(routedScene("cube")), /riser/)).toHaveLength(0);
+  });
+
   it("shows and hides a layer", () => {
     const model = new NetModel(routedScene("cube"));
     model.setLayers({ cables: false });
@@ -106,10 +127,11 @@ describe("NetModel", () => {
     expect(lit(scene)).toBe(4);
   });
 
-  it("gives a sphere that holds the net at any fold", () => {
-    const model = new NetModel(routedScene("cube"));
-    expect(model.bounds(0).radius).toBeGreaterThan(model.bounds(1).radius * 1.5);
-    expect(model.bounds(1).radius).toBeCloseTo((70 * Math.sqrt(3)) / 2, 0);
+  it("gives the corners to frame at any fold", () => {
+    const scene = routedScene("cube");
+    const size = (t: number): THREE.Vector3 => new THREE.Box3().setFromPoints(new NetModel(scene).corners(t)).getSize(new THREE.Vector3());
+    expect(size(1).toArray().map(Math.round)).toEqual([70, 70, 70]);
+    expect(size(0).toArray().map(Math.round)).toEqual([210, 280, 0]);
   });
 
   it("frees every geometry and material", () => {

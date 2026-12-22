@@ -5,7 +5,8 @@ import { el } from "./dom.js";
 const BACKGROUND = 0xf4f4f6;
 /** From above and to the side, as the fold simulation first shows a model */
 const VIEW_DIRECTION = new THREE.Vector3(0.75, -1, 0.75).normalize();
-const FIELD_OF_VIEW = 40;
+const FIELD_OF_VIEW = 35;
+const MARGIN = 0.12;
 /** A tab that was away must not jump ahead */
 const LONGEST_STEP = 0.1;
 
@@ -15,7 +16,7 @@ export class NetStage {
   /** Holds the model. Turned over, so that a net folding down from its first tile stands on that tile. */
   readonly content = new THREE.Group();
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 1, 5000);
+  private readonly camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.5, 5000);
   private readonly controls: OrbitControls;
   private readonly resizer = new ResizeObserver(() => this.resize());
   private renderer: THREE.WebGLRenderer | null = null;
@@ -23,7 +24,7 @@ export class NetStage {
   private shown = false;
   private request: number | null = null;
   private last: number | null = null;
-  private sphere = new THREE.Sphere(new THREE.Vector3(), 50);
+  private points: readonly THREE.Vector3[] = [];
   /** Off once the user has moved the camera, on again after a double click */
   private following = true;
 
@@ -56,9 +57,9 @@ export class NetStage {
     if (this.request === null && this.shown && this.renderer) this.request = requestAnimationFrame(this.draw);
   }
 
-  /** Keep this sphere, in the content's coordinates, in view until the user takes the camera */
-  fit(sphere: THREE.Sphere): void {
-    this.sphere = sphere;
+  /** Keep these points, in the content's coordinates, in view until the user takes the camera */
+  fit(points: readonly THREE.Vector3[]): void {
+    this.points = points;
     if (this.following) this.aim();
   }
 
@@ -75,13 +76,27 @@ export class NetStage {
   }
 
   private aim(): void {
+    if (this.points.length === 0) return;
     this.content.updateMatrixWorld();
-    const centre = this.sphere.center.clone().applyMatrix4(this.content.matrixWorld);
-    const half = THREE.MathUtils.degToRad(FIELD_OF_VIEW / 2);
-    // the narrower of the two view angles has to hold the sphere
-    const narrow = Math.atan(Math.tan(half) * Math.min(1, this.camera.aspect));
-    this.camera.position.copy(centre).addScaledVector(VIEW_DIRECTION, this.sphere.radius / Math.sin(narrow));
-    this.controls.target.copy(centre);
+    const right = new THREE.Vector3().crossVectors(this.camera.up, VIEW_DIRECTION).normalize();
+    const up = new THREE.Vector3().crossVectors(VIEW_DIRECTION, right);
+    const tangent = Math.tan(THREE.MathUtils.degToRad(FIELD_OF_VIEW / 2)) / (1 + MARGIN);
+    const seen = this.points.map((p) => p.clone().applyMatrix4(this.content.matrixWorld));
+    const nearness = seen.map((p) => p.dot(VIEW_DIRECTION));
+    // along one screen axis: the middle, and how near the camera may come before a point leaves the picture
+    const frame = (axis: THREE.Vector3, slope: number): { middle: number; near: number } => {
+      const high = Math.max(...seen.map((p, i) => p.dot(axis) + slope * nearness[i]!));
+      const low = Math.max(...seen.map((p, i) => slope * nearness[i]! - p.dot(axis)));
+      return { middle: (high - low) / 2, near: (high + low) / (2 * slope) };
+    };
+    const [across, upward] = [frame(right, tangent * this.camera.aspect), frame(up, tangent)];
+    const depth = (Math.min(...nearness) + Math.max(...nearness)) / 2;
+    const target = new THREE.Vector3()
+      .addScaledVector(right, across.middle)
+      .addScaledVector(up, upward.middle)
+      .addScaledVector(VIEW_DIRECTION, depth);
+    this.controls.target.copy(target);
+    this.camera.position.copy(target).addScaledVector(VIEW_DIRECTION, Math.max(across.near, upward.near) - depth);
     this.controls.update();
     this.invalidate();
   }

@@ -128,6 +128,8 @@ export interface RoutedComponent {
   axis: Vec2;
   /** Extent along and across the axis */
   body: Vec2;
+  /** Centre of body, off pos for many connectors and modules */
+  bodyCentre: Vec2;
   /** Coin cell the part holds */
   cell?: { pos: Vec2; radius: number };
   pads: readonly ComponentPad[];

@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 const SRC = new URL("../../../src/", import.meta.url).pathname;
 
 /** Files allowed to import three.js: 3D view, GPU solver, Export 3D tile preview. All loaded on demand */
-const THREE_D = ["view/sim-canvas.ts", "view/stl-preview.ts", "sim/gpu/"];
+const THREE_D = [
+  "view/sim-canvas.ts", "view/stl-preview.ts", "sim/gpu/",
+  "view/net-cable-mesh.ts", "view/net-model.ts", "view/net-stage.ts", "view/part-models.ts", "view/threading-anim.ts",
+];
 
 function sources(dir = SRC, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

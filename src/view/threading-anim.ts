@@ -5,7 +5,7 @@ import { cableMesh, wireGeometry } from "./net-cable-mesh.js";
 import type { NetModel } from "./net-model.js";
 
 const NEEDLE_COLOR = "#1f6feb";
-const NEEDLE_SIZE = 1.35;
+const NEEDLE_SIZE = 2;
 
 /** What is being threaded: a cable and the step it is on its way to */
 export interface ThreadPosition {

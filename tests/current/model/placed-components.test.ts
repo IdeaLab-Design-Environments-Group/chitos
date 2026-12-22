@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Design, DesignPart } from "../../../src/model/design.js";
+import { fabFootprint } from "../../../src/model/fab-library.js";
 import { fitsOnTile, placeComponents, tileAt } from "../../../src/model/placed-components.js";
 import type { RouteResult, Tile, TileSet, Vec2 } from "../../../src/model/route-result.js";
 
@@ -29,10 +30,7 @@ const ELL = tile(1, [[100, 0], [140, 0], [140, 10], [110, 10], [110, 40], [100, 
 describe("placeComponents", () => {
   it.each(["tetra", "cube"])("puts pads where the router puts them on the %s", (shape) => {
     const routed = read<RouteResult>(`${shape}-result`).components;
-    // the fixtures have pad 1 and 2 of the LED swapped against the .kicad_mod, so pads are matched by net
-    const pads = routed.flatMap((c) => c.footprint === HOLDER
-      ? [{ part: c.id, pad: "1", net: "PWR" }, { part: c.id, pad: "2", net: "GND" }]
-      : [{ part: c.id, pad: "2", net: "PWR" }, { part: c.id, pad: "1", net: "GND" }]);
+    const pads = routed.flatMap((c) => c.pads.map((p) => ({ part: c.id, pad: p.name, net: p.net! })));
     const parts = routed.map((c) => ({
       id: c.id, footprint: c.footprint, tile: c.face, pos: c.pos, rot: (Math.atan2(c.axis[1], c.axis[0]) * 180) / Math.PI,
     }));
@@ -66,6 +64,15 @@ describe("placeComponents", () => {
     const anode = part!.pads.find((p) => p.name === "2")!;
     expect(anode.pos[0]).toBeCloseTo(10, 6);
     expect(anode.pos[1]).toBeCloseTo(21.7, 3);
+  });
+
+  it("centres the body on the courtyard, which some parts have off their origin", () => {
+    const header = { ...led("J1", [50, 50], 90), footprint: "PinHeader_01x02_P2.54mm_Horizontal_SMD" };
+    const [part] = placeComponents(designOf([header]));
+    const { min, max } = fabFootprint(header.footprint)!.courtyard;
+    expect((min[0] + max[0]) / 2).not.toBeCloseTo(0, 1);
+    expect(part!.bodyCentre[0]).toBeCloseTo(50 - (min[1] + max[1]) / 2, 6);
+    expect(part!.bodyCentre[1]).toBeCloseTo(50 + (min[0] + max[0]) / 2, 6);
   });
 
   it("leaves out a part the library does not have", () => {

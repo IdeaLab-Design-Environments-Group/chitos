@@ -32,6 +32,7 @@ function placeComponent(part: DesignPart, footprint: FabFootprint, nets: Readonl
     pos: part.pos,
     axis: axisOf(part),
     body: [max[0] - min[0], max[1] - min[1]],
+    bodyCentre: toTile([(min[0] + max[0]) / 2, (min[1] + max[1]) / 2]),
     ...(footprint.cell === undefined ? {} : { cell: { pos: part.pos, radius: footprint.cell } }),
     pads,
   };

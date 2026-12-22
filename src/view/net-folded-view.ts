@@ -43,7 +43,7 @@ export class NetFoldedView {
     const name = el("span");
     name.textContent = "Fold";
     controls.append(name, this.slider, this.amount, this.button);
-    this.element.append(this.stage.element, bar, controls);
+    this.element.append(bar, this.stage.element, controls);
     this.showFold();
   }
 
@@ -120,7 +120,7 @@ export class NetFoldedView {
   private applyFold(): void {
     if (this.model) {
       this.model.setFold(this.current);
-      this.stage.fit(this.model.bounds(this.current));
+      this.stage.fit(this.model.corners(this.current));
     }
     this.stage.invalidate();
     this.showFold();

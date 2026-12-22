@@ -1,39 +1,29 @@
 /* Flat, folded and threading views of a net */
 .net-flat,
-.net-folded {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-.net-flat { background: var(--card); cursor: grab; touch-action: none; }
-.net-flat:active { cursor: grabbing; }
-.net-flat svg { display: block; width: 100%; height: 100%; }
+.net-folded,
+.threading-folded { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; overflow: hidden; }
+.net-flat { background: var(--card); touch-action: none; }
+.net-flat svg { flex: 1; display: block; width: 100%; min-height: 0; cursor: grab; }
+.net-flat svg:active { cursor: grabbing; }
 .net-label { fill: var(--ink); font-weight: 600; user-select: none; }
 
-.net-stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: #f4f4f6; }
+.net-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #f4f4f6; }
 .net-stage canvas { position: absolute; inset: 0; display: block; }
 .net-note { margin: 0; padding: 1.5rem; color: var(--muted); }
 
-.net-toolbar {
-  position: absolute;
-  top: 10px;
-  right: 10px;
+.net-toolbar,
+.net-player {
+  flex: 0 0 auto;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
   align-items: center;
-  gap: 0.3rem 0.75rem;
-  max-width: calc(100% - 20px);
-  padding: 0.3rem 0.4rem 0.3rem 0.7rem;
+  min-height: 42px;
+  padding: 0.35rem 0.8rem;
   font-size: 0.8rem;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  cursor: default;
+  background: var(--card);
 }
-.net-folded .net-toolbar { padding-right: 0.7rem; }
+.net-toolbar { flex-wrap: wrap; gap: 0.3rem 0.9rem; border-bottom: 1px solid var(--border); }
+.net-toolbar .net-button { margin-left: auto; }
+.net-player { gap: 0.7rem; border-top: 1px solid var(--border); }
 .net-toggle { display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; }
 .net-toggle input { margin: 0; accent-color: var(--accent); }
 .net-toggle[hidden] { display: none; }
@@ -51,20 +41,6 @@
 }
 .net-button:hover { background: var(--surface-soft); color: var(--accent-strong); }
 
-.net-player {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 10px;
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  padding: 0.4rem 0.7rem;
-  font-size: 0.8rem;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
 .net-player .net-button { min-width: 4.6rem; }
 .net-slider { flex: 1; min-width: 60px; accent-color: var(--accent); cursor: pointer; }
 .net-value { min-width: 3rem; text-align: right; color: var(--accent-strong); font-variant-numeric: tabular-nums; }
@@ -138,10 +114,9 @@
 .threading-step { padding: 0.18rem 0.4rem; font-size: 0.8rem; }
 .threading-step.is-now { color: var(--accent-strong); background: var(--accent-soft); font-weight: 600; }
 .threading-flat { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
-.threading-flat .net-flat { flex: 1; }
-.threading-caption { display: flex; gap: 0.7rem; margin: 0; padding: 0.7rem 0.9rem; font-size: 0.88rem; border-top: 1px solid var(--border); }
+.threading-flat .net-flat { flex: 1; height: auto; }
+.threading-caption { display: flex; gap: 0.7rem; margin: 0; align-items: center; min-height: 42px; padding: 0.35rem 0.9rem; font-size: 0.85rem; border-top: 1px solid var(--border); }
 .threading-caption strong { flex: 0 0 auto; color: var(--accent-strong); font-variant-numeric: tabular-nums; }
-.threading-folded { position: relative; min-height: 0; }
 
 @media (max-width: 900px) {
   .threading-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 1fr 1.3fr; }

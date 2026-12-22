@@ -67,6 +67,13 @@ board build_board(const params& p, chitos::net net);
 // The tetrahedron of edge params::L.
 board build_board(const params& p);
 
+// Where a pair's pin ends when folded, from the pin tile's pose and the riser built on it. standoff is the pin's
+// length, housing face to pad.
+vec3 pin_tip(const net& net, const pogo_pair& q, double standoff);
+
+// Sets the folded position of every pin tip and pad node, each from its own tile's pose.
+void place_contacts(board& b);
+
 }  // namespace chitos
 
 #endif  // CHITOS_BOARD_HPP

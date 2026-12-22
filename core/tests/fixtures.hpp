@@ -131,6 +131,9 @@ inline problem stitch(stitch_ids& id)
     id.h1b = add_node(g, h1);
     id.h2t = add_node(g, h2);
     id.h2b = add_node(g, h2);
+    for (const int v : {id.h1t, id.h1b}) g.nodes[v].pos = {5, 0};
+    for (const int v : {id.h2t, id.h2b}) g.nodes[v].pos = {15, 0};
+    g.nodes[id.pb].pos = {20, 0};
     const auto add = [&](int a, int b, edge_kind kind, layer_side side, double len) {
         g.edges.push_back(edge{a, b, kind, side, len});
         return static_cast<int>(g.edges.size()) - 1;

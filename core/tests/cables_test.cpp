@@ -93,6 +93,30 @@ TEST(CableCandidates, CheapestComesFirst)
     for (std::size_t i = 1; i < cands.size(); ++i) EXPECT_LE(cost(cands[i - 1]), cost(cands[i]) + 1e-9);
 }
 
+// The drill leaves holeWeb of tile between any two holes, those of one cable included.
+TEST(CableCandidates, HolesOfOneCableKeepTheirWeb)
+{
+    const auto& b = default_board();
+    const chitos::params& p = b.params;
+    for (const auto& f : b.net.faces) {
+        const chitos::face_sides fs = chitos::face_free_space(b, f.id);
+        std::vector<chitos::solder_point> points = net_points(b, 0, f.id);
+        const auto gnd = net_points(b, 1, f.id);
+        points.insert(points.end(), gnd.begin(), gnd.end());
+        std::vector<chitos::vec2> slots = chitos::hole_slots(fs, points, p);
+        const auto approach = chitos::pin_approach_slots(fs, b, p);
+        slots.insert(slots.end(), approach.begin(), approach.end());
+        const auto g = chitos::build_cable_graph(fs, slots, points, p);
+        for (int i = 0; i < static_cast<int>(points.size()); ++i)
+            for (int j = i + 1; j < static_cast<int>(points.size()); ++j)
+                for (const auto& c : chitos::cable_candidates(g, f.id, i, j, p))
+                    for (std::size_t h = 0; h < c.holes.size(); ++h)
+                        for (std::size_t k = h + 1; k < c.holes.size(); ++k)
+                            EXPECT_GE((c.holes[h] - c.holes[k]).norm(), p.hole_diameter() + p.holeWeb - 1e-9)
+                                << "face " << f.id << " holes " << h << " and " << k;
+    }
+}
+
 // A leg or pad is soldered, so no hole may be drilled through it.
 TEST(CableFreeSpace, HoleSlotsStayOffPads)
 {

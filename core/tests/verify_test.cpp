@@ -132,6 +132,25 @@ TEST(Verify, PadReachedFromTheUndersideIsRejected)
     EXPECT_NE(v.messages[0].find("top"), std::string::npos) << v.messages[0];
 }
 
+// Both holes belong to one cable; the drill still needs its web between them.
+TEST(Verify, HolesTooCloseOnOneTileAreRejected)
+{
+    fx::stitch_ids id{};
+    auto pr = fx::stitch(id);
+    const chitos::params p;
+    for (const int v : {id.h1t, id.h1b, id.h2t, id.h2b}) pr.g.nodes[v].kind = chitos::node_kind::hole;
+    const auto routes = all_edges_per_net(pr, {{id.pad_a, id.through1, id.bottom_run, id.through2, id.pad_b}});
+    const auto holes_apart = [&](double d) {
+        for (const int v : {id.h2t, id.h2b}) pr.g.nodes[v].pos = pr.g.nodes[id.h1t].pos + chitos::vec2(d, 0);
+        return chitos::verify(pr.g, pr.terminals, routes, close_tol, p);
+    };
+    EXPECT_TRUE(holes_apart(p.hole_diameter() + p.holeWeb).ok);
+    const auto v = holes_apart(p.hole_diameter() + p.holeWeb - 0.01);
+    EXPECT_FALSE(v.ok);
+    ASSERT_FALSE(v.messages.empty());
+    EXPECT_NE(v.messages[0].find("apart"), std::string::npos) << v.messages[0];
+}
+
 // A pogo pin sits on the inner side, so its lead reaches it from underneath.
 TEST(Verify, PinLeadFromTheUndersideIsAccepted)
 {

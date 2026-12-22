@@ -146,6 +146,30 @@ int check_room(const routing_graph& g, const std::vector<net_route>& routes, dou
     return problems;
 }
 
+// The tile between two drilled holes must stay at least params::holeWeb wide, whichever cables use them.
+int check_holes(const routing_graph& g, const std::vector<net_route>& routes, const params& p,
+                std::vector<std::string>& messages)
+{
+    std::vector<int> drilled;
+    for (const net_route& r : routes)
+        for (const int i : r.edges)
+            if (i >= 0 && i < static_cast<int>(g.edges.size()) && g.edges[i].kind == edge_kind::through)
+                drilled.push_back(g.edges[i].a);
+    constexpr double rounding = 1e-6;
+    int problems = 0;
+    for (std::size_t i = 0; i < drilled.size(); ++i)
+        for (std::size_t j = i + 1; j < drilled.size(); ++j) {
+            const node& a = g.nodes[drilled[i]];
+            const node& b = g.nodes[drilled[j]];
+            const double apart = (a.pos - b.pos).norm();
+            if (a.face != b.face || apart >= p.hole_diameter() + p.holeWeb - rounding) continue;
+            messages.push_back("holes " + std::to_string(a.source_id) + " and " + std::to_string(b.source_id) +
+                               " on tile " + std::to_string(a.face) + " are only " + std::to_string(apart) + " mm apart");
+            ++problems;
+        }
+    return problems;
+}
+
 }  // namespace
 
 verification verify(const routing_graph& g, const std::vector<terminal_set>& terminals,
@@ -185,6 +209,12 @@ verification verify(const routing_graph& g, const std::vector<terminal_set>& ter
             }
             sets.unite(e.a, e.b);
         }
+
+    // a closed contact joins whatever is soldered to its two ends
+    for (const edge& e : g.edges)
+        if (e.kind == edge_kind::pogo && valid_node(g, e.a) && valid_node(g, e.b) && used[e.a] && used[e.b] &&
+            (g.nodes[e.a].folded - g.nodes[e.b].folded).norm() <= close_tol)
+            sets.unite(e.a, e.b);
 
     // nodes of one resource touch, whichever net uses them
     std::map<int, int> first_of_resource;
@@ -227,7 +257,8 @@ verification verify(const routing_graph& g, const std::vector<terminal_set>& ter
             }
 
     const int cable_problems = check_cables(g, terminals, routes, p, out.messages) +
-                               check_room(g, routes, p.cableDiameter, p.pogoPitch, out.messages);
+                               check_room(g, routes, p.cableDiameter, p.pogoPitch, out.messages) +
+                               check_holes(g, routes, p, out.messages);
     out.ok = out.shorts.empty() && cable_problems == 0;
     for (const net_check& c : out.nets) out.ok = out.ok && c.connected;
     return out;

@@ -1,7 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "chitos/board.hpp"
 #include "chitos/footprint.hpp"
+#include "chitos/mesh.hpp"
+#include "chitos/solve.hpp"
 
 namespace {
 
@@ -151,11 +155,79 @@ TEST_F(BoardTest, PogoEdgesJoinPinAndPad)
     for (const auto& e : g.edges)
         if (e.kind == edge_kind::pogo) {
             ++pogo_edges;
-            EXPECT_EQ(g.nodes[e.a].resource, g.nodes[e.b].resource);
             EXPECT_NEAR((g.nodes[e.a].folded - g.nodes[e.b].folded).norm(), 0, 1e-9);
         }
     EXPECT_EQ(pogo_edges, static_cast<int>(b().pogos.size()));
     EXPECT_GT(pogo_edges, 0);
+}
+
+// Regular octahedron: obtuse joints, so the female housings stand on spacers.
+chitos::net octahedron_net(double edge)
+{
+    const double r = edge / std::sqrt(2.0);
+    chitos::mesh m;
+    m.vertices = {{r, 0, 0}, {0, r, 0}, {-r, 0, 0}, {0, -r, 0}, {0, 0, r}, {0, 0, -r}};
+    for (int k = 0; k < 4; ++k) {
+        m.faces.push_back({k, (k + 1) % 4, 4});
+        m.faces.push_back({(k + 1) % 4, k, 5});
+    }
+    return chitos::unfold(m);
+}
+
+// The tip follows from the pin tile's pose and the riser on it, the pad from its own tile's pose.
+TEST(Contact, PinTipLandsOnThePadWhenFolded)
+{
+    const chitos::params p;
+    for (const auto& net : {chitos::make_tet_net(70), octahedron_net(70)}) {
+        const auto set = chitos::pogo_candidates(net, p);
+        ASSERT_FALSE(set.pairs.empty());
+        for (const auto& q : set.pairs)
+            EXPECT_LT((chitos::pin_tip(net, q, set.connectors[q.connector].standoff) -
+                       net.faces[q.pad_face].to_folded(q.pad)).norm(), 1e-9);
+    }
+}
+
+TEST(Contact, ShiftedPinOrTileMissesThePad)
+{
+    auto net = chitos::make_tet_net(70);
+    const auto set = chitos::pogo_candidates(net, chitos::params{});
+    ASSERT_FALSE(set.pairs.empty());
+    const auto q = set.pairs.front();
+    const double standoff = set.connectors[q.connector].standoff;
+    const auto gap = [&](const chitos::pogo_pair& pair) {
+        return (chitos::pin_tip(net, pair, standoff) - net.faces[pair.pad_face].to_folded(pair.pad)).norm();
+    };
+    auto moved = q;
+    moved.pin += chitos::vec2(0.6, 0.8);
+    EXPECT_NEAR(gap(moved), 1.0, 1e-9);
+    moved = q;
+    moved.riser += 0.5;
+    EXPECT_NEAR(gap(moved), 0.5, 1e-9);
+    net.faces[q.pad_face].offset += chitos::vec3(0, 0, 2);
+    EXPECT_NEAR(gap(q), 2.0, 1e-9);
+}
+
+// A contact whose pin is built off its pad stays open, so the net it carries is not connected.
+TEST_F(BoardTest, VerifierRejectsAShiftedContact)
+{
+    for (const double shift : {0.0, 0.5}) {
+        chitos::board moved = b();
+        moved.pogos[0].pin += chitos::vec2(shift, 0);
+        chitos::place_contacts(moved);
+        const std::vector<chitos::terminal_set> ends{{"SIG", {moved.pogo_pin_nodes[0], moved.pogo_pad_nodes[0]}}};
+        ASSERT_EQ(moved.graph.edges[0].kind, edge_kind::pogo);
+        const auto v = chitos::verify(moved.graph, ends, {{"SIG", {0}}}, chitos::pogo_close_tol, moved.params);
+        EXPECT_EQ(v.ok, shift == 0.0);
+    }
+}
+
+// Two nets on the two ends of one closed contact touch even if neither claims it.
+TEST_F(BoardTest, NetsOnBothEndsOfAContactAreShorted)
+{
+    const std::vector<chitos::terminal_set> ends{{"A", {b().pogo_pin_nodes[0]}}, {"B", {b().pogo_pad_nodes[0]}}};
+    const auto v = chitos::verify(b().graph, ends, {{"A", {}}, {"B", {}}}, chitos::pogo_close_tol, b().params);
+    EXPECT_FALSE(v.ok);
+    EXPECT_EQ(v.shorts.size(), 1u);
 }
 
 TEST_F(BoardTest, ResourcesInRangeAndFoldedMatchesFace)
@@ -164,7 +236,7 @@ TEST_F(BoardTest, ResourcesInRangeAndFoldedMatchesFace)
     for (const auto& n : g.nodes) {
         EXPECT_GE(n.resource, 0);
         EXPECT_LT(n.resource, g.resource_count);
-        if (n.kind == node_kind::pogo_end) continue;
+        if (n.kind == node_kind::pogo_end && n.face == b().pogos[n.source_id].pin_face) continue;  // a pin tip
         EXPECT_NEAR((b().net.faces[n.face].to_folded(n.pos) - n.folded).norm(), 0, 1e-9);
     }
 }

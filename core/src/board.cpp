@@ -1,6 +1,7 @@
 #include "chitos/board.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace chitos {
@@ -39,17 +40,14 @@ public:
     {
         for (int i = 0; i < static_cast<int>(b_.pogos.size()); ++i) {
             const pogo_pair& q = b_.pogos[i];
-            const int r = new_resource();
-            const int pin = add_node(node_kind::pogo_end, q.pin_face, layer_side::top, q.pin, r, i);
-            const int pad = add_node(node_kind::pogo_end, q.pad_face, layer_side::top, q.pad, r, i);
-            // both ends meet at the pin tip when folded
-            b_.graph.nodes[pin].folded = q.meet;
-            b_.graph.nodes[pad].folded = q.meet;
+            const int pin = add_node(node_kind::pogo_end, q.pin_face, layer_side::top, q.pin, new_resource(), i);
+            const int pad = add_node(node_kind::pogo_end, q.pad_face, layer_side::top, q.pad, new_resource(), i);
             add_edge(pin, pad, edge_kind::pogo, layer_side::none, 0);
             b_.graph.edges.back().group = q.connector;
             b_.pogo_pin_nodes.push_back(pin);
             b_.pogo_pad_nodes.push_back(pad);
         }
+        place_contacts(b_);
     }
 
     void add_parts()
@@ -106,6 +104,28 @@ part make_part(std::string id, part_kind kind, int face, const vec2& pos, const 
 }
 
 }  // namespace
+
+vec3 pin_tip(const net& net, const pogo_pair& q, double standoff)
+{
+    const joint j = net_joints(net)[q.seam];
+    const face& f = net.faces[q.pin_face];
+    const int side = j.face_a == q.pin_face ? j.side_a : j.side_b;
+    const vec2 along = (f.side_point(side, 1) - f.side_point(side, 0)).normalized();
+    const vec2 in(-along.y(), along.x());
+    // the riser tilts the pin towards the joint so that it stands square on the pad tile
+    const double angle = dihedral_angle(net, j);
+    const vec2 foot = q.pin - in * (standoff * std::sin(angle));
+    return f.rotation * vec3{foot.x(), foot.y(), -(q.riser + standoff * std::cos(angle))} + f.offset;
+}
+
+void place_contacts(board& b)
+{
+    for (std::size_t i = 0; i < b.pogos.size(); ++i) {
+        const pogo_pair& q = b.pogos[i];
+        b.graph.nodes[b.pogo_pin_nodes[i]].folded = pin_tip(b.net, q, b.connectors[q.connector].standoff);
+        b.graph.nodes[b.pogo_pad_nodes[i]].folded = b.net.faces[q.pad_face].to_folded(q.pad);
+    }
+}
 
 std::vector<part> place_parts(const net& net, const params& p, const parts_library& lib)
 {

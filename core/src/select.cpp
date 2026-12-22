@@ -412,8 +412,6 @@ std::vector<net_route> apply_selection(board& b, const selection& s)
     for (std::size_t q = 0; q < b.pogos.size(); ++q) {
         const int pin = keep(b.pogo_pin_nodes[q]);
         const int pad = keep(b.pogo_pad_nodes[q]);
-        // the two ends of a contact touch once folded
-        g.nodes[pad].resource = g.nodes[pin].resource;
         b.pogo_pin_nodes[q] = pin;
         b.pogo_pad_nodes[q] = pad;
         pogo_edge[q] = static_cast<int>(g.edges.size());

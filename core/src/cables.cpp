@@ -9,7 +9,6 @@
 #include <map>
 #include <queue>
 #include <set>
-#include <tuple>
 #include <utility>
 
 namespace chitos {
@@ -82,6 +81,14 @@ bool find_pass(const face_sides& fs, const vec2& a, const vec2& b, layer_side sa
         }
     }
     return false;
+}
+
+bool holes_spaced(const std::vector<vec2>& holes, const params& p)
+{
+    for (std::size_t i = 0; i < holes.size(); ++i)
+        for (std::size_t j = i + 1; j < holes.size(); ++j)
+            if ((holes[i] - holes[j]).norm() < p.hole_diameter() + p.holeWeb - same_point) return false;
+    return true;
 }
 
 struct path_result {
@@ -387,26 +394,29 @@ cable_graph build_cable_graph(const face_sides& fs, const std::vector<vec2>& slo
         int node;
         vec2 pos;
         layer_side side;
+        bool hole;
     };
     std::vector<end> starts;
     std::vector<end> ends;
     for (const slot_nodes& s : sn) {
-        starts.push_back({s.out_top, g.pos[s.out_top], layer_side::top});
-        starts.push_back({s.out_bottom, g.pos[s.out_bottom], layer_side::bottom});
-        ends.push_back({s.in_top, g.pos[s.in_top], layer_side::top});
-        ends.push_back({s.in_bottom, g.pos[s.in_bottom], layer_side::bottom});
+        starts.push_back({s.out_top, g.pos[s.out_top], layer_side::top, true});
+        starts.push_back({s.out_bottom, g.pos[s.out_bottom], layer_side::bottom, true});
+        ends.push_back({s.in_top, g.pos[s.in_top], layer_side::top, true});
+        ends.push_back({s.in_bottom, g.pos[s.in_bottom], layer_side::bottom, true});
     }
     for (std::size_t i = 0; i < points.size(); ++i) {
-        starts.push_back({g.start_of[i], points[i].pos, points[i].side});
-        ends.push_back({g.end_of[i], points[i].pos, points[i].side});
+        starts.push_back({g.start_of[i], points[i].pos, points[i].side, false});
+        ends.push_back({g.end_of[i], points[i].pos, points[i].side, false});
     }
 
-    const double gap = p.hole_diameter() / 2 + p.holeWeb;  // hole kept off the piece's ends
     const double hole_spacing = p.hole_diameter() + p.holeWeb;
+    // how far a pass-through hole stays off a piece's end
+    const auto gap = [&](const end& e) { return e.hole ? hole_spacing : p.hole_diameter() / 2 + p.holeWeb; };
     for (const end& u : starts)
         for (const end& v : ends) {
             const double len = (v.pos - u.pos).norm();
             if (len <= same_point || len > p.maxRun) continue;
+            if (u.hole && v.hole && len < hole_spacing) continue;
             if (u.side == v.side) {
                 if (piece_ok(fs, u.side, u.pos, v.pos)) {
                     g.out[u.node].push_back({v.node, len, {}, u.side});
@@ -414,13 +424,13 @@ cable_graph build_cable_graph(const face_sides& fs, const std::vector<vec2>& slo
                 }
                 // dive: two pass-through holes, the middle on the other side
                 // and the same one hole spacing further in, so two cables leaving one pad need not share a hole
-                if (len <= 2 * gap + p.wire_pitch()) continue;
-                double from_u = gap;
+                if (len <= gap(u) + gap(v) + p.wire_pitch()) continue;
+                double from_u = gap(u);
                 for (int shift = 0; shift < pass_shifts; ++shift) {
                     vec2 h1;
                     vec2 h2;
-                    if (!find_pass(fs, u.pos, v.pos, u.side, from_u, len - gap - p.wire_pitch(), p, h1)) break;
-                    double from_v = gap;
+                    if (!find_pass(fs, u.pos, v.pos, u.side, from_u, len - gap(v) - p.wire_pitch(), p, h1)) break;
+                    double from_v = gap(v);
                     for (int shift2 = 0; shift2 < pass_shifts; ++shift2) {
                         if (!find_pass(fs, v.pos, h1, v.side, from_v, (v.pos - h1).norm() - p.wire_pitch(), p, h2)) break;
                         g.out[u.node].push_back({v.node, len, {h1, h2}, u.side});
@@ -428,15 +438,15 @@ cable_graph build_cable_graph(const face_sides& fs, const std::vector<vec2>& slo
                     }
                     from_u = (h1 - u.pos).norm() + hole_spacing;
                 }
-            } else if (len > 2 * gap) {
+            } else if (len > gap(u) + gap(v)) {
                 // the hole as near either end as it fits, and one hole spacing further in
                 std::vector<vec2> placed;
-                for (const auto& [a, b, sa] : {std::tuple{u.pos, v.pos, u.side}, std::tuple{v.pos, u.pos, v.side}}) {
-                    double from = gap;
+                for (const auto& [a, b] : {std::pair{u, v}, std::pair{v, u}}) {
+                    double from = gap(a);
                     for (int shift = 0; shift < pass_shifts; ++shift) {
                         vec2 h;
-                        if (!find_pass(fs, a, b, sa, from, len - gap, p, h)) break;
-                        from = (h - a).norm() + hole_spacing;
+                        if (!find_pass(fs, a.pos, b.pos, a.side, from, len - gap(b), p, h)) break;
+                        from = (h - a.pos).norm() + hole_spacing;
                         if (std::any_of(placed.begin(), placed.end(), [&](const vec2& q) { return (q - h).norm() < hole_spacing; }))
                             continue;
                         placed.push_back(h);
@@ -474,7 +484,7 @@ std::vector<cable_candidate> cable_candidates(const cable_graph& g, int face, in
             at = g.pos[to];
             if (g.is_hole[to] != 0) c.holes.push_back(at);
         }
-        if (static_cast<int>(c.holes.size()) > p.maxCableHoles) continue;
+        if (static_cast<int>(c.holes.size()) > p.maxCableHoles || !holes_spaced(c.holes, p)) continue;
         out.push_back(std::move(c));
         if (static_cast<int>(out.size()) == want) break;
     }

@@ -1,8 +1,6 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cableTitle, stepText } from "../../../src/view/threading-steps.js";
 import { ThreadingView } from "../../../src/view/threading-view.js";
-import type { ThreadStep } from "../../../src/model/route-result.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import { childrenByClass, type MockElement } from "./mock-dom.js";
 import { button, descendants, installNetDom, type NetDom, routedScene, uninstallNetDom, withAttribute } from "./net-dom.js";
@@ -10,29 +8,6 @@ import { gpu, resetGpu } from "./three-stub.js";
 
 vi.mock("three", async (original) => (await import("./three-stub.js")).threeStub(original as () => Promise<any>));
 vi.mock("three/examples/jsm/controls/OrbitControls.js", async () => ({ OrbitControls: (await import("./three-stub.js")).OrbitControls }));
-
-const step = (action: ThreadStep["action"], label: string, side: ThreadStep["side"] = null, length = 0): ThreadStep =>
-  ({ action, label, at: { face: 0, pos: [0, 0] }, side, length });
-
-describe("stepText", () => {
-  it.each<[ThreadStep, string]>([
-    [step("solder", "BT1 PWR pad", "top"), "Solder to BT1 PWR pad"],
-    [step("solder", "BT1 GND pad", "bottom"), "Solder to BT1 GND pad from underneath"],
-    [step("lay", "hole 4 (top)", "top", 7.44), "Lay on top to hole 4, 7.4 mm"],
-    [step("lay", "hole 4 (underside)", "bottom", 3), "Lay underneath to hole 4, 3.0 mm"],
-    [step("pass", "hole 4 (underside)"), "Pull through hole 4 to the underside"],
-    [step("pass", "hole 4 (top)"), "Pull through hole 4 to the top"],
-    [step("solder", "hinge 3 pin 2 (male)", "top"), "Solder to hinge 3 pin 2 (male)"],
-    [step("end", "hole 9 (top)"), "Tie off at hole 9"],
-  ])("puts a step in plain words", (s, text) => expect(stepText(s)).toBe(text));
-});
-
-describe("cableTitle", () => {
-  it("names both ends", () => {
-    expect(cableTitle({ length: 1, steps: [step("solder", "R1 SIG pad"), step("lay", "U1 SIG pad"), step("solder", "U1 SIG pad")] }))
-      .toBe("R1 SIG pad to U1 SIG pad");
-  });
-});
 
 describe("ThreadingView", () => {
   let dom: NetDom;

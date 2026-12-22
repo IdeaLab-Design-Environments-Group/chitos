@@ -1,6 +1,7 @@
 import { cableSizes } from "../model/cable-geometry.js";
 import type { NetScene } from "../model/net-scene.js";
 import type { NetThreading, ThreadCable, Vec2 } from "../model/route-result.js";
+import { cableTitle, stepText } from "../model/threading-steps.js";
 import { el } from "./dom.js";
 import { prefersReducedMotion, slider, textButton } from "./net-controls.js";
 import { NetFlatView } from "./net-flat-view.js";
@@ -10,7 +11,6 @@ import { NetStage } from "./net-stage.js";
 import { circle, line } from "./net-svg.js";
 import { loadPartModels } from "./part-models.js";
 import { ThreadAnimator, type ThreadPosition } from "./threading-anim.js";
-import { cableTitle, stepText } from "./threading-steps.js";
 
 /** mm of cable per second */
 const SPEEDS: readonly [string, string][] = [["8", "Slow"], ["20", "Normal"], ["60", "Fast"]];

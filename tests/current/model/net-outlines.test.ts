@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bodyOutline, courtyard, insetPolygon, jointName, padOutline, sideGaps, stadium, TILE_GAP } from "../../../src/view/net-shapes.js";
+import { bodyOutline, courtyard, insetPolygon, jointName, padOutline, sideGaps, stadium, TILE_GAP } from "../../../src/model/net-outlines.js";
 import type { ComponentPad, RoutedComponent, Vec2 } from "../../../src/model/route-result.js";
 import type { Design } from "../../../src/model/design.js";
 import { FAB_NAMES, fabFootprint } from "../../../src/model/fab-library.js";

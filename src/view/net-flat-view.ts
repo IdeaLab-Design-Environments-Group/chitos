@@ -1,12 +1,13 @@
 import { cableSizes } from "../model/cable-geometry.js";
+import { bodyOutline, courtyard, insetPolygon, jointName, padOutline, sideGaps, stadium } from "../model/net-outlines.js";
 import type { NetScene } from "../model/net-scene.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2 } from "../model/route-result.js";
 import { el } from "./dom.js";
 import { textButton, toggle, type Toggle } from "./net-controls.js";
 import { NAME_SIZE, placeLabels } from "./net-labels.js";
 import {
-  BODY_COLOR, bodyOutline, CELL_COLOR, CLOTH_EDGE_COLOR, courtyard, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR,
-  insetPolygon, jointName, MAGNET_COLOR, netColor, OPEN_COLOR, PAD_COLOR, padOutline, SEAM_COLOR, sideGaps, stadium, TILE_COLOR,
+  BODY_COLOR, CELL_COLOR, CLOTH_EDGE_COLOR, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR, MAGNET_COLOR, netColor,
+  OPEN_COLOR, PAD_COLOR, SEAM_COLOR, TILE_COLOR,
 } from "./net-shapes.js";
 import { circle, label, line, points, svgEl } from "./net-svg.js";
 

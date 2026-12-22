@@ -1,4 +1,4 @@
-import type { ThreadCable, ThreadStep } from "../model/route-result.js";
+import type { ThreadCable, ThreadStep } from "./route-result.js";
 
 /** The router says which face of a hole it means; the sentence already does */
 function place(label: string): { name: string; side: string | null } {

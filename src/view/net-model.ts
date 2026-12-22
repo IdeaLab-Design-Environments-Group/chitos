@@ -2,12 +2,13 @@ import * as THREE from "three";
 import { ConvexGeometry } from "three/examples/jsm/geometries/ConvexGeometry.js";
 import { cableSizes, TILE_THICK, wireShape } from "../model/cable-geometry.js";
 import { applyPose, foldPoses, type Pose } from "../model/fold-pose.js";
+import { bodyOutline, insetPolygon, padOutline, sideGaps, stadium } from "../model/net-outlines.js";
 import type { NetScene } from "../model/net-scene.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2, Vec3 } from "../model/route-result.js";
 import { cableMesh } from "./net-cable-mesh.js";
 import {
-  BODY_COLOR, bodyOutline, CELL_COLOR, CLOTH_COLOR, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR, insetPolygon,
-  MAGNET_COLOR, netColor, PAD_COLOR, padOutline, sideGaps, stadium, TILE_COLOR,
+  BODY_COLOR, CELL_COLOR, CLOTH_COLOR, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR, MAGNET_COLOR, netColor,
+  PAD_COLOR, TILE_COLOR,
 } from "./net-shapes.js";
 import { buildModel, partMatrix, partModel } from "./part-models.js";
 

@@ -1,7 +1,7 @@
 import { cableSizes } from "../model/cable-geometry.js";
+import { bodyOutline, courtyard } from "../model/net-outlines.js";
 import type { NetScene } from "../model/net-scene.js";
 import type { RoutedComponent, Vec2 } from "../model/route-result.js";
-import { bodyOutline, courtyard } from "./net-shapes.js";
 
 /** Something a name should not cover: a line from a to b, this wide to each side */
 export type Obstacle = readonly [a: Vec2, b: Vec2, radius: number];

@@ -35,21 +35,30 @@ const apart = (a: Vec3, b: Vec3): number => Math.hypot(b[0] - a[0], b[1] - a[1],
 const between = (a: Vec3, b: Vec3, t: number): Vec3 =>
   [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
 
-/** A cable's centreline on its tile: flat x and y, height above the inner side */
-export function cablePath(cable: ThreadCable, levels: CableLevels): Vec3[] {
+/** A cable's centreline and, per step, the point it reaches */
+function trace(cable: ThreadCable, levels: CableLevels): { path: Vec3[]; reached: Vec3[] } {
   const path: Vec3[] = [];
   let level = levels.top;
-  const visit = (pos: readonly [number, number], z: number): void => {
-    const next: Vec3 = [pos[0], pos[1], z];
+  const visit = (pos: readonly [number, number]): Vec3 => {
+    const next: Vec3 = [pos[0], pos[1], level];
     const last = path[path.length - 1];
     if (!last || apart(last, next) > 1e-9) path.push(next);
+    return next;
   };
-  cable.steps.forEach((step, i) => {
+  const reached = cable.steps.map((step, i) => {
     if (step.action === "pass") level = level === levels.top ? levels.bottom : levels.top;
-    else if (i === 0 || step.action === "lay") level = step.side === "bottom" ? levels.bottom : levels.top;
-    visit(step.at.pos, level);
+    else if (i === 0 || step.action === "lay") {
+      level = step.side === "bottom" ? levels.bottom : levels.top;
+      if (i > 0) visit(cable.steps[i - 1]!.at.pos);
+    }
+    return visit(step.at.pos);
   });
-  return path;
+  return { path, reached };
+}
+
+/** A cable's centreline on its tile: flat x and y, height above the inner side */
+export function cablePath(cable: ThreadCable, levels: CableLevels): Vec3[] {
+  return trace(cable, levels).path;
 }
 
 export function pathLength(path: readonly Vec3[]): number {
@@ -58,9 +67,14 @@ export function pathLength(path: readonly Vec3[]): number {
   return length;
 }
 
-/** Length along the cable at which each step is reached */
-export function stepMarks(cable: ThreadCable, levels: CableLevels): number[] {
-  return cable.steps.map((_, i) => pathLength(cablePath({ ...cable, steps: cable.steps.slice(0, i + 1) }, levels)));
+/** Length along `path`, the cable's own or a lifted one, at which each step is reached */
+export function stepMarks(cable: ThreadCable, levels: CableLevels, path: readonly Vec3[]): number[] {
+  let at = 0;
+  let length = 0;
+  return trace(cable, levels).reached.map((point) => {
+    for (; at < path.length - 1 && apart(path[at]!, point) > 1e-9; at++) length += apart(path[at]!, path[at + 1]!);
+    return length;
+  });
 }
 
 /** The part of a path between two lengths along it */
@@ -84,7 +98,7 @@ export function slicePath(path: readonly Vec3[], from: number, to: number): Vec3
 export function locate(lengths: readonly number[], run: number): { cable: number; along: number } | null {
   let left = Math.max(0, run);
   for (let i = 0; i < lengths.length; i++) {
-    if (left < lengths[i]! || i === lengths.length - 1) return { cable: i, along: Math.min(left, lengths[i]!) };
+    if (left < lengths[i]! - 1e-6 || i === lengths.length - 1) return { cable: i, along: Math.min(left, lengths[i]!) };
     left -= lengths[i]!;
   }
   return null;

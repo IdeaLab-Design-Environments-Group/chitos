@@ -37,6 +37,11 @@ describe("cablePath", () => {
     expect(cablePath(cable, levels)).toEqual([[1, 1, -1], [2, 1, -1]]);
   });
 
+  it("goes down where it is when a run changes side without a hole", () => {
+    const cable = { length: 1, steps: [step("solder", [1, 1], "top"), step("lay", [2, 1], "bottom")] };
+    expect(cablePath(cable, levels)).toEqual([[1, 1, 2], [1, 1, -1], [2, 1, -1]]);
+  });
+
   it("is empty for a cable without steps", () => {
     expect(cablePath({ length: 0, steps: [] }, levels)).toEqual([]);
   });
@@ -62,7 +67,15 @@ describe("cablePath", () => {
 
 describe("stepMarks", () => {
   it("gives the length at which each step is reached", () => {
-    stepMarks(stitched, levels).forEach((mark, i) => expect(mark).toBeCloseTo([0, 3, 6, 10, 10][i]!));
+    stepMarks(stitched, levels, cablePath(stitched, levels)).forEach((mark, i) => expect(mark).toBeCloseTo([0, 3, 6, 10, 10][i]!));
+  });
+
+  it("follows a cable that is lifted over another", () => {
+    const lifted = bumpOver(cablePath(stitched, levels), [[[2.9, 1.5, -1], [3.1, 1.5, -1]]], 0.1);
+    const marks = stepMarks(stitched, levels, lifted);
+    expect(pathLength(lifted)).toBeGreaterThan(10);
+    expect(marks[2]).toBeCloseTo(6);
+    expect(marks[4]).toBeCloseTo(pathLength(lifted));
   });
 });
 
@@ -86,6 +99,9 @@ describe("locate", () => {
     expect(locate([4, 6], 5)).toEqual({ cable: 1, along: 1 });
     expect(locate([4, 6], 50)).toEqual({ cable: 1, along: 6 });
     expect(locate([], 3)).toBeNull();
+    // 0.1 + 0.2 - 0.1 falls short of 0.2
+    expect(locate([0.1, 0.2, 5], 0.1 + 0.2)!.cable).toBe(2);
+    expect(locate([0.7, 0.1, 5], 0.7 + 0.1)!.cable).toBe(2);
   });
 });
 

@@ -5,7 +5,10 @@ import {
   renameNet, rotatePart, setJointPins, setLongestEdge, setMaxTiles, withPattern,
 } from "../../../src/model/design-commands.js";
 import type { Design } from "../../../src/model/design.js";
-import type { Tile, TileSet, Vec2 } from "../../../src/model/route-result.js";
+import type { Tile, TileSet, Vec2, Vec3 } from "../../../src/model/route-result.js";
+import { matchTiles } from "../../../src/model/tile-match.js";
+import { cutAndFold } from "../../../src/pipeline/cut-and-fold.js";
+import { SURFACES, tilesOf } from "../fixtures/folded-tiles.js";
 
 const mesh = { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] as const, faces: [[0, 1, 2]] };
 
@@ -153,32 +156,32 @@ describe("joint pins, size and tiles", () => {
 });
 
 describe("refitParts", () => {
-  const tile = (id: number, flat: Vec2[]) => ({ id, flat }) as unknown as Tile;
-  const before = [tile(0, [[0, 0], [10, 0], [10, 10], [0, 10]]), tile(1, [[20, 0], [30, 0], [20, 10]])];
+  const before = tilesOf(SURFACES.house!);
+  const after = tilesOf(cutAndFold(SURFACES.house!).pattern);
+  const middle = ({ flat }: Tile): Vec2 => [(flat[0]![0] + flat[1]![0] + flat[2]![0]) / 3, (flat[0]![1] + flat[1]![1] + flat[2]![1]) / 3];
+  const design = before.reduce((d, t) => addPart(d, { footprint: "LED_1206", tile: t.id, pos: middle(t), rot: 30 }), newDesign("a", mesh));
 
-  it("keeps parts at the same place on tiles that were scaled, moved and turned", () => {
-    const d = addPart(addPart(newDesign("a", mesh), { footprint: "LED_1206", tile: 0, pos: [5, 2], rot: 10 }), { footprint: "R_1206", tile: 1, pos: [22, 1], rot: 0 });
-    // tile 0 twice as large, tile 1 also turned by 90 degrees about its corner at (50, 0)
-    const after = [tile(0, [[0, 0], [20, 0], [20, 20], [0, 20]]), tile(1, [[50, 0], [50, 20], [30, 0]])];
-    const [led, resistor] = refitParts(d, before, after).parts;
-    expect(led).toMatchObject({ pos: [10, 4], rot: 10 });
-    expect(resistor!.pos[0]).toBeCloseTo(48);
-    expect(resistor!.pos[1]).toBeCloseTo(4);
-    expect(resistor!.rot).toBeCloseTo(90);
+  it("moves parts to the same place of the solid on other tiles", () => {
+    const { parts } = refitParts(design, before, after);
+    expect(ids({ ...design, parts })).toEqual(ids(design));
+    parts.forEach((p, i) => expect(p).toMatchObject(matchTiles(before, after)!.find(design.parts[i]!)!));
+    expect(parts.map((p) => p.tile)).not.toEqual(design.parts.map((p) => p.tile));
   });
 
-  it("forgets joint pins only when the number of tiles changes", () => {
-    const d = setJointPins(newDesign("a", mesh), 0, 4);
-    expect(refitParts(d, before, before).jointPins).toEqual([4]);
-    expect(refitParts(d, before, [before[0]!]).jointPins).toEqual([]);
+  it("forgets joint pins when the tiles are numbered another way", () => {
+    const pinned = setJointPins(design, 0, 4);
+    const grown = tilesOf(SURFACES.house!.map(({ flat, folded }) => ({
+      flat: flat.map(([x, y]): Vec2 => [2 * x, 2 * y]), folded: folded.map(([x, y, z]): Vec3 => [2 * x, 2 * y, 2 * z]),
+    })));
+    expect(refitParts(pinned, before, grown).jointPins).toEqual([4]);
+    expect(refitParts(pinned, before, after).jointPins).toEqual([]);
   });
 
-  it("removes parts, with their pads, whose tile is gone or has another shape", () => {
-    let d = addPart(addPart(newDesign("a", mesh), { footprint: "LED_1206", tile: 0, pos: [5, 5], rot: 0 }), { footprint: "R_1206", tile: 1, pos: [22, 1], rot: 0 });
-    d = assignPad(assignPad(d, "D1", "1", "GND"), "R1", "1", "PWR");
-    const kept = refitParts(d, before, [before[0]!]);
-    expect(ids(kept)).toEqual(["D1"]);
+  it("removes parts, with their pads, whose place is gone", () => {
+    const wired = assignPad(assignPad(design, "D1", "1", "GND"), "D7", "1", "PWR");
+    const kept = refitParts(wired, before, before.slice(0, -1));
+    expect(ids(kept)).toEqual(["D1", "D2", "D3", "D4", "D5", "D6"]);
     expect(kept.pads).toEqual([{ part: "D1", pad: "1", net: "GND" }]);
-    expect(ids(refitParts(d, before, [tile(0, [[0, 0], [10, 0], [10, 5], [0, 5]]), before[1]!]))).toEqual(["R1"]);
+    expect(refitParts(wired, before, tilesOf(SURFACES.cube!))).toMatchObject({ parts: [], pads: [] });
   });
 });

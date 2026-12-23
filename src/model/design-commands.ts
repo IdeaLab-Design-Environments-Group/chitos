@@ -3,6 +3,7 @@ import { AppError } from "../core/errors.js";
 import type { Design, DesignPart, PolyMesh } from "./design.js";
 import { GND_COLOUR, nextNetColour, PWR_COLOUR } from "./net-palette.js";
 import type { Tile, TileSet, Vec2 } from "./route-result.js";
+import { matchTiles, oneTurn } from "./tile-match.js";
 
 export const DEFAULT_LONGEST_EDGE = 70;
 export const DEFAULT_MAX_TILES = 12;
@@ -72,8 +73,6 @@ export function movePart(design: Design, id: string, tile: number, pos: Vec2): D
 export function rotatePart(design: Design, id: string, degrees = 90): Design {
   return editPart(design, id, (p) => ({ ...p, rot: oneTurn(p.rot + degrees) }));
 }
-
-const oneTurn = (degrees: number): number => ((degrees % 360) + 360) % 360;
 
 export function removePart(design: Design, id: string): Design {
   return { ...design, parts: design.parts.filter((p) => p.id !== id), pads: design.pads.filter((p) => p.part !== id) };
@@ -153,34 +152,14 @@ export function setMaxTiles(design: Design, maxTiles: number): Design {
 }
 
 /**
- * Moves parts along when the tiles are made again. Parts whose tile is gone or changed shape are removed.
- * With another number of tiles the joints are others too, so their pins go back to the default.
+ * Moves parts along when the tiles are made again, to the same place of the folded solid. Parts whose place is gone are removed.
+ * Where the tiles are numbered another way the joints are too, so their pins go back to the default.
  */
 export function refitParts(design: Design, before: readonly Tile[], after: readonly Tile[]): Design {
-  const start = before.length === after.length ? design : { ...design, jointPins: [] };
+  const match = matchTiles(before, after);
+  const start = match?.sameTiles ? design : { ...design, jointPins: [] };
   return design.parts.reduce((d, part) => {
-    const from = before.find((t) => t.id === part.tile);
-    const to = after.find((t) => t.id === part.tile);
-    const move = from && to && similarity(from.flat, to.flat);
-    if (!move) return removePart(d, part.id);
-    return editPart(d, part.id, (p) => ({ ...p, pos: move.apply(p.pos), rot: oneTurn(p.rot + move.degrees) }));
+    const place = match?.find(part);
+    return place ? editPart(d, part.id, (p) => ({ ...p, ...place })) : removePart(d, part.id);
   }, start);
-}
-
-/** The turn, scale and shift taking one polygon to another corner by corner, if there is one */
-function similarity(from: readonly Vec2[], to: readonly Vec2[]): { apply: (p: Vec2) => Vec2; degrees: number } | null {
-  if (from.length !== to.length) return null;
-  const [a, b] = [from[0]!, from[1]!];
-  const [c, d] = [to[0]!, to[1]!];
-  const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]];
-  const lengthSquared = ux * ux + uy * uy;
-  const re = (vx * ux + vy * uy) / lengthSquared;
-  const im = (vy * ux - vx * uy) / lengthSquared;
-  const apply = ([x, y]: Vec2): Vec2 => [
-    c[0] + re * (x - a[0]) - im * (y - a[1]),
-    c[1] + im * (x - a[0]) + re * (y - a[1]),
-  ];
-  const tolerance = 1e-3 * Math.hypot(vx, vy);
-  const same = from.every((p, i) => Math.hypot(apply(p)[0] - to[i]![0], apply(p)[1] - to[i]![1]) < tolerance);
-  return same ? { apply, degrees: (Math.atan2(im, re) * 180) / Math.PI } : null;
 }

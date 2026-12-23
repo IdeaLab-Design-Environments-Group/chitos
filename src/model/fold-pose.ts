@@ -96,3 +96,9 @@ export function applyPose({ rotation, offset }: Pose, p: Vec2, z = 0): Vec3 {
   const q = rotate(rotation, [p[0], p[1], z]);
   return [q[0] + offset[0], q[1] + offset[1], q[2] + offset[2]];
 }
+
+/** Undoes applyPose: x and y on the flat pattern, and the height above the tile's inner side */
+export function flatPoint({ rotation: [a, b, c], offset }: Pose, p: Vec3): Vec3 {
+  const [x, y, z] = [p[0] - offset[0], p[1] - offset[1], p[2] - offset[2]];
+  return [a[0] * x + b[0] * y + c[0] * z, a[1] * x + b[1] * y + c[1] * z, a[2] * x + b[2] * y + c[2] * z];
+}

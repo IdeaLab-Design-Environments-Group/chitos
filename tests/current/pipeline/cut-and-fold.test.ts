@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PatternTile } from "../../../src/model/design.js";
 import { area, convexOverlap } from "../../../src/model/polygon.js";
@@ -7,9 +6,7 @@ import { cutAndFold } from "../../../src/pipeline/cut-and-fold.js";
 import { kirigamize } from "../../../src/pipeline/kirigamize.js";
 import { triangulate } from "../../../src/pipeline/triangulate.js";
 import { PipelineError, type TriMesh } from "../../../src/pipeline/types.js";
-
-/** Folded surfaces as the core returns them for the example models */
-const SURFACES = JSON.parse(readFileSync(new URL("../fixtures/surfaces.json", import.meta.url), "utf8")) as Record<string, PatternTile[]>;
+import { SURFACES } from "../fixtures/folded-tiles.js";
 
 const apart = (p: readonly number[], q: readonly number[]): number => Math.hypot(...p.map((v, k) => v - q[k]!));
 const sidesOf = <T,>(ring: readonly T[]): [T, T][] => ring.map((p, i) => [p, ring[(i + 1) % ring.length]!]);

@@ -1,11 +1,10 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { PatternTile } from "../../../src/model/design.js";
 import type { TileSet } from "../../../src/model/route-result.js";
 import { cutAndFold } from "../../../src/pipeline/cut-and-fold.js";
 import { makeTiles } from "../../../src/services/make-tiles.js";
+import { SURFACES } from "../fixtures/folded-tiles.js";
 
-const SURFACES = JSON.parse(readFileSync(new URL("../fixtures/surfaces.json", import.meta.url), "utf8")) as Record<string, PatternTile[]>;
 const INPUT = JSON.stringify({ mesh: { vertices: [], faces: [] }, longestEdge: 70, maxTiles: 12 });
 
 /** The core with a surface as its own unfolding. Its pattern() only names what it was given. */

@@ -5,6 +5,7 @@ import { NetModel } from "../../../src/view/net-model.js";
 import { loadPartModels } from "../../../src/view/part-models.js";
 import type { NetScene } from "../../../src/model/net-scene.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
+import { tailExits, tailScene } from "../model/tail-scene.js";
 import { routedScene } from "./net-dom.js";
 
 const named = (model: NetModel, name: string | RegExp): THREE.Object3D[] => {
@@ -106,6 +107,18 @@ describe("NetModel", () => {
     expect(named(new NetModel(routedScene("tetra")), /riser/)).not.toHaveLength(0);
     // square corners: the housing lies on the tile with its side
     expect(named(new NetModel(routedScene("cube")), /riser/)).toHaveLength(0);
+  });
+
+  it("runs each male solder tail from its hole to the back of the housing", () => {
+    for (const degrees of [50, 70, 90, 110]) {
+      const scene = tailScene((degrees * Math.PI) / 180, 3);
+      const model = new NetModel(scene);
+      const tails = named(model, /^tail-/).filter((t) => t.parent === model.tile(0));
+      const ends = tails.map((t) => Math.min(...vertices(t, model.tile(0)).map((v) => v.z)));
+      const exits = tailExits(scene).map((p) => p[2]);
+      expect(ends).toHaveLength(3);
+      ends.forEach((z, i) => expect(z).toBeCloseTo(exits[i]!, 5));
+    }
   });
 
   it("shows and hides a layer", () => {

@@ -30,7 +30,11 @@ struct joint_geometry {
     double riser_angle{};  // pin tile to male housing face
     double standoff{};  // pad tile to mating face: MPF height plus any spacer
     double pad_setback{};
-    double pin_setback{};
+    // from the joint along the pin tile, seen square on
+    double pin_setback{};   // pins on the mating face
+    double tail_setback{};  // tails on the back of the male housing, and their holes
+    double male_from{};     // nearest and furthest of the leaning housing and its tails
+    double male_to{};
 };
 
 joint_geometry pogo_geometry(double dihedral, const params& p);
@@ -43,12 +47,12 @@ struct pogo_pair {
     int connector{};
     int index{};              // pin position in its connector, along male_dir
     int pin_face{};
-    vec2 pin{vec2::Zero()};   // flat, on pin_face: foot of the riser under the pin
+    vec2 pin{vec2::Zero()};   // flat, on pin_face: hole for the tail, square below its exit from the housing's back
     int pad_face{};
     vec2 pad{vec2::Zero()};   // flat, on pad_face, the joint's pad_setback from the seam
     vec3 meet{vec3::Zero()};  // pin tip on pad, folded
     vec3 base{vec3::Zero()};  // pin root on the male housing face, folded; standoff above the pad
-    double riser{};           // pin root height above pin_face, on its inner side
+    double riser{};           // height of the tail's exit above pin_face, on its inner side
     double axis_angle{};      // closing motion off the pin axis
 };
 
@@ -57,11 +61,12 @@ struct pogo_connector {
     int pins{};
     int pin_face{};  // male housing
     int pad_face{};  // female housing
-    vec2 male_centre{vec2::Zero()};
+    vec2 male_centre{vec2::Zero()};  // of what the leaning housing and its tails cover, not of the pin row
     vec2 male_dir{vec2::UnitX()};  // unit, along the pin row
     vec2 female_centre{vec2::Zero()};
     vec2 female_dir{vec2::UnitX()};
     double length{};         // male housing
+    double male_width{};     // across the pin row, of what the leaning male housing and its tails cover
     double female_length{};
     double standoff{};
     std::vector<int> pairs;  // into pogo_set::pairs, in pin order

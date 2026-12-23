@@ -85,7 +85,7 @@
       }
     },
     "housing": {
-      "description": "One side of a connector, centred on its pin row",
+      "description": "One side of a connector: pos is the centre of what it covers of its tile, dir runs along its pin row",
       "type": "object",
       "required": [
         "face",
@@ -344,7 +344,7 @@
             "$ref": "#/definitions/vec3"
           },
           "riser": {
-            "description": "Pin root height above the pin tile, on its inner side, mm",
+            "description": "Height above the pin tile, on its inner side, at which the solder tail leaves the back of the male housing, square above pin, mm",
             "type": "number"
           },
           "axisAngle": {

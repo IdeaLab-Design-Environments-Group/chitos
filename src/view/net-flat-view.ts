@@ -1,5 +1,6 @@
 import { cableSizes } from "../model/cable-geometry.js";
-import { bodyOutline, courtyard, insetPolygon, jointName, padOutline, sideGaps, stadium } from "../model/net-outlines.js";
+import { connectorFootprints } from "../model/export-seats.js";
+import { bodyOutline, courtyard, insetPolygon, jointName, padOutline, sideGaps } from "../model/net-outlines.js";
 import type { NetScene } from "../model/net-scene.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2 } from "../model/route-result.js";
 import { el } from "./dom.js";
@@ -239,19 +240,19 @@ export class NetFlatView {
     }
   }
 
-  private drawConnectors({ result }: NetScene): void {
+  private drawConnectors({ result, faces }: NetScene): void {
     const used = this.group("connectors", "connectors");
     const spare = this.group("spares", "spares");
     for (const c of result?.pogoConnectors ?? []) {
       const g = svgEl("g", { "data-connector": c.id, opacity: c.used ? 1 : 0.45 }, c.used ? used : spare);
-      this.drawHousing(g, c, c.male, [c.length, c.width], HOUSING_COLOR);
-      this.drawHousing(g, c, c.female, [c.femaleLength, c.femaleWidth], FEMALE_COLOR);
+      const [male, female] = connectorFootprints(faces, c);
+      this.drawHousing(g, c, c.male, male!.outline, HOUSING_COLOR);
+      this.drawHousing(g, c, c.female, female!.outline, FEMALE_COLOR);
     }
   }
 
-  private drawHousing(g: Element, c: PogoConnector, h: Housing, [length, width]: Vec2, color: string): void {
-    const outline = points(stadium(h.pos, h.dir, length, width));
-    svgEl("polygon", { points: outline, fill: color, "fill-opacity": 0.16, stroke: color, "stroke-width": 0.35 }, g);
+  private drawHousing(g: Element, c: PogoConnector, h: Housing, outline: readonly Vec2[], color: string): void {
+    svgEl("polygon", { points: points(outline), fill: color, "fill-opacity": 0.16, stroke: color, "stroke-width": 0.35 }, g);
     for (const end of [-1, 1]) {
       const at: Vec2 = [h.pos[0] + h.dir[0] * c.magnetOffset * end, h.pos[1] + h.dir[1] * c.magnetOffset * end];
       circle(at, c.magnetDiameter / 2, { fill: MAGNET_COLOR, stroke: color, "stroke-width": 0.15 }, g);

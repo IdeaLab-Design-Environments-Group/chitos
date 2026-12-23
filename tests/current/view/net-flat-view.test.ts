@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NetFlatView } from "../../../src/view/net-flat-view.js";
+import { applyPose } from "../../../src/model/fold-pose.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
+import { tailScene } from "../model/tail-scene.js";
 import { descendants, installNetDom, routedScene, tilesScene, uninstallNetDom, withAttribute } from "./net-dom.js";
 import type { MockElement } from "./mock-dom.js";
 
@@ -60,6 +62,20 @@ describe("NetFlatView", () => {
     view.setLayers({ spares: true, cables: false });
     expect(layer(view, "spares").getAttribute("display")).toBe("inline");
     expect(layer(view, "cables").getAttribute("display")).toBe("none");
+  });
+
+  it("outlines all that a leaning male housing covers, its tail holes included", () => {
+    const view = new NetFlatView();
+    const scene = tailScene((70 * Math.PI) / 180);
+    view.setScene(scene);
+    const male = descendants(layer(view, "connectors")).find((n) => n.tagName === "polygon")!;
+    const xs = male.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
+    const { female, width, maleHeight, standoff } = scene.result!.pogoConnectors[0]!;
+    // the housing's four long edges, seen square on to the male's tile
+    const edges = [-width / 2, width / 2].flatMap((side) => [standoff, standoff + maleHeight].map((z) =>
+      applyPose(scene.faces[1]!, [female.pos[0] + side, female.pos[1]], -z)[0]));
+    expect(Math.min(...xs)).toBeCloseTo(Math.min(...edges), 2);
+    expect(Math.max(...xs)).toBeCloseTo(Math.max(...edges), 2);
   });
 
   it("turns a layer off from its checkbox and keeps it off for the next scene", () => {

@@ -71,9 +71,9 @@ board build_board(const design& d, const footprint_texts& footprints);
 // The pad's outline on its face.
 polygon pad_outline(const part& pt, const part_pad& pad);
 
-// Where a pair's pin ends when folded, from the pin tile's pose and the riser built on it. standoff is the pin's
-// length, housing face to pad.
-vec3 pin_tip(const net& net, const pogo_pair& q, double standoff);
+// Where a pair's pin ends when folded, from the pin tile's pose and the riser built on it. reach is from the back
+// of the male housing to the pad.
+vec3 pin_tip(const net& net, const pogo_pair& q, double reach);
 
 // Sets the folded position of every pin tip and pad node, each from its own tile's pose.
 void place_contacts(board& b);

@@ -75,7 +75,7 @@ TEST(Pogo, EachJointUsesItsOwnPinCount)
                 const auto& q = set.pairs[c.pairs[k]];
                 EXPECT_EQ(q.connector, &c - set.connectors.data());
                 EXPECT_EQ(q.index, k);
-                EXPECT_NEAR(cross2(q.pin - c.male_centre, c.male_dir), 0, 1e-9);  // on the pin row
+                EXPECT_NEAR(cross2(q.pin - set.pairs[c.pairs[0]].pin, c.male_dir), 0, 1e-9);  // on the pin row
                 if (k > 0) EXPECT_NEAR((q.pin - set.pairs[c.pairs[k - 1]].pin).norm(), p.pogoPitch, 1e-9);
             }
         }
@@ -127,9 +127,6 @@ TEST(Pogo, PinPressesStraightOntoItsPad)
         EXPECT_NEAR(axis.norm(), p.pogoStandoff, 1e-9);
         // along the pad tile's normal, on its inner (tulle) side
         EXPECT_NEAR(axis.normalized().dot(-chitos::folded_normal(pad_face)), 1, 1e-9);
-        // the riser stands on the pin tile's inner side, from q.pin up to the housing face
-        EXPECT_GT(q.riser, 0);
-        EXPECT_NEAR((pin_face.to_folded(q.pin) - q.riser * chitos::folded_normal(pin_face) - q.base).norm(), 0, 1e-9);
         EXPECT_TRUE(inside(pad_face, q.pad));
         EXPECT_TRUE(inside(pin_face, q.pin));
     }
@@ -152,20 +149,21 @@ TEST(Pogo, FemaleHousingLiesNextToItsJoint)
     }
 }
 
-// The closing flap turns about a hinge in its own plane, so its pads move along its normal:
-// straight onto fixed pins. Pins riding on the closing flap sweep sideways and close less of the joint.
-TEST(Pogo, PadsOnTheClosingFlapMeetFixedPinsHeadOn)
+// At a seam the closing flap turns about a hinge in its own plane, so its pads move along its normal, straight onto
+// fixed pins. Pins riding on the closing flap sweep sideways and close less of the seam.
+TEST(Pogo, SeamPadsOnTheClosingFlapMeetFixedPinsHeadOn)
 {
     chitos::params p;
     const auto net = chitos::make_tet_net(p.L);
     const auto set = chitos::pogo_candidates(net, p);
     ASSERT_FALSE(set.pairs.empty());
     for (const auto& q : set.pairs) {
-        EXPECT_GT(q.pad_face, q.pin_face);
+        if (q.seam < 3) EXPECT_GT(q.pad_face, q.pin_face);
         EXPECT_LT(q.axis_angle, 1e-6);
     }
     p.pogoMaxAxisAngle = M_PI / 2;
-    for (const auto& q : chitos::pogo_candidates(net, p).pairs) EXPECT_GT(q.pad_face, q.pin_face);
+    for (const auto& q : chitos::pogo_candidates(net, p).pairs)
+        if (q.seam < 3) EXPECT_GT(q.pad_face, q.pin_face);
 }
 
 TEST(Pogo, CoversPointsInsideHousingOnly)
@@ -218,13 +216,13 @@ chitos::pogo_connector box_at(int face, const chitos::vec2& centre, const chitos
     c.female_centre = centre;
     c.female_dir = dir.normalized();
     c.length = 10;
+    c.male_width = 2;
     return c;
 }
 
 TEST(PogoOverlap, CrossingHousingsOverlapEvenWithNoCornerInside)
 {
-    chitos::params p;
-    p.pogoHousingWidth = 2;
+    const chitos::params p;
     const auto a = box_at(1, {0, 0}, {1, 0});
     EXPECT_TRUE(chitos::pogo_overlap(a, box_at(1, {0, 0}, {0, 1}), p));         // a plus sign
     EXPECT_TRUE(chitos::pogo_overlap(a, box_at(1, {9.5, 0}, {1, 0}), p));       // end to end, touching
@@ -251,11 +249,13 @@ TEST(PogoOverlap, NoTwoHousingsShareTileArea)
 
 namespace {
 
-// EDAC housings run 18.9 to 26.4 mm; 5 pins need the default 70 mm edges.
+// EDAC housings run 18.9 to 26.4 mm; 5 pins on every joint need edges a little over the default 70 mm. With 4 pins
+// at 70 mm one hinge has room only with its halves the other way round.
 TEST(PogoPlacement, EveryJointGetsAConnectorForAnyPinCount)
 {
-    for (const int pins : {2, 3, 4, 5}) {
+    for (const auto& [pins, edge] : {std::pair{2, 70.0}, {3, 70.0}, {4, 70.0}, {5, 72.0}}) {
         chitos::params p;
+        p.L = edge;
         p.pogoPins = {pins, pins, pins, pins, pins, pins};
         const auto set = chitos::pogo_candidates(chitos::make_tet_net(p.L), p);
         for (int s = 0; s < 6; ++s) {
@@ -286,9 +286,9 @@ TEST(Joints, ThreeSeamsThenThreeHinges)
     }
 }
 
-// At a hinge the flap swings about that hinge, so pads on the flap meet pins standing on a
-// riser on the centre face head-on.
-TEST(Pogo, HingeConnectorsCarryPinsOnTheCentreAndPadsOnTheFlap)
+// At a hinge either half may ride on the flap and still meet the other head-on. The female half reaches less far
+// into its tile, so it goes on the centre, where three hinges and the battery share the room.
+TEST(Pogo, HingeConnectorsCarryPadsOnTheCentreAndPinsOnTheFlap)
 {
     const chitos::params p;
     const auto net = chitos::make_tet_net(p.L);
@@ -297,8 +297,8 @@ TEST(Pogo, HingeConnectorsCarryPinsOnTheCentreAndPadsOnTheFlap)
     for (const auto& q : set.pairs) {
         if (q.seam < 3) continue;
         ++hinge_pairs;
-        EXPECT_EQ(q.pin_face, 0);
-        EXPECT_EQ(net.faces[q.pad_face].role, chitos::face_role::flap);
+        EXPECT_EQ(q.pad_face, 0);
+        EXPECT_EQ(net.faces[q.pin_face].role, chitos::face_role::flap);
         EXPECT_LT(q.axis_angle, 1e-6);
         EXPECT_GT(q.riser, 0.0);
         EXPECT_NEAR((q.meet - q.base).norm(), p.pogoStandoff, 1e-9);
@@ -527,7 +527,7 @@ void expect_on_tile(const chitos::face& f, const vec2& centre, const vec2& dir, 
 void expect_housings_on_tiles(const chitos::net& net, const chitos::params& p)
 {
     for (const auto& c : chitos::pogo_candidates(net, p).connectors) {
-        expect_on_tile(net.faces[c.pin_face], c.male_centre, c.male_dir, c.length, p.pogoHousingWidth);
+        expect_on_tile(net.faces[c.pin_face], c.male_centre, c.male_dir, c.length, c.male_width);
         expect_on_tile(net.faces[c.pad_face], c.female_centre, c.female_dir, c.female_length, p.pogoFemaleWidth);
     }
 }
@@ -698,6 +698,90 @@ TEST(PogoJoints, JointsBetweenSheetsCloseStraight)
             if (q.seam == static_cast<int>(i)) EXPECT_EQ(q.axis_angle, 0);
     }
     EXPECT_EQ(across, 4);
+}
+
+}  // namespace
+
+namespace {
+
+// Two squares on one hinge, folded to an inside angle.
+chitos::net hinged(double dihedral, double side)
+{
+    const double x = side * std::cos(dihedral);
+    const double z = -side * std::sin(dihedral);
+    chitos::mesh m;
+    m.vertices = {{0, 0, 0}, {side, 0, 0}, {side, side, 0}, {0, side, 0}, {x, side, z}, {x, 0, z}};
+    m.faces = {{0, 1, 2, 3}, {0, 3, 4, 5}};
+    return chitos::unfold(m);
+}
+
+constexpr double degree = M_PI / 180;
+constexpr double tail_hole = 0.8;  // EDAC's board layout for the MPM
+
+std::vector<chitos::net> nets_of_every_angle()
+{
+    std::vector<chitos::net> out{chitos::make_tet_net(70), cube()};
+    for (const double deg : {40, 55, 70, 80, 90, 100, 110, 125, 140, 160}) out.push_back(hinged(deg * degree, 90));
+    return out;
+}
+
+// Towards the back of the male housing.
+chitos::vec3 pin_axis(const chitos::pogo_pair& q) { return (q.base - q.meet).normalized(); }
+
+// The tails leave the back of the housing; each hole is straight below, seen along the pin tile's normal.
+TEST(PogoTails, HoleLiesUnderTheTailsExit)
+{
+    const chitos::params p;
+    for (const auto& net : nets_of_every_angle()) {
+        const auto set = chitos::pogo_candidates(net, p);
+        ASSERT_FALSE(set.pairs.empty());
+        for (const auto& q : set.pairs) {
+            SCOPED_TRACE(chitos::dihedral_angle(net, chitos::net_joints(net)[q.seam]) / degree);
+            const auto& f = net.faces[q.pin_face];
+            const chitos::vec3 exit = q.base + p.pogoMaleHeight * pin_axis(q);
+            EXPECT_GT(q.riser, 0);
+            EXPECT_NEAR((f.to_folded(q.pin) - q.riser * chitos::folded_normal(f) - exit).norm(), 0, 1e-9);
+        }
+    }
+}
+
+// Seen along the pin tile's normal, the housing's corners and the tail holes just fill what the connector covers.
+TEST(PogoTails, MaleSideCoversTheTiltedHousingAndItsTails)
+{
+    const chitos::params p;
+    for (const auto& net : nets_of_every_angle()) {
+        const auto set = chitos::pogo_candidates(net, p);
+        for (const auto& c : set.connectors) {
+            SCOPED_TRACE(chitos::dihedral_angle(net, chitos::net_joints(net)[c.seam]) / degree);
+            const auto& f = net.faces[c.pin_face];
+            const auto& pad = net.faces[c.pad_face];
+            const auto& first = set.pairs[c.pairs.front()];
+            const chitos::vec3 back = p.pogoMaleHeight * pin_axis(first);
+            const chitos::vec3 middle = (first.base + set.pairs[c.pairs.back()].base) / 2;
+            const chitos::vec3 row = pad.rotation * chitos::vec3(c.female_dir.x(), c.female_dir.y(), 0);
+            const chitos::vec3 across = row.cross(pin_axis(first));
+            std::vector<vec2> outline;
+            for (const double u : {-c.length / 2, c.length / 2})
+                for (const double v : {-p.pogoHousingWidth / 2, p.pogoHousingWidth / 2})
+                    for (const double z : {0.0, 1.0})
+                        outline.push_back((f.rotation.transpose() * (middle + u * row + v * across + z * back - f.offset)).head<2>());
+            const vec2 side{-c.male_dir.y(), c.male_dir.x()};
+            for (const int i : c.pairs)
+                for (const double r : {-tail_hole / 2, tail_hole / 2}) outline.push_back(set.pairs[i].pin + r * side);
+            double along = 0;
+            double low = 0;
+            double high = 0;
+            for (const vec2& q : outline) {
+                EXPECT_TRUE(chitos::pogo_covers(c, c.pin_face, q, 1e-9, p));
+                along = std::max(along, std::abs((q - c.male_centre).dot(c.male_dir)));
+                low = std::min(low, (q - c.male_centre).dot(side));
+                high = std::max(high, (q - c.male_centre).dot(side));
+            }
+            EXPECT_NEAR(along, c.length / 2, 1e-9);
+            EXPECT_NEAR(high, c.male_width / 2, 1e-9);
+            EXPECT_NEAR(low, -c.male_width / 2, 1e-9);
+        }
+    }
 }
 
 }  // namespace

@@ -49,6 +49,42 @@ TEST(CableFreeSpace, HousingClearUndersideAvoidsEveryHousing)
     }
 }
 
+// The male housing leans, so its back lies further from the joint than its mating face.
+TEST(CableFreeSpace, HousingClearUndersideAvoidsTheBackOfEachMaleHousing)
+{
+    const auto& b = default_board();
+    for (std::size_t i = 0; i < b.connectors.size(); ++i) {
+        if (b.connector_blocker[i] >= 0) continue;
+        const chitos::pogo_connector& c = b.connectors[i];
+        const chitos::face& f = b.net.faces[c.pin_face];
+        const chitos::face_sides clear = chitos::clear_of_housings(b, chitos::face_free_space(b, c.pin_face));
+        for (const int k : c.pairs) {
+            const chitos::pogo_pair& q = b.pogos[k];
+            const chitos::vec3 axis = (q.base - q.meet).normalized();
+            const chitos::vec2 row = c.female_dir * (b.params.pogoHousingWidth / 2);
+            const chitos::vec3 across = b.net.faces[c.pad_face].rotation * chitos::vec3(-row.y(), row.x(), 0);
+            for (const double v : {-1.0, 0.0, 1.0}) {
+                const chitos::vec3 back = q.base + b.params.pogoMaleHeight * axis + v * across;
+                EXPECT_FALSE(chitos::contains(clear.bottom, (f.rotation.transpose() * (back - f.offset)).head<2>())) << i;
+            }
+        }
+    }
+}
+
+TEST(CableFreeSpace, HousingClearUndersideGrowsWithTheHousingsLean)
+{
+    auto b = default_board();
+    chitos::pogo_connector& c = b.connectors[0];
+    ASSERT_LT(b.connector_blocker[0], 0);
+    const chitos::face_sides fs = chitos::face_free_space(b, c.pin_face);
+    const chitos::vec2 across(-c.male_dir.y(), c.male_dir.x());
+    const double centre = across.dot(b.net.faces[c.pin_face].centroid() - c.male_centre);
+    const chitos::vec2 beside = c.male_centre + std::copysign(c.male_width / 2 + 2, centre) * across;
+    EXPECT_TRUE(chitos::contains(chitos::clear_of_housings(b, fs).bottom, beside));
+    c.male_width += 6;
+    EXPECT_FALSE(chitos::contains(chitos::clear_of_housings(b, fs).bottom, beside));
+}
+
 TEST(CableCandidates, StayInFreeSpaceAndChangeSideAtEachHole)
 {
     const auto& b = default_board();

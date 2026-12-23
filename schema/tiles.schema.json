@@ -77,7 +77,7 @@
       }
     },
     "housing": {
-      "description": "One side of a connector, centred on its pin row",
+      "description": "One side of a connector: pos is the centre of what it covers of its tile, dir runs along its pin row",
       "type": "object",
       "required": [
         "face",

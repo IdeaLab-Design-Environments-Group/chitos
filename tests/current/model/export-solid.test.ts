@@ -10,6 +10,7 @@ import { jointScene } from "../fixtures/joint-scene.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import { contains, leastArea, looseEdges, pointsUnderSurface, type Triangles, volume } from "../fixtures/solid-checks.js";
 import { routedScene, tilesScene } from "../view/net-dom.js";
+import { tailExits, tailScene } from "./tail-scene.js";
 
 const RAD = Math.PI / 180;
 const scenes: [string, NetScene][] = [
@@ -139,8 +140,34 @@ describe("connector seats", () => {
       const scene = jointScene(degrees * RAD, 2);
       const c = scene.result!.pogoConnectors[0]!;
       const male = folded(scene)[0]!;
-      const side: Vec2 = [c.female.pos[0] - c.width / 2 - 0.03, c.female.pos[1]];
-      expect(contains(male, applyPose(scene.faces[1]!, side, -c.standoff - c.maleHeight / 2))).toBe(true);
+      for (const end of [-1, 1]) {
+        const side: Vec2 = [c.female.pos[0] - c.width / 2 - 0.03, c.female.pos[1] + end * 4];
+        expect(contains(male, applyPose(scene.faces[1]!, side, -c.standoff - c.maleHeight / 2))).toBe(true);
+      }
+    }
+  });
+
+  it("leaves each male tail a clear way from its hole to the housing", () => {
+    for (const degrees of [50, 70, 90]) {
+      const scene = tailScene(degrees * RAD, 5);
+      const [male] = tileSolids(scene);
+      const exits = tailExits(scene);
+      scene.result!.pogoPairs.forEach(({ pin: { pos: [x, y] } }, i) => {
+        for (let z = 1.49; z > exits[i]![2]; z -= 0.2) expect(contains(male!, [x, y, z]), `${degrees} degrees at ${z}`).toBe(false);
+      });
+    }
+  });
+
+  // the hole is then under the housing, and the wire comes round its back edge
+  it("leaves the wires room along the side of a male housing that leans the other way", () => {
+    for (const degrees of [110, 135, 160]) {
+      const scene = tailScene(degrees * RAD, 5);
+      const c = scene.result!.pogoConnectors[0]!;
+      const [male] = tileSolids(scene);
+      for (const { pad: { pos: [x, y] } } of scene.result!.pogoPairs) for (let up = 0; up < 4; up += 0.4) {
+        const beside = applyPose(scene.faces[1]!, [x - c.width / 2 - 0.2, y], -c.standoff - c.maleHeight + up);
+        expect(contains(male!, beside), `${degrees} degrees, ${up} from the back`).toBe(false);
+      }
     }
   });
 

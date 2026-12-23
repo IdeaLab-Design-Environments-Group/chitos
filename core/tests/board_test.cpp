@@ -214,7 +214,7 @@ TEST(Contact, PinTipLandsOnThePadWhenFolded)
         const auto set = chitos::pogo_candidates(net, p);
         ASSERT_FALSE(set.pairs.empty());
         for (const auto& q : set.pairs)
-            EXPECT_LT((chitos::pin_tip(net, q, set.connectors[q.connector].standoff) -
+            EXPECT_LT((chitos::pin_tip(net, q, set.connectors[q.connector].standoff + p.pogoMaleHeight) -
                        net.faces[q.pad_face].to_folded(q.pad)).norm(), 1e-9);
     }
 }
@@ -225,9 +225,9 @@ TEST(Contact, ShiftedPinOrTileMissesThePad)
     const auto set = chitos::pogo_candidates(net, chitos::params{});
     ASSERT_FALSE(set.pairs.empty());
     const auto q = set.pairs.front();
-    const double standoff = set.connectors[q.connector].standoff;
+    const double reach = set.connectors[q.connector].standoff + chitos::params{}.pogoMaleHeight;
     const auto gap = [&](const chitos::pogo_pair& pair) {
-        return (chitos::pin_tip(net, pair, standoff) - net.faces[pair.pad_face].to_folded(pair.pad)).norm();
+        return (chitos::pin_tip(net, pair, reach) - net.faces[pair.pad_face].to_folded(pair.pad)).norm();
     };
     auto moved = q;
     moved.pin += chitos::vec2(0.6, 0.8);

@@ -73,10 +73,12 @@ export interface PogoPair {
   joint: number;
   connector: number;
   index: number;
+  /** Hole for the male solder tail, square below where it leaves the back of the housing */
   pin: Anchor;
   pad: Anchor;
   pos3d: Vec3;
   base3d: Vec3;
+  /** Height of the tail's exit above the pin's tile */
   riser: number;
   axisAngle: number;
   net: string | null;
@@ -84,6 +86,7 @@ export interface PogoPair {
 
 export interface Housing {
   face: number;
+  /** Centre of what it covers of its tile; a leaning housing's pins are off it */
   pos: Vec2;
   dir: Vec2;
 }

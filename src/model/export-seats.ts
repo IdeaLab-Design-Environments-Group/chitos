@@ -68,9 +68,10 @@ function connectorSeats({ faces }: NetScene, c: PogoConnector, pads: readonly Ve
     const facing = onMale(at(0, half), front)[2] > onMale(at(0, -half), front)[2] ? half : -half;
     const u = (c.length - c.width) / 2;
     const side = onMale(at(0, facing), front);
+    const below = (u: number): Vec2[] =>
+      [at(-u, facing), at(u, facing)].flatMap((p, i) => (i === 0 ? [front, back] : [back, front]).map((z) => flat(onMale(p, z))));
     seats.push({
-      face: c.male.face, gap: null,
-      outline: [at(-u, facing), at(u, facing)].flatMap((p, i) => (i === 0 ? [front, back] : [back, front]).map((z) => flat(onMale(p, z)))),
+      face: c.male.face, outline: below(u), gap: below(reach),
       floor: plane(side, [side[0] - mouth[0], side[1] - mouth[1], side[2] - mouth[2]]),
     });
   }
@@ -84,21 +85,23 @@ export interface HousingFootprint {
   outline: readonly Vec2[];
 }
 
-/** What each housing in use covers of its own tile */
+/** What a connector's housings cover of their own tiles, the male first */
+export function connectorFootprints(faces: readonly Tile[], c: PogoConnector): HousingFootprint[] {
+  const { female: { face, pos, dir }, male } = c;
+  const rim = stadium(pos, dir, c.length, c.width);
+  const ends = [-c.standoff, -c.standoff - c.maleHeight].flatMap((z) =>
+    rim.map((p): Vec2 => {
+      const [x, y] = ontoTile(faces[male.face]!, applyPose(faces[face]!, p, z));
+      return [x, y];
+    }));
+  return [
+    { connector: c, half: "male", face: male.face, outline: hull(ends) },
+    { connector: c, half: "female", face, outline: stadium(pos, dir, c.femaleLength, c.femaleWidth) },
+  ];
+}
+
 export function housingFootprints(scene: NetScene): HousingFootprint[] {
-  return usedConnectors(scene).flatMap((c): HousingFootprint[] => {
-    const { female: { face, pos, dir }, male } = c;
-    const rim = stadium(pos, dir, c.length, c.width);
-    const ends = [-c.standoff, -c.standoff - c.maleHeight].flatMap((z) =>
-      rim.map((p): Vec2 => {
-        const [x, y] = ontoTile(scene.faces[male.face]!, applyPose(scene.faces[face]!, p, z));
-        return [x, y];
-      }));
-    return [
-      { connector: c, half: "male", face: male.face, outline: hull(ends) },
-      { connector: c, half: "female", face, outline: stadium(pos, dir, c.femaleLength, c.femaleWidth) },
-    ];
-  });
+  return usedConnectors(scene).flatMap((c) => connectorFootprints(scene.faces, c));
 }
 
 /** Smallest convex outline round the points */

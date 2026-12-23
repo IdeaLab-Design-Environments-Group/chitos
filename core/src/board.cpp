@@ -243,7 +243,7 @@ polygon pad_outline(const part& pt, const part_pad& pad)
     return {pad.pos - u - v, pad.pos + u - v, pad.pos + u + v, pad.pos - u + v};
 }
 
-vec3 pin_tip(const net& net, const pogo_pair& q, double standoff)
+vec3 pin_tip(const net& net, const pogo_pair& q, double reach)
 {
     const joint j = net_joints(net)[q.seam];
     const face& f = net.faces[q.pin_face];
@@ -252,15 +252,15 @@ vec3 pin_tip(const net& net, const pogo_pair& q, double standoff)
     const vec2 in(-along.y(), along.x());
     // the riser tilts the pin towards the joint so that it stands square on the pad tile
     const double angle = dihedral_angle(net, j);
-    const vec2 foot = q.pin - in * (standoff * std::sin(angle));
-    return f.rotation * vec3{foot.x(), foot.y(), -(q.riser + standoff * std::cos(angle))} + f.offset;
+    const vec2 foot = q.pin - in * (reach * std::sin(angle));
+    return f.rotation * vec3{foot.x(), foot.y(), -(q.riser + reach * std::cos(angle))} + f.offset;
 }
 
 void place_contacts(board& b)
 {
     for (std::size_t i = 0; i < b.pogos.size(); ++i) {
         const pogo_pair& q = b.pogos[i];
-        b.graph.nodes[b.pogo_pin_nodes[i]].folded = pin_tip(b.net, q, b.connectors[q.connector].standoff);
+        b.graph.nodes[b.pogo_pin_nodes[i]].folded = pin_tip(b.net, q, b.connectors[q.connector].standoff + b.params.pogoMaleHeight);
         b.graph.nodes[b.pogo_pad_nodes[i]].folded = b.net.faces[q.pad_face].to_folded(q.pad);
     }
 }

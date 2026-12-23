@@ -273,7 +273,6 @@ export class NetModel {
 
   /** Female under its tile, on a spacer where the joint needs one; male on a riser on the other tile, face to face */
   private addConnectors(result: RouteResult): void {
-    const { wireRadius } = cableSizes(result.params);
     for (const c of result.pogoConnectors) {
       if (!c.used) continue;
       const pairs = c.pairs.map((id) => result.pogoPairs[id]!);
@@ -307,9 +306,11 @@ export class NetModel {
         riser.name = `riser-${c.id}`;
         this.put(c.male.face, "connectors", riser);
       }
-      for (const { pin, pad, riser } of pairs) {
-        this.put(c.male.face, "connectors", tail(pin.pos, -Math.max(2 * wireRadius, riser - c.maleHeight)));
-        this.put(c.female.face, "connectors", tail(pad.pos, seat));
+      for (const { id, pin, pad, riser } of pairs) {
+        for (const [face, mesh] of [[c.male.face, tail(pin.pos, -riser)], [c.female.face, tail(pad.pos, seat)]] as const) {
+          mesh.name = `tail-${id}`;
+          this.put(face, "connectors", mesh);
+        }
       }
     }
   }

@@ -1,13 +1,12 @@
 #include "chitos/milp.hpp"
+#include "chitos/stopwatch.hpp"
 
 #include <Highs.h>
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <functional>
-#include <set>
 #include <utility>
 
 namespace chitos {
@@ -60,14 +59,7 @@ milp_status status_of(const Highs& h)
 // Prices, as shares of the gap allowed, that a small search leaves variables out at.
 constexpr std::array dear_shares{0.01, 0.3, 1.0};
 constexpr HighsInt small_search = 200;  // nodes
-
-class stopwatch {
-public:
-    double seconds() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count(); }
-
-private:
-    std::chrono::steady_clock::time_point start_{std::chrono::steady_clock::now()};
-};
+constexpr double small_search_time = 5;  // s
 
 void configure(Highs& h, double time_limit)
 {
@@ -131,6 +123,8 @@ milp_result run(const milp_model& m, const search& s)
     h.setOptionValue("mip_rel_gap", s.rel_gap);
     h.setOptionValue("mip_max_nodes", s.nodes);
     if (s.presolve) h.setOptionValue("presolve", "choose");
+    // runs for minutes on crowded tiles and never looks at the clock
+    h.setOptionValue("presolve_rule_off", HighsInt{1} << kPresolveRuleEnumeration);
     milp_result out;
     if (!load(h, m)) return out;
     if (!s.start.empty()) {
@@ -154,6 +148,85 @@ milp_result run(const milp_model& m, const search& s)
     return out;
 }
 
+// Improves a solution part by part: the integers of all other parts keep their values.
+class part_search {
+public:
+    part_search(const milp_model& m, const milp_options& o, double bound) : m_{m}, o_{o}, bound_{bound}, in_a_part_(m.cost.size(), 0)
+    {
+        for (const std::vector<int>& part : o.parts)
+            for (const int v : part) in_a_part_[v] = 1;
+    }
+
+    // Goes on until no part gets better or the time is up.
+    milp_result improve(milp_result best, double time_limit)
+    {
+        std::vector<char> worth(o_.parts.size(), 1);
+        for (std::size_t i = 0, resting = 0; resting < worth.size() && clock_.seconds() < time_limit; i = (i + 1) % worth.size()) {
+            ++resting;
+            if (!worth[i]) continue;
+            worth[i] = 0;
+            const milp_result r = improve_part(best, o_.parts[i], time_limit - clock_.seconds());
+            if (r.values.empty() || r.objective > best.objective - least_gain) continue;
+            for (std::size_t j = 0; j < worth.size(); ++j)
+                if (j != i && changed(o_.parts[j], best, r)) worth[j] = 1;
+            best = against(r, bound_);
+            resting = 0;
+            if (o_.on_better) o_.on_better(best);
+        }
+        return best;
+    }
+
+private:
+    static constexpr double least_gain = 1e-6;
+    static constexpr double part_time = 2;  // s
+
+    const milp_model& m_;
+    const milp_options& o_;
+    double bound_{};
+    std::vector<char> in_a_part_;
+    stopwatch clock_;
+
+    static bool changed(const std::vector<int>& part, const milp_result& was, const milp_result& is)
+    {
+        return std::any_of(part.begin(), part.end(), [&](int v) { return std::round(was.values[v]) != std::round(is.values[v]); });
+    }
+
+    milp_result improve_part(const milp_result& best, const std::vector<int>& part, double time_left) const
+    {
+        milp_model held = m_;
+        std::vector<char> open(m_.cost.size(), 0);
+        for (const int v : part) open[v] = 1;
+        for (std::size_t v = 0; v < open.size(); ++v)
+            if (in_a_part_[v] && !open[v]) held.lower[v] = held.upper[v] = std::round(best.values[v]);
+        const relaxation lp = relax(held, time_left);
+        if (lp.status != milp_status::optimal || lp.bound > best.objective - least_gain) return {};
+        // as without_dear, but the solution so far stays allowed
+        const double dear = o_.rel_gap * std::abs(bound_);
+        for (std::size_t v = 0; v < open.size(); ++v) {
+            if (!m_.integer[v]) continue;
+            const double at = std::round(best.values[v]);
+            if (lp.reduced_cost[v] > dear && at == held.lower[v]) held.upper[v] = at;
+            if (lp.reduced_cost[v] < -dear && at == held.upper[v]) held.lower[v] = at;
+        }
+        search s;
+        s.time_limit = std::min(part_time, time_left);
+        s.rel_gap = o_.rel_gap * std::abs(bound_) / std::max(std::abs(best.objective), 1.0);
+        s.nodes = small_search;
+        s.presolve = true;
+        s.start = best.values;
+        return run(held, s);
+    }
+};
+
+// The solution with these values, the others at their best.
+milp_result complete(milp_model m, const std::vector<std::pair<int, double>>& values, double time_limit)
+{
+    for (const auto& [v, value] : values) m.lower[v] = m.upper[v] = value;
+    search s;
+    s.time_limit = time_limit;
+    return run(m, s);
+}
+
 }  // namespace
 
 int milp_model::add_var(double c, double lo, double hi, bool is_integer)
@@ -172,25 +245,27 @@ void milp_model::add_row(std::vector<std::pair<int, double>> terms, double lo, d
 
 std::vector<std::vector<int>> clique_cover(int n, const std::vector<std::pair<int, int>>& edges)
 {
-    std::vector<std::vector<int>> adj(static_cast<std::size_t>(n));
+    const auto size = static_cast<std::size_t>(n);
+    const auto at = [size](int a, int b) { return static_cast<std::size_t>(a) * size + static_cast<std::size_t>(b); };
+    std::vector<std::vector<int>> adj(size);
+    std::vector<bool> linked(size * size);
+    std::vector<bool> covered(size * size);
     for (const auto& [i, j] : edges) {
         adj[i].push_back(j);
         adj[j].push_back(i);
+        linked[at(i, j)] = linked[at(j, i)] = true;
     }
     for (auto& a : adj) std::sort(a.begin(), a.end());
-    const auto linked = [&](int a, int b) { return std::binary_search(adj[a].begin(), adj[a].end(), b); };
-    std::set<std::pair<int, int>> covered;
     std::vector<std::vector<int>> out;
     for (int v = 0; v < n; ++v)
         for (const int u : adj[v]) {
-            if (covered.count({std::min(u, v), std::max(u, v)})) continue;
+            if (covered[at(u, v)]) continue;
             std::vector<int> clique{v, u};
             for (const int w : adj[v])
-                if (w != u && std::all_of(clique.begin(), clique.end(), [&](int c) { return linked(c, w); }))
+                if (w != u && std::all_of(clique.begin(), clique.end(), [&](int c) { return linked[at(c, w)]; }))
                     clique.push_back(w);
-            for (std::size_t i = 0; i < clique.size(); ++i)
-                for (std::size_t j = i + 1; j < clique.size(); ++j)
-                    covered.insert({std::min(clique[i], clique[j]), std::max(clique[i], clique[j])});
+            for (const int a : clique)
+                for (const int b : clique) covered[at(a, b)] = true;
             out.push_back(std::move(clique));
         }
     return out;
@@ -205,7 +280,7 @@ milp_result solve_milp(const milp_model& m, const milp_options& o)
     if (lp.status == milp_status::optimal)
         for (const double share : dear_shares) {
             search small;
-            small.time_limit = (o.time_limit - clock.seconds()) / 4;
+            small.time_limit = std::min(small_search_time, (o.time_limit - clock.seconds()) / 4);
             small.rel_gap = o.rel_gap;
             small.nodes = small_search;
             small.presolve = true;
@@ -213,10 +288,18 @@ milp_result solve_milp(const milp_model& m, const milp_options& o)
             const milp_result r = run(without_dear(m, lp, share * o.rel_gap * std::abs(lp.bound)), small);
             if (r.values.empty()) continue;
             best = against(r, lp.bound);
-            if (best.gap <= o.rel_gap) best.status = milp_status::optimal;
             break;
         }
-    if (best.status == milp_status::optimal || (!best.values.empty() && o.good_enough && o.good_enough(best))) return best;
+    const auto done = [&] {
+        if (!best.values.empty() && best.gap <= o.rel_gap) best.status = milp_status::optimal;
+        return best.status == milp_status::optimal || (!best.values.empty() && o.good_enough && o.good_enough(best));
+    };
+    if (best.values.empty() && o.start) {
+        best = complete(m, o.start(), o.time_limit - clock.seconds());
+        if (!best.values.empty()) best = against(best, lp.bound);
+        if (!best.values.empty() && !done()) best = part_search{m, o, lp.bound}.improve(best, o.time_limit - clock.seconds());
+    }
+    if (done()) return best;
     search full;
     full.time_limit = o.time_limit - clock.seconds();
     full.rel_gap = o.rel_gap;

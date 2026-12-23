@@ -69,6 +69,7 @@ add_library(chitos
   src/overlap.cpp
   src/cables.cpp
   src/select.cpp
+  src/greedy.cpp
   src/placement.cpp
   src/reach.cpp
   src/tile_tree.cpp
@@ -127,6 +128,7 @@ if(CHITOS_BUILD_TESTS)
     tests/design_test.cpp
     tests/placement_test.cpp
     tests/reach_test.cpp
+    tests/greedy_test.cpp
     tests/tile_tree_test.cpp
     tests/designs.cpp
   )

@@ -38,7 +38,10 @@ struct milp_options {
     double time_limit{300.0};  // s, wall time
     double rel_gap{1e-4};      // stop once the incumbent is this close to the bound
     std::function<void(const milp_result&)> on_better;  // called with each new incumbent
-    std::function<bool(const milp_result&)> good_enough;  // whether to stop at a solution the quick searches found
+    std::function<bool(const milp_result&)> good_enough;  // whether to stop before the full search
+    // Values that some solution has, asked for if the quick searches find none.
+    std::function<std::vector<std::pair<int, double>>()> start;
+    std::vector<std::vector<int>> parts;  // integer variables worth improving together, others at rest, from there
 };
 
 // Greedy cover of a conflict graph's edges (pairs i < j of 0..n-1) by cliques, so that one

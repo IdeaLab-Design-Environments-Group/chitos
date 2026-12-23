@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <array>
 #include <string>
 
 #include "chitos/reach.hpp"
@@ -77,7 +76,7 @@ TEST(Reach, BoxedInPadIsNamed)
 }
 
 // With one cable per pad, four pads of a net can only be joined in pairs: what fits is kept, the rest named.
-TEST(Solve, CrowdedPadsAreNamed)
+TEST(Solve, PadsWithNoCableToSpareAreNamed)
 {
     json j = design_json("three_net");
     auto& pads = j["pads"];
@@ -88,47 +87,13 @@ TEST(Solve, CrowdedPadsAreNamed)
     const auto s = chitos::solve(b);
     EXPECT_FALSE(s.check.ok);
     ASSERT_EQ(s.check.messages.size(), 2u);
-    for (const std::string& m : s.check.messages) EXPECT_EQ(m.rfind("LED: no room for a cable to ", 0), 0u) << m;
+    for (const std::string& m : s.check.messages) {
+        EXPECT_EQ(m.rfind("LED: no cable to ", 0), 0u) << m;
+        EXPECT_NE(m.find(", because R1 pad 2 "), std::string::npos) << m;
+        EXPECT_TRUE(m.ends_with(" only 1 cable")) << m;
+    }
     EXPECT_EQ(chitos::count_edges(s, 2, chitos::edge_kind::pad), 1);
     EXPECT_LT(s.stats.objective, 1000);  // the price of leaving pads out is not part of the cost
-}
-
-// Three nets from tile 2 to tile 3. A second way round would close a loop, so one connector has to carry them all.
-json three_nets_between_two_tiles()
-{
-    json j = design_json("three_net");
-    j["pads"] = json::array();
-    for (const auto& [net, from, to] : {std::array{"BAT", "R1", "D2"}, {"SW", "D1", "D3"}}) {
-        j["pads"].push_back({{"part", from}, {"pad", "1"}, {"net", net}});
-        j["pads"].push_back({{"part", to}, {"pad", "1"}, {"net", net}});
-    }
-    j["pads"].push_back({{"part", "R1"}, {"pad", "2"}, {"net", "LED"}});
-    j["pads"].push_back({{"part", "D2"}, {"pad", "2"}, {"net", "LED"}});
-    return j;
-}
-
-TEST(Solve, OneConnectorCarriesAllNetsOfTwoTiles)
-{
-    const auto s = chitos::solve(built(three_nets_between_two_tiles()));
-    EXPECT_TRUE(s.check.ok);
-    EXPECT_EQ(s.check.messages, std::vector<std::string>{});
-    const auto used = chitos::connectors_used(s);
-    ASSERT_EQ(used.size(), 1u);
-    EXPECT_EQ(s.b.connectors[used.front()].pairs.size(), 3u);
-}
-
-TEST(Solve, TooFewPinsForTheNetsAreNamed)
-{
-    json j = three_nets_between_two_tiles();
-    j["jointPins"] = std::vector<int>(6, 2);
-    const auto s = chitos::solve(built(j));
-    EXPECT_FALSE(s.check.ok);
-    ASSERT_EQ(s.check.messages.size(), 2u);
-    EXPECT_EQ(s.check.messages[0].rfind("3 nets join parts on different tiles, more than a connector has pins: 2 at ", 0), 0u)
-        << s.check.messages[0];
-    EXPECT_NE(s.check.messages[0].find("hinge 1"), std::string::npos) << s.check.messages[0];
-    EXPECT_NE(s.check.messages[1].find(": no room for a cable to "), std::string::npos) << s.check.messages[1];
-    EXPECT_EQ(chitos::connectors_used(s).size(), 1u);
 }
 
 // Tiles without parts, or parts without nets, are fine as they are.

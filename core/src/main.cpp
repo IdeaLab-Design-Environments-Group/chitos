@@ -53,7 +53,8 @@ std::string summary(const chitos::solution& s)
     double wire = 0;
     for (const auto& r : s.routes)
         for (const int e : r.edges) wire += s.b.graph.edges[e].length;
-    return std::to_string(s.b.holes.size()) + " holes, " + std::to_string(std::lround(wire)) + " mm of wire, " +
+    const std::size_t left = s.stats.pads_left;
+    return (left > 0 ? std::to_string(left) + " pads left out, " : "") + std::to_string(s.b.holes.size()) + " holes, " + std::to_string(std::lround(wire)) + " mm of wire, " +
            std::to_string(chitos::connectors_used(s).size()) + " connectors, cost " +
            std::to_string(std::lround(s.stats.objective)) + ", " + std::to_string(std::lround(s.stats.seconds)) + " s";
 }

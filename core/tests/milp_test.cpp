@@ -82,6 +82,47 @@ TEST(Milp, ReportsEachBetterSolution)
     EXPECT_LE(r.gap, 1e-4);
 }
 
+// Only the dear s makes the odd sum, and the quick searches leave dear variables out.
+struct odd_sum {
+    chitos::milp_model m;
+    int x = m.add_var(1, 0, 3, true);
+    int y = m.add_var(2, 0, 3, true);
+    int s = m.add_var(1000, 0, 1, true);
+    odd_sum() { m.add_row({{x, 2}, {y, 2}, {s, 1}}, 5, 5); }
+};
+
+TEST(Milp, StartIsAskedForWhereTheQuickSearchesFindNothing)
+{
+    const odd_sum p;
+    int asked = 0;
+    chitos::milp_options o;
+    o.start = [&] {
+        ++asked;
+        return std::vector<std::pair<int, double>>{{p.x, 0}, {p.y, 2}, {p.s, 1}};
+    };
+    o.good_enough = [](const chitos::milp_result&) { return true; };
+    const auto r = chitos::solve_milp(p.m, o);
+    EXPECT_EQ(asked, 1);
+    ASSERT_EQ(r.status, milp_status::feasible);
+    EXPECT_NEAR(r.objective, 1004, 1e-6);
+}
+
+TEST(Milp, PartsImproveTheStart)
+{
+    const odd_sum p;
+    std::vector<double> seen;
+    chitos::milp_options o;
+    o.start = [&] { return std::vector<std::pair<int, double>>{{p.x, 0}, {p.y, 2}, {p.s, 1}}; };
+    o.parts = {{p.s}, {p.x, p.y}};
+    o.good_enough = [](const chitos::milp_result& r) { return r.objective < 1003; };
+    o.on_better = [&](const chitos::milp_result& r) { seen.push_back(r.objective); };
+    const auto r = chitos::solve_milp(p.m, o);
+    ASSERT_EQ(r.status, milp_status::feasible);  // the full search would say optimal
+    EXPECT_NEAR(r.objective, 1002, 1e-6);
+    ASSERT_FALSE(seen.empty());
+    EXPECT_NEAR(seen.back(), 1002, 1e-6);
+}
+
 TEST(CliqueCover, CoversEveryEdgeWithCliques)
 {
     // a 4-clique {0,1,2,3}, a triangle {3,4,5} and a lone edge 6-7

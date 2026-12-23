@@ -1,7 +1,9 @@
 #include "chitos/select.hpp"
 
+#include "chitos/greedy.hpp"
 #include "chitos/placement.hpp"
 #include "chitos/pogo.hpp"
+#include "chitos/stopwatch.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +21,8 @@ constexpr std::size_t pin_pads = 2;  // pads each pogo end is paired with, neare
 constexpr double skip_cost = 1e4;    // mm-equivalent price of leaving a pin without a cable, beyond any routing
 constexpr int max_group = 3;         // tiles; more rows than larger groups are worth
 constexpr double unlimited = 1e30;
+constexpr int first_runs = 1;  // of the quick router, for something to show at once
+constexpr int more_runs = 5;   // where the search needs a start
 
 // Pogo pair index per pogo end node of the board graph.
 std::map<int, int> pogo_of_node(const board& b)
@@ -151,11 +155,29 @@ std::set<std::set<int>> tile_groups(const board& b)
 
 using row = std::vector<std::pair<int, double>>;
 
+selection chosen(const board& b, const std::vector<offered_cable>& offered, const greedy_routing& r)
+{
+    selection s;
+    s.picks = r.cables;
+    for (const int i : r.cables) {
+        s.cables.push_back(offered[i].cable);
+        s.cable_net.push_back(offered[i].net);
+    }
+    std::set<int> used;
+    for (const auto& [q, n] : r.pogo_use) used.insert(b.pogos[q].connector);
+    s.connectors.assign(used.begin(), used.end());
+    s.pogo_use = r.pogo_use;
+    s.skipped = r.skipped;
+    s.status = milp_status::feasible;
+    s.objective = r.cost;
+    return s;
+}
+
 // The MILP over the offered cables and the board's connectors.
 class selection_model {
 public:
-    selection_model(const board& b, const std::vector<offered_cable>& offered, const select_options& o)
-        : b_{b}, offered_{offered}, options_{o}, pogo_at_{pogo_of_node(b)}, tile_groups_{tile_groups(b)}
+    selection_model(const board& b, const std::vector<offered_cable>& offered, const clash_table& clashes, const select_options& o)
+        : b_{b}, offered_{offered}, clashes_{clashes}, options_{o}, pogo_at_{pogo_of_node(b)}, tile_groups_{tile_groups(b)}
     {
         add_cables();
         add_connectors();
@@ -165,6 +187,42 @@ public:
     }
 
     const milp_model& model() const { return m_; }
+
+    std::vector<std::pair<int, double>> values_of(const greedy_routing& r) const
+    {
+        std::map<int, double> out;
+        for (const int v : x_) out[v] = 0;
+        for (const int v : y_) out[v] = 0;
+        for (const std::vector<int>& of_net : z_)
+            for (const int v : of_net) out[v] = 0;
+        for (const auto& [pin, v] : skips_) out[v] = std::find(r.skipped.begin(), r.skipped.end(), pin) != r.skipped.end() ? 1 : 0;
+        for (const int i : r.cables) out[x_[i]] = 1;
+        for (const auto& [q, n] : r.pogo_use) out[z_[q][n]] = out[y_[b_.pogos[q].connector]] = 1;
+        return {out.begin(), out.end()};
+    }
+
+    // What there is to choose on each two tiles at a joint.
+    std::vector<std::vector<int>> parts() const
+    {
+        std::map<int, int> tile_of;  // per pin
+        for (const node& n : b_.graph.nodes) tile_of[n.resource] = n.face;
+        std::vector<std::vector<int>> out;
+        for (const auto& [joint, connectors] : at_joint_) {
+            const auto tiles = tiles_at(joint);
+            const auto here = [&](int tile) { return tile == tiles.first || tile == tiles.second; };
+            std::vector<int> part;
+            for (std::size_t i = 0; i < offered_.size(); ++i)
+                if (here(offered_[i].cable.face)) part.push_back(x_[i]);
+            for (const int c : connectors) {
+                part.push_back(y_[c]);
+                for (const int q : b_.connectors[c].pairs) part.insert(part.end(), z_[q].begin(), z_[q].end());
+            }
+            for (const auto& [pin, v] : skips_)
+                if (here(tile_of.at(pin.pin))) part.push_back(v);
+            out.push_back(std::move(part));
+        }
+        return out;
+    }
 
     selection read(const milp_result& r) const
     {
@@ -176,6 +234,7 @@ public:
         const auto on = [&](int v) { return r.values[v] > 0.5; };
         for (std::size_t i = 0; i < offered_.size(); ++i)
             if (on(x_[i])) {
+                s.picks.push_back(static_cast<int>(i));
                 s.cables.push_back(offered_[i].cable);
                 s.cable_net.push_back(offered_[i].net);
             }
@@ -193,6 +252,7 @@ public:
 private:
     const board& b_;
     const std::vector<offered_cable>& offered_;
+    const clash_table& clashes_;
     const select_options& options_;
     std::map<int, int> pogo_at_;
     milp_model m_;
@@ -463,31 +523,45 @@ private:
 
     void add_clashes()
     {
-        const params& p = b_.params;
         const int cables = static_cast<int>(offered_.size());
-        std::vector<std::pair<int, int>> clashes;           // cable pairs never chosen together
-        std::vector<std::pair<int, int>> housing_clashes;   // (cable, connector)
-        for (int i = 0; i < cables; ++i) {
-            const cable_candidate& ci = offered_[i].cable;
-            for (int j = i + 1; j < cables; ++j) {
-                const cable_candidate& cj = offered_[j].cable;
-                if (ci.face != cj.face) continue;
-                if (cables_clash(ci, cj, p)) clashes.push_back({i, j});
-            }
-            for (int c = 0; c < static_cast<int>(b_.connectors.size()); ++c)
-                if (b_.connector_blocker[c] < 0 && fouls_housing(b_, ci, b_.connectors[c], p)) housing_clashes.push_back({i, c});
-        }
-
-        for (const std::vector<int>& clique : clique_cover(cables, clashes)) {
+        std::vector<std::pair<int, int>> pairs;
+        for (int i = 0; i < cables; ++i)
+            for (const int j : clashes_.cables[i])
+                if (i < j) pairs.push_back({i, j});
+        for (const std::vector<int>& clique : clique_cover(cables, pairs)) {
             row r;
             for (const int i : clique) r.push_back({x_[i], 1});
             m_.add_row(std::move(r), -unlimited, 1);
         }
-        for (const auto& [i, c] : housing_clashes) m_.add_row({{x_[i], 1}, {y_[c], 1}}, -unlimited, 1);
+        for (int i = 0; i < cables; ++i)
+            for (const int c : clashes_.connectors[i]) m_.add_row({{x_[i], 1}, {y_[c], 1}}, -unlimited, 1);
     }
 };
 
 }  // namespace
+
+clash_table find_clashes(const board& b, const std::vector<offered_cable>& offered)
+{
+    clash_table out;
+    out.cables.resize(offered.size());
+    out.connectors.resize(offered.size());
+    out.blocked.resize(b.connectors.size());
+    for (int i = 0; i < static_cast<int>(offered.size()); ++i) {
+        const cable_candidate& ci = offered[i].cable;
+        for (int j = i + 1; j < static_cast<int>(offered.size()); ++j) {
+            const cable_candidate& cj = offered[j].cable;
+            if (ci.face != cj.face || !cables_clash(ci, cj, b.params)) continue;
+            out.cables[i].push_back(j);
+            out.cables[j].push_back(i);
+        }
+        for (int c = 0; c < static_cast<int>(b.connectors.size()); ++c) {
+            if (b.connector_blocker[c] >= 0 || !fouls_housing(b, ci, b.connectors[c], b.params)) continue;
+            out.connectors[i].push_back(c);
+            out.blocked[c].push_back(i);
+        }
+    }
+    return out;
+}
 
 std::vector<offered_cable> offer_cables(const board& b, const std::vector<cable_candidate>& chosen)
 {
@@ -534,15 +608,37 @@ std::vector<offered_cable> offer_cables(const board& b, const std::vector<cable_
     return out;
 }
 
+bool found(const selection& s) { return s.status == milp_status::optimal || s.status == milp_status::feasible; }
+
 selection select_cables(const board& b, const std::vector<offered_cable>& offered, const select_options& o)
 {
-    const selection_model model{b, offered, o};
+    const stopwatch clock;
+    const clash_table clashes = find_clashes(b, offered);
+    greedy_routing quick{o.start.picks, o.start.pogo_use, {}, 0};
+    const auto route_quickly = [&](int runs) {
+        quick = route_greedily(b, offered, clashes, o.lost, runs, quick);
+        if (o.on_better) o.on_better(chosen(b, offered, quick));
+    };
+    route_quickly(first_runs);
+    const selection_model model{b, offered, clashes, o};
     milp_options mo;
-    mo.time_limit = o.time_limit;
+    mo.time_limit = o.time_limit - clock.seconds();
     mo.rel_gap = b.params.milpGap;
+    mo.parts = model.parts();
+    mo.start = [&] {
+        route_quickly(more_runs);
+        return model.values_of(quick);
+    };
     if (o.settle) mo.good_enough = [&](const milp_result& r) { return !model.read(r).skipped.empty(); };
     if (o.on_better) mo.on_better = [&](const milp_result& r) { o.on_better(model.read(r)); };
-    return model.read(solve_milp(model.model(), mo));
+    const selection searched = model.read(solve_milp(model.model(), mo));
+    selection best = chosen(b, offered, quick);
+    if (!found(searched)) return best;
+    if (std::pair{searched.skipped.size(), searched.objective} <= std::pair{best.skipped.size(), best.objective}) return searched;
+    // what the search proved about its own holds for one that is better
+    best.status = searched.status;
+    best.gap = searched.gap;
+    return best;
 }
 
 std::vector<net_route> apply_selection(board& b, const selection& s)

@@ -2,6 +2,7 @@
 #define CHITOS_SELECT_HPP
 
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -34,15 +35,20 @@ struct selection {
     std::vector<int> connectors;          // chosen housings
     std::vector<std::pair<int, int>> pogo_use;  // (pogo pair, net) contacts in use
     std::vector<net_pin> skipped;         // pins there was no room or no time to route
+    std::vector<int> picks;               // the chosen cables' places among those offered
     milp_status status{milp_status::error};
     double objective{};
-    double gap{};
+    std::optional<double> gap;  // none before there is a bound
 };
+
+// Whether there is a routing in it.
+bool found(const selection& s);
 
 struct select_options {
     std::vector<net_pin> lost;  // pins no cable can reach, left out
     double time_limit{300.0};   // s
     bool settle{};              // stop early at a routing that leaves pins out, for a new try with more cables
+    selection start;            // a routing of the same cables to work from, or an empty one
     std::function<void(const selection&)> on_better;
 };
 

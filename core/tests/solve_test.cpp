@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "chitos/placement.hpp"
@@ -139,7 +141,7 @@ TEST(Solve, OpenJointsTakeFewerPinsWhenPadsAreLeftOut)
 // it routes only with cables offered in later turns, and more cableCandidates have found 766.80.
 TEST(Solve, CostsStayNearTheBest)
 {
-    const std::map<std::string, double> best{{"tetra", 1373.66}, {"cube", 2663.11}, {"three_net", 770.94}};
+    const std::map<std::string, double> best{{"tetra", 1373.66}, {"cube", 2663.11}, {"three_net", 746.51}};
     for (const auto& [name, cost] : best) {
         const chitos::solution& s = solved(name);
         EXPECT_LE(s.stats.objective, cost * (1 + s.b.params.milpGap) + 0.01) << name;
@@ -147,18 +149,88 @@ TEST(Solve, CostsStayNearTheBest)
 }
 
 // Every better routing handed out on the way is one a user could build.
-TEST(Solve, BetterRoutingsAreCompleteAndGetCheaper)
+TEST(Solve, BetterRoutingsReachMorePadsOrGetCheaper)
 {
-    std::vector<double> costs;
+    std::vector<std::pair<std::size_t, double>> costs;
     const auto last = chitos::solve(chitos::testing::design_board("three_net"), [&](const chitos::solution& s) {
-        EXPECT_TRUE(s.check.ok);
+        EXPECT_EQ(s.check.ok, s.stats.pads_left == 0);
+        EXPECT_TRUE(s.check.shorts.empty());
+        EXPECT_EQ(s.check.messages.size(), s.stats.pads_left);
+        for (const std::string& m : s.check.messages) {
+            EXPECT_NE(m.find(": no cable to "), std::string::npos) << m;
+            EXPECT_TRUE(m.ends_with(" yet")) << m;
+        }
         EXPECT_EQ(s.routes.size(), 4u);
-        EXPECT_TRUE(s.stats.gap.has_value());
-        costs.push_back(s.stats.objective);
+        costs.push_back({s.stats.pads_left, s.stats.objective});
     });
     ASSERT_FALSE(costs.empty());
+    EXPECT_GT(costs.front().first, 0u);
     EXPECT_TRUE(std::is_sorted(costs.rbegin(), costs.rend()));
-    EXPECT_GE(costs.back(), last.stats.objective - 1e-6);
+    EXPECT_EQ(last.stats.pads_left, 0u);
+    EXPECT_GE(costs.back().second, last.stats.objective - 1e-6);
+}
+
+// Three nets from tile 2 to tile 3. A second way round would close a loop, so one connector has to carry them all.
+json three_nets_between_two_tiles()
+{
+    json j = design_json("three_net");
+    j["pads"] = json::array();
+    for (const auto& [net, from, to] : {std::array{"BAT", "R1", "D2"}, {"SW", "D1", "D3"}}) {
+        j["pads"].push_back({{"part", from}, {"pad", "1"}, {"net", net}});
+        j["pads"].push_back({{"part", to}, {"pad", "1"}, {"net", net}});
+    }
+    j["pads"].push_back({{"part", "R1"}, {"pad", "2"}, {"net", "LED"}});
+    j["pads"].push_back({{"part", "D2"}, {"pad", "2"}, {"net", "LED"}});
+    return j;
+}
+
+TEST(Solve, OneConnectorCarriesAllNetsOfTwoTiles)
+{
+    const auto s = chitos::solve(built(three_nets_between_two_tiles()));
+    EXPECT_TRUE(s.check.ok);
+    EXPECT_EQ(s.check.messages, std::vector<std::string>{});
+    const auto used = chitos::connectors_used(s);
+    ASSERT_EQ(used.size(), 1u);
+    EXPECT_EQ(s.b.connectors[used.front()].pairs.size(), 3u);
+}
+
+TEST(Solve, TooFewPinsForTheNetsAreNamed)
+{
+    json j = three_nets_between_two_tiles();
+    j["jointPins"] = std::vector<int>(6, 2);
+    const auto s = chitos::solve(built(j));
+    EXPECT_FALSE(s.check.ok);
+    ASSERT_EQ(s.check.messages.size(), 2u);
+    EXPECT_EQ(s.check.messages[0].rfind("3 nets join parts on different tiles, more than any connector has pins: set to 2 at ", 0), 0u)
+        << s.check.messages[0];
+    EXPECT_NE(s.check.messages[0].find("hinge 1"), std::string::npos) << s.check.messages[0];
+    EXPECT_NE(s.check.messages[1].find(": no room for a cable to "), std::string::npos) << s.check.messages[1];
+    EXPECT_EQ(chitos::connectors_used(s).size(), 1u);
+}
+
+TEST(Solve, PinsThatFitAreToldFromPinsThatAreSet)
+{
+    json j = three_nets_between_two_tiles();
+    j["jointPins"] = std::vector<int>(6, 2);
+    auto b = built(j);
+    b.pins_open.assign(b.pins_open.size(), 1);
+    b.pins_open.front() = 0;
+    const auto s = chitos::solve(b);
+    ASSERT_FALSE(s.check.messages.empty());
+    const std::string& m = s.check.messages.front();
+    EXPECT_NE(m.find(": set to 2 at seam 1; no more than 2 fit at "), std::string::npos) << m;
+}
+
+TEST(Solve, NoTimeStillGivesARouting)
+{
+    json j = design_json("cube");
+    j["params"]["milpTimeLimit"] = 0.001;
+    std::vector<std::size_t> left;
+    const auto s = chitos::solve(built(j), [&](const chitos::solution& better) { left.push_back(better.stats.pads_left); });
+    ASSERT_FALSE(left.empty());
+    EXPECT_EQ(s.stats.pads_left, left.back());
+    EXPECT_GT(chitos::connectors_used(s).size(), 0u);
+    EXPECT_TRUE(s.check.shorts.empty());
 }
 
 TEST(Solve, VerifierCatchesBridgeBetweenNets)

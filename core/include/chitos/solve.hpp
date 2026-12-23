@@ -19,6 +19,7 @@ struct route_stats {
     double seconds{};
     std::optional<double> gap;  // relative to the best bound, none without a routing
     double objective{};
+    std::size_t pads_left{};  // out of the routing
     std::vector<std::string> notes;
 };
 
@@ -32,7 +33,7 @@ struct solution {
 // Picks cables and connectors in one MILP, rebuilds the graph from them and verifies. If a net cannot be routed the
 // solution holds what could be, and check.messages says which pads are left and why. As long as pads are left, it tries
 // again with one pin less at the joints whose pins the design leaves open.
-// on_better gets every better routing found on the way that passes the same checks.
+// on_better gets every better routing found on the way, the first at once: fewer pads left out, or as many at less cost.
 solution solve(const board& b, const std::function<void(const solution&)>& on_better = {});
 
 // Every check on a routed board: connectivity, shorts, holes and where the cables lie.

@@ -260,7 +260,7 @@
       }
     },
     "holes": {
-      "description": "Every hole candidate. net is set when a cable uses it; through when it goes through, not just over it",
+      "description": "Every hole candidate. net is set when a cable uses it; through when it goes through, not just over it, or ends in it under a part",
       "type": "array",
       "items": {
         "type": "object",

@@ -136,10 +136,10 @@ TEST(Solve, OpenJointsTakeFewerPinsWhenPadsAreLeftOut)
 }
 
 // The least costs found with milpGap 0 and up to 20 cableCandidates, but for three_net only what the defaults reach:
-// it routes only with cables offered in later turns, and more cableCandidates have found 760.55.
+// it routes only with cables offered in later turns, and more cableCandidates have found 766.80.
 TEST(Solve, CostsStayNearTheBest)
 {
-    const std::map<std::string, double> best{{"tetra", 1436.79}, {"cube", 2698.38}, {"three_net", 772.48}};
+    const std::map<std::string, double> best{{"tetra", 1373.66}, {"cube", 2663.11}, {"three_net", 770.94}};
     for (const auto& [name, cost] : best) {
         const chitos::solution& s = solved(name);
         EXPECT_LE(s.stats.objective, cost * (1 + s.b.params.milpGap) + 0.01) << name;
@@ -193,6 +193,24 @@ TEST(Solve, RoutesOnAPatternCutElsewhere)
     EXPECT_EQ(s.b.net.faces[3].parent, 2);
     EXPECT_TRUE(s.check.ok);
     EXPECT_EQ(s.check.messages, std::vector<std::string>{});
+}
+
+// A battery on the widest tile and an LED on each other one: the net under the cell has to leave its tile twice.
+TEST(Solve, BatteryInTheMiddleOfTheTilesRoutes)
+{
+    for (const std::string name : {"house_lamp", "church_lamp", "octahedron_lamp"}) {
+        const auto s = chitos::solve(chitos::testing::design_board(name));
+        EXPECT_TRUE(s.check.ok) << name;
+        EXPECT_EQ(s.check.messages, std::vector<std::string>{}) << name;
+        const auto& holder = chitos::testing::part_called(s.b, "BT1");
+        int cables = 0;
+        for (const auto& at : holder.pad_nodes)
+            for (const int v : at)
+                if (s.b.graph.nodes[v].drilled)
+                    for (const auto& r : s.routes)
+                        for (const int e : r.edges) cables += s.b.graph.edges[e].a == v || s.b.graph.edges[e].b == v ? 1 : 0;
+        EXPECT_EQ(cables, 2) << name;
+    }
 }
 
 }  // namespace

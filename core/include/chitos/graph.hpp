@@ -20,6 +20,7 @@ struct node {
     vec3 folded{vec3::Zero()};  // the same point in the folded pose
     int resource{};             // nodes of one resource are one piece of metal: a hole's cable, a part's pin
     int source_id{-1};          // index into the exported holes or pogoPairs, else -1
+    bool drilled{};             // a pad's landing that its cable reaches through a hole of its own
     int cable_limit{-1};        // cables a pad can take, -1 for no limit
     std::string label;          // what a person calls it, such as "D1 pad 2"
 };

@@ -39,7 +39,7 @@ struct part {
     polygon body;
     std::optional<double> cell;  // radius of the coin cell it holds, centred on pos
     std::vector<part_pad> pads;
-    std::vector<int> pad_nodes;  // graph node per pad
+    std::vector<std::vector<int>> pad_nodes;  // graph nodes per pad, one for each of its landings
 };
 
 struct hole_site {
@@ -72,6 +72,10 @@ board build_board(const design& d, const footprint_texts& footprints);
 // The same board with one pin less in the connectors of every joint the design leaves open, down to 2. Nothing if
 // that changes no joint.
 std::optional<board> with_fewer_pins(const board& b);
+
+// Where cables are soldered to a pad: its middle. A pad under the part takes one cable per hole through the tile, so it
+// has a second landing if two such holes fit.
+std::vector<vec2> pad_landings(const part& pt, const part_pad& pad, const params& p);
 
 // The pad's outline on its face.
 polygon pad_outline(const part& pt, const part_pad& pad);

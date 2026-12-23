@@ -119,7 +119,7 @@ TEST_F(ExportTest, UsedHolesNamedByNet)
             nets.insert(h["net"].get<std::string>());
         }
     EXPECT_GT(used, 0);
-    std::set<std::string> threaded;
+    std::set<std::string> threaded{"GND"};  // through the hole under the cell at least
     for (const auto& n : j()["nets"])
         for (const auto& seg : n["segments"])
             if (seg["kind"] == "through") threaded.insert(n["name"].get<std::string>());
@@ -156,7 +156,30 @@ TEST_F(ExportTest, ThreadingCoversEveryCableFromTheBattery)
     }
 }
 
-// A cable may lie over a hole it does not go through; only holes it goes through are drilled.
+// Every cable to the pad under the cell has a hole there, and its step says which.
+TEST_F(ExportTest, CablesToThePadUnderTheCellHaveHoles)
+{
+    const auto& pad = j()["components"][0]["pads"][2];
+    ASSERT_EQ(pad["side"], "bottom");
+    int ends = 0;
+    for (const auto& t : j()["threading"])
+        for (const auto& c : t["cables"])
+            for (const auto& st : {c["steps"].front(), c["steps"].back()}) {
+                const std::string label = st["label"];
+                if (label.rfind("BT1 pad 2", 0) != 0) continue;
+                ++ends;
+                const std::size_t at = label.find(" in hole ");
+                ASSERT_NE(at, std::string::npos) << label;
+                const auto& hole = j()["holes"].at(std::stoul(label.substr(at + 9)));
+                EXPECT_EQ(hole["pos"], st["at"]["pos"]);
+                EXPECT_EQ(hole["face"], st["at"]["face"]);
+                EXPECT_EQ(hole["net"], t["net"]);
+                EXPECT_TRUE(hole["through"].get<bool>());
+            }
+    EXPECT_GT(ends, 0);
+}
+
+// A cable may lie over a hole it does not go through; only holes it goes through or ends in are drilled.
 TEST_F(ExportTest, ThroughHolesMatchThroughSegments)
 {
     const auto& out = j();
@@ -171,7 +194,12 @@ TEST_F(ExportTest, ThroughHolesMatchThroughSegments)
         ++through;
         EXPECT_FALSE(h["net"].is_null());
     }
-    EXPECT_EQ(through, segments);
+    std::set<std::string> ends;  // cables soldered in a hole of their own
+    for (const auto& t : out["threading"])
+        for (const auto& c : t["cables"])
+            for (const auto& st : {c["steps"].front(), c["steps"].back()})
+                if (st["label"].get<std::string>().find(" in hole ") != std::string::npos) ends.insert(st["label"]);
+    EXPECT_EQ(through, segments + static_cast<int>(ends.size()));
 }
 
 TEST_F(ExportTest, VerificationAndStatsCopied)

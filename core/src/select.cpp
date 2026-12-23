@@ -592,6 +592,14 @@ std::vector<net_route> apply_selection(board& b, const selection& s)
             at = after;
         }
     }
+    for (const cable_candidate& c : s.cables)
+        for (const int v : {c.from, c.to}) {
+            node& end = g.nodes[v];
+            if (!end.drilled || end.source_id >= 0) continue;
+            end.source_id = static_cast<int>(b.holes.size());
+            end.label += " in hole " + std::to_string(end.source_id);
+            b.holes.push_back({end.face, end.pos, v, v});
+        }
     for (const auto& [q, n] : s.pogo_use) routes[n].edges.push_back(q);
     return routes;
 }

@@ -25,11 +25,14 @@ std::string millimetres(double v)
 
 std::string pad_label(const part& pt, const part_pad& pad) { return pt.id + " pad " + pad.name; }
 
+// Under the part, so that a cable gets to it only through a hole in the tile.
+bool needs_hole(const part_pad& pad) { return pad.out.isZero() && !pad.leg; }
+
 // A small pad holds the cable in and the cable out; a longer one as many as lie side by side on it.
-int pad_cable_limit(const part_pad& pad, bool covered, const params& p)
+int pad_cable_limit(const part_pad& pad, const params& p)
 {
-    // one cable fits through the tile to a pad under the part
-    if (covered) return 1;
+    // one cable fits through a hole
+    if (pad.out.isZero()) return 1;
     constexpr int in_and_out = 2;
     return std::clamp(static_cast<int>(pad.size.maxCoeff() / p.cableDiameter), in_and_out,
                       std::max(in_and_out, p.maxPadCables));
@@ -199,10 +202,14 @@ void add_pads(board& b)
             // unnamed pads are only mechanical
             auto it = pin.find(pad.name);
             if (it == pin.end() || pad.name.empty()) it = pin.insert_or_assign(pad.name, b.graph.resource_count++).first;
-            const int v = add_node(b, node_kind::pad, pt.face, pad.side, pad.pos, it->second);
-            b.graph.nodes[v].cable_limit = pad_cable_limit(pad, pad.out.isZero(), b.params);
-            b.graph.nodes[v].label = pad_label(pt, pad);
-            pt.pad_nodes.push_back(v);
+            pt.pad_nodes.emplace_back();
+            for (const vec2& at : pad_landings(pt, pad, b.params)) {
+                const int v = add_node(b, node_kind::pad, pt.face, pad.side, at, it->second);
+                b.graph.nodes[v].cable_limit = pad_cable_limit(pad, b.params);
+                b.graph.nodes[v].drilled = needs_hole(pad);
+                b.graph.nodes[v].label = pad_label(pt, pad);
+                pt.pad_nodes.back().push_back(v);
+            }
         }
     }
     // a cell's pads first, so that each net's tree grows out of the battery
@@ -210,7 +217,7 @@ void add_pads(board& b)
         for (const part& pt : b.parts)
             for (std::size_t i = 0; i < pt.pads.size(); ++i)
                 if (pt.pads[i].net >= 0 && pt.cell.has_value() == cell)
-                    b.terminals[pt.pads[i].net].nodes.push_back(pt.pad_nodes[i]);
+                    for (const int v : pt.pad_nodes[i]) b.terminals[pt.pads[i].net].nodes.push_back(v);
 }
 
 // A connector's tails come out on top and its housing lies underneath; no part may be in the way of either.
@@ -226,9 +233,11 @@ int blocker_of(const board& b, const pogo_connector& c)
                 (pair.pad_face == pt.face && contains(keep_out, pair.pad)))
                 return static_cast<int>(i);
         }
-        for (const part_pad& pad : pt.pads)
-            if (pad.side == layer_side::bottom && (pad.leg || pad.wired) && pogo_covers(c, pt.face, pad.pos, rim, b.params))
-                return static_cast<int>(i);
+        for (std::size_t k = 0; k < pt.pads.size(); ++k) {
+            if (pt.pads[k].side != layer_side::bottom || (!pt.pads[k].leg && !pt.pads[k].wired)) continue;
+            for (const int v : pt.pad_nodes[k])
+                if (pogo_covers(c, pt.face, b.graph.nodes[v].pos, rim, b.params)) return static_cast<int>(i);
+        }
     }
     return -1;
 }
@@ -245,6 +254,15 @@ void add_connectors(board& b)
 }
 
 }  // namespace
+
+std::vector<vec2> pad_landings(const part& pt, const part_pad& pad, const params& p)
+{
+    const bool along = pad.size.x() >= pad.size.y();
+    const double apart = p.wire_pitch();
+    if (!needs_hole(pad) || pad.size.maxCoeff() < apart + p.hole_diameter() || pad.size.minCoeff() < p.hole_diameter()) return {pad.pos};
+    const vec2 step = apart / 2 * (along ? pt.axis : vec2(-pt.axis.y(), pt.axis.x()));
+    return {pad.pos - step, pad.pos + step};
+}
 
 polygon pad_outline(const part& pt, const part_pad& pad)
 {

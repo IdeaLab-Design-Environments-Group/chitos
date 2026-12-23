@@ -117,6 +117,7 @@ json hole_paths(const routing_graph& g, const std::vector<int>& edges)
     const auto is_stop = [&](int v) {
         return incident[v].size() != 2 || g.nodes[v].kind == node_kind::pad;
     };
+    const auto in_hole = [&](int v) { return g.nodes[v].kind == node_kind::hole || g.nodes[v].drilled; };
     std::set<int> walked;
     json out = json::array();
     for (const auto& [start, around] : incident) {
@@ -124,14 +125,14 @@ json hole_paths(const routing_graph& g, const std::vector<int>& edges)
         for (const int first : around) {
             if (walked.count(first)) continue;
             json path = json::array();
-            if (g.nodes[start].kind == node_kind::hole) path.push_back(g.nodes[start].source_id);
+            if (in_hole(start)) path.push_back(g.nodes[start].source_id);
             int v = start;
             int e = first;
             while (true) {
                 walked.insert(e);
                 v = g.edges[e].a == v ? g.edges[e].b : g.edges[e].a;
-                const node& n = g.nodes[v];
-                if (n.kind == node_kind::hole && (path.empty() || path.back() != n.source_id)) path.push_back(n.source_id);
+                const int hole = g.nodes[v].source_id;
+                if (in_hole(v) && (path.empty() || path.back() != hole)) path.push_back(hole);
                 if (is_stop(v)) break;
                 const auto& next = incident[v];
                 e = next[0] == e ? next[1] : next[0];

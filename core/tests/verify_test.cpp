@@ -154,6 +154,21 @@ TEST(Verify, HolesTooCloseOnOneTileAreRejected)
     EXPECT_NE(v.messages[0].find("apart"), std::string::npos) << v.messages[0];
 }
 
+TEST(Verify, HoleTooCloseToAPadsOwnHoleIsRejected)
+{
+    fx::stitch_ids id{};
+    auto pr = fx::stitch(id);
+    const chitos::params p;
+    for (const int v : {id.h1t, id.h1b, id.h2t, id.h2b}) pr.g.nodes[v].kind = chitos::node_kind::hole;
+    for (const int v : {id.h2t, id.h2b}) pr.g.nodes[v].pos = pr.g.nodes[id.h1t].pos + chitos::vec2(20, 0);
+    const auto routes = all_edges_per_net(pr, {{id.pad_a, id.through1, id.bottom_run, id.through2, id.pad_b}});
+    chitos::node& pad = pr.g.nodes[pr.terminals[0].nodes[0]];
+    pad.pos = pr.g.nodes[id.h1t].pos + chitos::vec2(0, p.wire_pitch() - 0.01);
+    EXPECT_TRUE(chitos::verify(pr.g, pr.terminals, routes, close_tol, p).ok);
+    pad.drilled = true;
+    EXPECT_FALSE(chitos::verify(pr.g, pr.terminals, routes, close_tol, p).ok);
+}
+
 // A pogo pin sits on the inner side, so its lead reaches it from underneath.
 TEST(Verify, PinLeadFromTheUndersideIsAccepted)
 {

@@ -27,7 +27,7 @@ protected:
     {
         const chitos::part& pt = part_called(b, part);
         for (std::size_t i = 0; i < pt.pads.size(); ++i)
-            if (pt.pads[i].name == pad) return pt.pad_nodes[i];
+            if (pt.pads[i].name == pad) return pt.pad_nodes[i].front();
         throw std::out_of_range{pad};
     }
 

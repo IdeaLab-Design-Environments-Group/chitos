@@ -88,16 +88,63 @@ TEST(Board, PadUnderTheCellIsReachedFromUnderneath)
     const auto& holder = part_called(tetra(), "BT1");
     ASSERT_TRUE(holder.cell.has_value());
     for (std::size_t i = 0; i < holder.pads.size(); ++i) {
-        const auto& n = tetra().graph.nodes[holder.pad_nodes[i]];
+        const auto& n = tetra().graph.nodes[holder.pad_nodes[i].front()];
         const bool minus = holder.pads[i].name == "2";
         EXPECT_EQ(n.side, minus ? layer_side::bottom : layer_side::top);
         EXPECT_EQ(n.cable_limit, minus ? 1 : 3);
+        EXPECT_EQ(n.drilled, minus);
+        EXPECT_EQ(holder.pad_nodes[i].size(), minus ? 2u : 1u);
+    }
+}
+
+TEST(Board, LandingsUnderAPartLeaveRoomForTheirHoles)
+{
+    const chitos::params p;
+    chitos::part pt;
+    pt.axis = chitos::vec2(1, 1).normalized();
+    chitos::part_pad pad;
+    pad.pos = {10, 10};
+    const double r = p.hole_diameter() / 2;
+    pad.size = {2 * r, p.wire_pitch() + 2 * r + 1e-9};
+    const auto two = chitos::pad_landings(pt, pad, p);
+    ASSERT_EQ(two.size(), 2u);
+    EXPECT_GE((two[0] - two[1]).norm(), p.wire_pitch() - 1e-9);
+    const auto outline = chitos::counter_clockwise(chitos::pad_outline(pt, pad));
+    for (const auto& at : two) EXPECT_TRUE(chitos::well_inside(outline, at, r - 1e-9));
+
+    const auto only = [&](const chitos::part_pad& q) {
+        const auto one = chitos::pad_landings(pt, q, p);
+        return one.size() == 1 && one[0] == q.pos;
+    };
+    auto smaller = pad;
+    smaller.size.y() -= 0.01;
+    EXPECT_TRUE(only(smaller));
+    auto leg = pad;
+    leg.leg = true;
+    EXPECT_TRUE(only(leg));
+    auto beside = pad;
+    beside.out = {1, 0};
+    EXPECT_TRUE(only(beside));
+}
+
+// Both landings are the part's one pin, and the net may end at either.
+TEST(Board, LandingsOfAPadAreOnePin)
+{
+    const auto& holder = part_called(tetra(), "BT1");
+    for (std::size_t i = 0; i < holder.pads.size(); ++i) {
+        if (holder.pads[i].name != "2") continue;
+        const auto& nodes = tetra().graph.nodes;
+        const auto& at = holder.pad_nodes[i];
+        ASSERT_EQ(at.size(), 2u);
+        EXPECT_EQ(nodes[at[0]].resource, nodes[at[1]].resource);
+        const auto& ends = tetra().terminals[holder.pads[i].net].nodes;
+        for (const int v : at) EXPECT_EQ(std::count(ends.begin(), ends.end(), v), 1);
     }
 }
 
 TEST(Board, SmallPadsTakeACableInAndOneOut)
 {
-    for (const int v : part_called(tetra(), "D00").pad_nodes) EXPECT_EQ(tetra().graph.nodes[v].cable_limit, 2);
+    for (const auto& at : part_called(tetra(), "D00").pad_nodes) EXPECT_EQ(tetra().graph.nodes[at.front()].cable_limit, 2);
 }
 
 TEST(Board, LegsAreSolderedFromUnderneath)
@@ -131,7 +178,7 @@ TEST(Board, NetsHoldTheirPadsBatteryFirst)
     ASSERT_EQ(b.terminals.size(), 2u);
     EXPECT_EQ(b.terminals[0].net, "PWR");
     EXPECT_EQ(b.terminals[0].nodes.size(), 14u);  // 12 LEDs and both + tabs
-    EXPECT_EQ(b.terminals[1].nodes.size(), 13u);
+    EXPECT_EQ(b.terminals[1].nodes.size(), 14u);  // 12 LEDs and both landings of the - pad
     for (const auto& t : b.terminals) {
         EXPECT_EQ(chitos::pin_count(b, t), 13);
         EXPECT_EQ(b.graph.nodes[t.nodes.front()].label.rfind("BT1", 0), 0u);
@@ -143,7 +190,7 @@ TEST(Board, PadsOfOneNameAreOnePin)
 {
     std::set<int> pins;
     for (const auto& pt : tetra().parts)
-        for (const int v : pt.pad_nodes) pins.insert(tetra().graph.nodes[v].resource);
+        for (const auto& at : pt.pad_nodes) pins.insert(tetra().graph.nodes[at.front()].resource);
     EXPECT_EQ(pins.size(), 12u * 2 + 2);
 }
 

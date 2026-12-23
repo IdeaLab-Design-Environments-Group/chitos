@@ -138,9 +138,14 @@ int check_holes(const routing_graph& g, const std::vector<net_route>& routes, co
 {
     std::vector<int> drilled;
     for (const net_route& r : routes)
-        for (const int i : r.edges)
-            if (i >= 0 && i < static_cast<int>(g.edges.size()) && g.edges[i].kind == edge_kind::through)
-                drilled.push_back(g.edges[i].a);
+        for (const int i : r.edges) {
+            if (i < 0 || i >= static_cast<int>(g.edges.size())) continue;
+            const edge& e = g.edges[i];
+            if (e.kind == edge_kind::through) drilled.push_back(e.a);
+            if (e.kind != edge_kind::pad) continue;
+            for (const int v : {e.a, e.b})
+                if (g.nodes[v].drilled) drilled.push_back(v);
+        }
     constexpr double rounding = 1e-6;
     int problems = 0;
     for (std::size_t i = 0; i < drilled.size(); ++i)

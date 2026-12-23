@@ -9,6 +9,6 @@ describe("index.html", () => {
 
   it("has the places main.ts fills", () => {
     const html = readFileSync("index.html", "utf8");
-    for (const place of ['class="app-header"', 'id="app"', 'class="app-legend"']) expect(html).toContain(place);
+    for (const place of ['class="app-header"', 'id="app"']) expect(html).toContain(place);
   });
 });

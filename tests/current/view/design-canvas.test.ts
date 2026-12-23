@@ -44,6 +44,13 @@ describe("DesignCanvas", () => {
     expect(on.selectPart.mock.calls).toEqual([["D2"], [null]]);
   });
 
+  it("marks both sides of the selected joint", () => {
+    const { canvas, show } = setup({ joint: 0 });
+    expect(all(canvas.element, ".canvas-joint")).toHaveLength(2);
+    show({});
+    expect(all(canvas.element, ".canvas-joint")).toHaveLength(0);
+  });
+
   it("takes the focus from whatever had it, without showing the keyboard cursor", () => {
     const { canvas, click, svg } = setup();
     click(middleOf("D2"));

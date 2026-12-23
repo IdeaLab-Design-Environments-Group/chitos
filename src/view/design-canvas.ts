@@ -10,7 +10,7 @@ import { CanvasCursor } from "./design-cursor.js";
 import { text, whenChanged } from "./design-dom.js";
 import { el } from "./dom.js";
 import { NetFlatView } from "./net-flat-view.js";
-import { label, svgEl } from "./net-svg.js";
+import { label, line, svgEl } from "./net-svg.js";
 
 export interface CanvasHandlers {
   selectPart(id: string | null): void;
@@ -82,7 +82,7 @@ export class DesignCanvas {
     this.element.classList.toggle("is-stale", stale);
     this.element.dataset.tool = state.tool?.kind ?? "none";
     this.showScene(scene);
-    this.drawMarks(scene, state.part, state.tool, problems);
+    this.drawMarks(scene, state.part, state.joint, state.tool, problems);
     this.hover();
   }
 
@@ -248,8 +248,9 @@ export class DesignCanvas {
     return this.scene?.components.find((c) => c.id === id);
   }
 
-  private readonly drawMarks = whenChanged((scene: NetScene | null, selected: string | null, tool: Tool | null, problems: ReadonlyMap<string, string>) => {
+  private readonly drawMarks = whenChanged((scene: NetScene | null, selected: string | null, joint: number | null, tool: Tool | null, problems: ReadonlyMap<string, string>) => {
     this.marks.replaceChildren();
+    if (scene && joint !== null) this.markJoint(scene, joint);
     for (const part of scene?.components ?? []) {
       if (problems.has(part.id)) box(part, part.bodyCentre, part.body, "canvas-problem", this.marks);
       if (part.id === selected) {
@@ -262,6 +263,15 @@ export class DesignCanvas {
       }
     }
   });
+
+  /** Both sides, which lie apart at a seam */
+  private markJoint({ faces, joints }: NetScene, index: number): void {
+    const { faceA, sideA, faceB, sideB } = joints[index]!;
+    for (const [face, side] of [[faceA, sideA], [faceB, sideB]] as const) {
+      const { flat } = faces.find((f) => f.id === face)!;
+      line(flat[side]!, flat[(side + 1) % flat.length]!, { class: "canvas-joint" }, this.marks);
+    }
+  }
 
   private drawGhost(part: DesignPart | null, check: Check): void {
     this.ghost.replaceChildren();

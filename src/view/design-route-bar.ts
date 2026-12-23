@@ -1,4 +1,4 @@
-import { cableLength, resultProblems, routeBlocker } from "../model/design-checks.js";
+import { cableLength, routeBlocker } from "../model/design-checks.js";
 import { type DesignState, shownRoute } from "../model/design-store.js";
 import { button, capitalised, lengthText, text } from "./design-dom.js";
 import { el } from "./dom.js";
@@ -13,19 +13,11 @@ export interface RouteReport {
   tone: "" | "ok" | "warn" | "bad";
   title: string;
   detail: string;
-  /** What is wrong, one line each */
+  /** Why the router failed */
   problems: readonly string[];
   /** Text of the Route button, null while routing */
   action: string | null;
   blocked: boolean;
-}
-
-export interface RouteBarOptions {
-  /** Leads to where a design that cannot be routed yet is changed */
-  fix?: { name: string; open: () => void };
-  /** What the check found is listed beside it, so the bar only says that it failed */
-  checkListed?: boolean;
-  now?: () => number;
 }
 
 /** Where the routing stands, in words */
@@ -53,7 +45,21 @@ export function routeReport(state: DesignState, now: number): RouteReport | null
   const length = `${lengthText(cableLength(shown.result))} of cable`;
   const detail = routed?.stoppedEarly ? `${length}, stopped early` : length;
   if (shown.result.verification.ok) return say("Routed", detail, { tone: "ok", action: "Route again" });
-  return say("Routed, but the check failed", detail, { tone: "bad", problems: resultProblems(shown.result), action: "Route again" });
+  return say("Routed, but the check failed", detail, { tone: "bad", action: "Route again" });
+}
+
+/** The circuit in a few words, for where it is not shown */
+export function circuitNote(state: DesignState): string {
+  const { current, routing, routeError } = state;
+  const count = current?.design.parts.length ?? 0;
+  if (count === 0) return "";
+  const shown = shownRoute(state);
+  const how = routing ? "routing"
+    : routeError ? "routing failed"
+    : !shown ? "not routed"
+    : shown.outOfDate ? "routing out of date"
+    : shown.result.verification.ok ? "routed" : "check failed";
+  return `${count} ${count === 1 ? "part" : "parts"}, ${how}`;
 }
 
 function elapsedText(ms: number): string {
@@ -70,16 +76,10 @@ export class RouteBar {
   private readonly start: HTMLButtonElement;
   private readonly keep: HTMLButtonElement;
   private readonly cancel: HTMLButtonElement;
-  private readonly fix: HTMLButtonElement | null;
-  private readonly checkListed: boolean;
-  private readonly now: () => number;
   private state: DesignState | null = null;
   private clock: ReturnType<typeof setInterval> | null = null;
 
-  constructor(on: RouteHandlers, { fix, checkListed = false, now = Date.now }: RouteBarOptions = {}) {
-    this.fix = fix ? button("de-button", fix.name, fix.open) : null;
-    this.checkListed = checkListed;
-    this.now = now;
+  constructor(on: RouteHandlers, private readonly now: () => number = Date.now) {
     this.start = button("route-start", "Route", () => on.route());
     this.keep = button("de-button", "Stop and use best so far", () => on.stopRouting(true));
     this.cancel = button("de-button", "Cancel", () => on.stopRouting(false));
@@ -88,7 +88,7 @@ export class RouteBar {
     // the clock ticks in the title, so only the detail is read out
     this.detail.setAttribute("role", "status");
     const line = el("div", "route-line");
-    line.append(words, ...(this.fix ? [this.fix] : []), this.keep, this.cancel, this.start);
+    line.append(words, this.keep, this.cancel, this.start);
     this.element.append(line, this.problems);
     this.element.hidden = true;
   }
@@ -112,9 +112,8 @@ export class RouteBar {
     this.element.className = `route-bar${report.tone ? ` is-${report.tone}` : ""}${running ? " is-running" : ""}`;
     this.title.textContent = report.title;
     if (this.detail.textContent !== report.detail) this.detail.textContent = report.detail;
-    const problems = this.checkListed && !this.state?.routeError ? [] : report.problems;
-    this.problems.replaceChildren(...problems.map((problem) => text("li", "", capitalised(problem))));
-    this.problems.hidden = problems.length === 0;
+    this.problems.replaceChildren(...report.problems.map((problem) => text("li", "", capitalised(problem))));
+    this.problems.hidden = report.problems.length === 0;
     this.start.hidden = running;
     this.start.textContent = report.action ?? "";
     this.start.disabled = report.blocked;
@@ -122,7 +121,6 @@ export class RouteBar {
     this.keep.hidden = !running;
     this.keep.disabled = !this.state?.routing?.best;
     this.cancel.hidden = !running;
-    if (this.fix) this.fix.hidden = !report.blocked;
     if (focused?.hidden) (running ? this.cancel : this.start).focus();
   }
 }

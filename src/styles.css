@@ -260,8 +260,7 @@ body {
   color: #555;
 }
 
-.hint code,
-.app-legend code {
+.hint code {
   background: #f1f1f4;
   padding: 0 0.25rem;
   border-radius: 3px;
@@ -629,25 +628,6 @@ body {
   box-shadow: none;
 }
 
-/* ---- Footer legend ---- */
-.app-legend {
-  flex: 0 0 auto;
-  padding: 0.5rem 1.15rem;
-  background: var(--card);
-  border-top: 1px solid var(--border);
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-
-.app-legend .lg {
-  margin: 0 0.4rem;
-}
-
-.lg-m { color: #d11; }
-.lg-v { color: #1741c4; }
-.lg-b { color: #111; }
-.lg-c { color: #8b0000; }
-
 /* ---- Responsive ---- */
 @media (max-width: 980px) {
   /* One column, each card as tall as its content, and the page scrolls. The rows used to be minmax(0, auto), so
@@ -897,8 +877,7 @@ body {
 }
 .el-page[hidden] { display: none; }
 /* hide the model page by class: moving #app would reload the viewer iframe */
-body.is-electronics #app,
-body.is-electronics .app-legend {
+body.is-electronics #app {
   display: none;
 }
 .el-page-inner {
@@ -1928,8 +1907,7 @@ body.is-electronics .app-legend {
   padding: 14px;
 }
 .tut-page[hidden] { display: none; }
-body.is-tutorials #app,
-body.is-tutorials .app-legend {
+body.is-tutorials #app {
   display: none;
 }
 .tut-page-inner {
@@ -2066,8 +2044,7 @@ body.is-tutorials .app-legend {
   padding: 14px;
 }
 .ex-page[hidden] { display: none; }
-body.is-examples #app,
-body.is-examples .app-legend {
+body.is-examples #app {
   display: none;
 }
 .ex-page-inner {

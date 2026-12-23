@@ -1,6 +1,7 @@
 import "./styles.css";
 import "./styles-net.css";
 import "./styles-design.css";
+import "./styles-export.css";
 import { DesignController } from "./controller/design-controller.js";
 import type { DraftStorage } from "./model/design-io.js";
 import { DesignStore, sceneOf, shownRoute, threadingScene } from "./model/design-store.js";
@@ -10,13 +11,13 @@ import { MESH_EXTENSIONS } from "./pipeline/mesh-import.js";
 import { browserRouterClient } from "./services/router-client.js";
 import { DesignEditor, isTyping } from "./view/design-editor.js";
 import { DesignExamples } from "./view/design-examples.js";
+import { DesignExportModal } from "./view/design-export-modal.js";
 import { SimulateDialog } from "./view/design-simulate.js";
 import { DesignWorkspace } from "./view/design-workspace.js";
 import { downloadBlob } from "./view/dom.js";
 import { HeaderActions } from "./view/header-actions.js";
 import { installResizableLayout } from "./view/layout.js";
 import { ModelPanel } from "./view/model-panel.js";
-import { NetLegend } from "./view/net-summary.js";
 
 const app = document.getElementById("app");
 if (!app) throw new Error("Missing #app root");
@@ -46,8 +47,16 @@ const controller = new DesignController({
   now: () => Date.now(),
 });
 
-const history = { undo: () => controller.undo(), redo: () => controller.redo() };
+const history = { undo: () => step(() => controller.undo(), "Undid"), redo: () => step(() => controller.redo(), "Redid") };
 const routing = { route: () => void controller.route(), stopRouting: (keepBest: boolean) => controller.stopRouting(keepBest) };
+
+/** On the model page a step that only changed the electronics would go unseen */
+function step(go: () => void, did: string): void {
+  const before = store.getState().current;
+  go();
+  const { current } = store.getState();
+  if (!editor.page.isOpen && current !== before && current?.tiles === before?.tiles) store.setStatus(`${did} a change to the electronics.`);
+}
 
 const model = new ModelPanel({
   ...history,
@@ -55,10 +64,8 @@ const model = new ModelPanel({
   save: () => controller.save(),
   setLongestEdge: (mm) => void controller.setLongestEdge(mm),
   setMaxTiles: (count) => void controller.setMaxTiles(count),
-  selectJoint: (joint) => store.update({ joint }),
-  setPins: (joint, pins) => controller.edit((d) => setJointPins(d, joint, pins)),
 }, MESH_EXTENSIONS);
-const workspace = new DesignWorkspace({ ...routing, retry: () => void controller.start(), openElectronics: () => editor.page.open() });
+const workspace = new DesignWorkspace({ retry: () => void controller.start() });
 app.append(model.element, workspace.element);
 installResizableLayout(app, model.element, workspace.element);
 
@@ -80,19 +87,21 @@ const editor = new DesignEditor({
   renameNet: (from, to) => controller.renameNet(from, to),
   recolourNet: (name, color) => controller.edit((d) => recolourNet(d, name, color)),
   removeNet: (name) => controller.edit((d) => removeNet(d, name)),
+  selectJoint: (joint) => store.update({ joint }),
+  setPins: (joint, pins) => controller.edit((d) => setJointPins(d, joint, pins)),
+  // what was said about the electronics stays there
+  closed: () => store.setStatus(""),
 });
 const simulate = new SimulateDialog();
+const exporting = new DesignExportModal();
 const examples = new DesignExamples(EXAMPLE_MESHES, (example) => void controller.openExample(example));
 
 const header = new HeaderActions();
 document.querySelector(".app-header")?.append(header.element);
 simulate.mountTrigger(header.workflow);
 editor.page.mount(header.workflow, app);
-// Export goes here: mount its button in header.workflow and give it the scene below
+exporting.mountTrigger(header.workflow);
 examples.page.mount(header.library, app);
-
-const legend = new NetLegend();
-document.querySelector(".app-legend")?.append(legend.element);
 
 let drawn: readonly unknown[] = [];
 let scene: ReturnType<typeof sceneOf> = null;
@@ -101,16 +110,18 @@ store.subscribe((state) => {
   if (parts.some((part, i) => part !== drawn[i]) || drawn.length === 0) {
     drawn = parts;
     scene = sceneOf(state);
-    legend.setScene(scene);
-    simulate.update({ folded: scene, threading: threadingScene(state), outOfDate: shownRoute(state)?.outOfDate ?? false });
+    const threading = threadingScene(state);
+    const outOfDate = shownRoute(state)?.outOfDate ?? false;
+    simulate.update({ folded: scene, threading, outOfDate });
+    exporting.update(state.current && threading && { design: state.current.design, scene: threading, stale: outOfDate });
   }
   model.update(state);
-  workspace.update(state, scene);
+  workspace.update(state);
   editor.update(state, scene);
 });
 
 document.addEventListener("keydown", (e) => {
-  if (!(e.metaKey || e.ctrlKey) || e.altKey || isTyping(e.target) || simulate.isOpen) return;
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || isTyping(e.target) || document.querySelector(".sim-overlay:not([hidden])")) return;
   const key = e.key.toLowerCase();
   if (key !== "z" && key !== "y") return;
   e.preventDefault();

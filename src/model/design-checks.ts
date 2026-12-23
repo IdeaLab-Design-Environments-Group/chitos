@@ -39,12 +39,6 @@ function hasNetToRoute({ parts, pads }: Design): boolean {
   return [...count.values()].some((n) => n >= 2);
 }
 
-/** What the router's own check found wrong with a result */
-export function resultProblems({ verification: { shorts, nets, messages } }: RouteResult): string[] {
-  const open = nets.filter((n) => !n.connected).map((n) => `${n.name} reaches ${n.reached} of ${n.terminals} pads`);
-  return [...shorts, ...open, ...messages];
-}
-
 export function cableLength({ nets }: RouteResult): number {
   return nets.reduce((sum, n) => sum + n.length, 0);
 }

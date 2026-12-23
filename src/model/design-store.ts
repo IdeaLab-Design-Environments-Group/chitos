@@ -168,6 +168,9 @@ export function sceneOf(state: DesignState): NetScene | null {
   return { faces, joints, components: placeComponents(current.design), result: shownRoute(state)?.result ?? null, colors: coloursOf(current.design) };
 }
 
+/** The tiles alone, without anything electrical */
+export const shapeScene = ({ faces, joints }: TileSet): NetScene => ({ faces, joints, components: [], result: null, colors: {} });
+
 /** As sceneOf, with the parts where they were when the finished routing was made */
 export function threadingScene(state: DesignState): NetScene | null {
   const { current, routed } = state;

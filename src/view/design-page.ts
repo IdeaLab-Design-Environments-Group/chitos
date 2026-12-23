@@ -6,15 +6,15 @@ import { currentRoute, goToRoute, HOME, onRouteChange } from "./route.js";
 /** A page over the model page, at #/<route>, with its button in the header */
 export class DesignPage {
   readonly element = el("div", "el-page");
+  /** A few words on the page's button */
+  readonly note = el("span", "el-nav-note");
   readonly body = el("div", "el-body");
   private readonly trigger: HTMLButtonElement;
   private leaveFocus: (() => void) | null = null;
-  /** Focused when the page opens; the first control if not given */
-  private readonly initial: () => HTMLElement | null;
 
-  constructor(private readonly route: string, title: string, { initial = () => null }: { initial?: () => HTMLElement | null } = {}) {
-    this.initial = initial;
+  constructor(private readonly route: string, title: string, private readonly onToggle: (open: boolean) => void = () => {}) {
     this.trigger = button("sim-trigger el-nav", title, () => (this.isOpen ? this.close() : this.open()));
+    this.trigger.append(this.note);
     const inner = el("div", "el-page-inner");
     inner.setAttribute("role", "region");
     inner.setAttribute("aria-label", title);
@@ -56,10 +56,11 @@ export class DesignPage {
     this.trigger.classList.toggle("is-active", open);
     if (open) this.trigger.setAttribute("aria-current", "page");
     else this.trigger.removeAttribute("aria-current");
-    if (open) this.leaveFocus = enterFocusScope(this.element, this.trigger, { initial: this.initial() });
+    if (open) this.leaveFocus = enterFocusScope(this.element, this.trigger);
     else {
       this.leaveFocus?.();
       this.leaveFocus = null;
     }
+    this.onToggle(open);
   }
 }

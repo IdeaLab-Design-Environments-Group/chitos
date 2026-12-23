@@ -56,7 +56,7 @@ describe("JointList", () => {
 
 describe("ModelPanel", () => {
   const setup = () => {
-    const on = spies<ModelHandlers>("openFile", "save", "setLongestEdge", "setMaxTiles", "selectJoint", "setPins", "undo", "redo");
+    const on = spies<ModelHandlers>("openFile", "save", "setLongestEdge", "setMaxTiles", "undo", "redo");
     const panel = new ModelPanel(on, ["stl", "obj"]);
     const [edge, max] = all(panel.element, "input").filter((n) => n.type === "number") as [MockElement, MockElement];
     return { on, panel, edge, max };
@@ -72,9 +72,12 @@ describe("ModelPanel", () => {
 
   it("shows the size, the facts and what the tiler noted", () => {
     const { panel, edge, max } = setup();
+    const hinges = tiles.joints.filter((j) => j.hinge).length;
     panel.update(stateWith({ current: { ...filledDesign, tiles: { ...tiles, notes: ["merged two faces"] } } }));
     expect([edge.value, max.value]).toEqual(["70", String(design.maxTiles)]);
     expect(find(panel.element, ".model-notes").children.map((n) => n.textContent)).toEqual(["Merged two faces"]);
+    expect(textOf(find(panel.element, ".model-facts"))).toBe(`Tiles 4 Sheets 1 Joints 6 Hinges ${hinges} Seams ${6 - hinges}`);
+    expect(all(panel.element, "table")).toHaveLength(0);
   });
 
   it("asks for another size, and puts a refused one back", () => {

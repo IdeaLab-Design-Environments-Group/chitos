@@ -7,7 +7,7 @@ import { SimulateDialog, type StageView } from "../../../src/view/design-simulat
 import { splitPanes } from "../../../src/view/design-split.js";
 import { DesignWorkspace, type WorkspaceHandlers } from "../../../src/view/design-workspace.js";
 import { existsSync } from "node:fs";
-import { all, emptyDesign, event, filledDesign, find, installDesignDom, result, spies, stateWith, textOf } from "./design-mock.js";
+import { all, emptyDesign, event, filledDesign, find, installDesignDom, result, spies, stateWith, textOf, tiles } from "./design-mock.js";
 import { MockElement } from "./mock-dom.js";
 import { button, type NetDom, uninstallNetDom } from "./net-dom.js";
 
@@ -39,90 +39,91 @@ function stageView(folds = false) {
 
 describe("DesignWorkspace", () => {
   const setup = (load: () => Promise<any>) => {
-    const on = spies<WorkspaceHandlers>("route", "stopRouting", "retry", "openElectronics");
-    const workspace = new DesignWorkspace(on, load);
-    const show = (state: DesignState): void => workspace.update(state, sceneOf(state));
-    return { on, workspace, show };
+    const on = spies<WorkspaceHandlers>("retry");
+    return { on, workspace: new DesignWorkspace(on, load) };
   };
+  const routed = { ...filledDesign, result, stoppedEarly: false };
 
-  it("hands the folded view the model that was opened while it loaded", async () => {
+  it("shows bare tiles, however far the electronics are", async () => {
     const view = stageView();
-    const { show, workspace } = setup(async () => view);
-    const state = stateWith();
-    show(state);
+    const { workspace } = setup(async () => view);
+    workspace.update(stateWith({ routed }));
     await settled();
-    expect(view.setScene.mock.calls[0]![0].faces).toBe(filledDesign.tiles.faces);
-    expect(find(workspace.element, ".workspace-folded").children).toEqual([view.element]);
+    expect(find(workspace.element, ".folded-pane").children).toEqual([view.element]);
+    expect(view.setScene.mock.calls[0]![0]).toEqual({ faces: tiles.faces, joints: tiles.joints, components: [], result: null, colors: {} });
+    expect(all(workspace.element, "[data-tile]")).toHaveLength(4);
+    expect(all(workspace.element, "[data-part]")).toHaveLength(0);
+    expect(all(workspace.element, "[data-connector]")).toHaveLength(0);
+    expect(all(workspace.element, "button").filter((b) => !b.parent!.hidden).map((b) => b.textContent)).toEqual(["Fit"]);
+  });
+
+  it("draws again for other tiles only", async () => {
+    const view = stageView();
+    const { workspace } = setup(async () => view);
+    workspace.update(stateWith());
+    await settled();
+    workspace.update(stateWith({ current: emptyDesign }));
+    expect(view.setScene).toHaveBeenCalledOnce();
+    workspace.update(stateWith({ current: { ...filledDesign, tiles: { ...tiles } } }));
+    expect(view.setScene).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the flat net when the 3D view cannot be loaded", async () => {
-    const { show, workspace } = setup(() => Promise.reject(new Error("offline")));
-    show(stateWith());
+    const { workspace } = setup(() => Promise.reject(new Error("offline")));
+    workspace.update(stateWith());
     await settled();
-    expect(textOf(find(workspace.element, ".workspace-folded"))).toContain("could not be loaded");
+    expect(textOf(find(workspace.element, ".folded-pane"))).toContain("could not be loaded");
     expect(all(workspace.element, "[data-tile]")).toHaveLength(4);
   });
 
   it("covers itself with what is going on until there is a model", () => {
-    const { on, show, workspace } = setup(async () => stageView());
+    const { on, workspace } = setup(async () => stageView());
     const cover = find(workspace.element, ".workspace-cover");
-    show(stateWith({ current: null, busy: "Opening the model" }));
+    workspace.update(stateWith({ current: null, busy: "Opening the model" }));
     expect(textOf(cover)).toBe("Opening the model…");
-    show(stateWith({ current: null, status: { msg: "The mesh is not closed.", kind: "bad" } }));
+    workspace.update(stateWith({ current: null, status: { msg: "The mesh is not closed.", kind: "bad" } }));
     button(cover, "Try again").click();
     expect(on.retry).toHaveBeenCalledOnce();
-    show(stateWith());
+    workspace.update(stateWith());
     expect(cover.hidden).toBe(true);
-  });
-
-  it("marks both sides of the selected joint", () => {
-    const { show, workspace } = setup(async () => stageView());
-    show(stateWith({ joint: 0 }));
-    expect(all(workspace.element, ".workspace-joint")).toHaveLength(2);
-    show(stateWith());
-    expect(all(workspace.element, ".workspace-joint")).toHaveLength(0);
-  });
-
-  it("fades a routing that is out of date", () => {
-    const { show, workspace } = setup(async () => stageView());
-    const routed = { ...filledDesign, result, stoppedEarly: false };
-    show(stateWith({ routed }));
-    expect(find(workspace.element, ".split").classList.contains("is-stale")).toBe(false);
-    show(stateWith({ routed, current: emptyDesign }));
-    expect(find(workspace.element, ".split").classList.contains("is-stale")).toBe(true);
   });
 });
 
 describe("splitPanes", () => {
   it("moves with the arrow keys within its limits and resets on a double click", () => {
-    const root = splitPanes(new MockElement("div") as any, new MockElement("div") as any);
+    const root = splitPanes(new MockElement("div") as any, new MockElement("div") as any, 60);
     const divider = find(root, ".split-divider");
     const share = (): string | null => divider.getAttribute("aria-valuenow");
+    expect(share()).toBe("60");
     divider.dispatch("keydown", event({ key: "ArrowRight" }));
-    expect(share()).toBe("55");
+    expect(share()).toBe("65");
     for (let i = 0; i < 20; i++) divider.dispatch("keydown", event({ key: "ArrowLeft" }));
     expect(share()).toBe("20");
     divider.dispatch("dblclick");
-    expect(share()).toBe("50");
+    expect(share()).toBe("60");
   });
 });
 
 describe("DesignEditor", () => {
-  const setup = (partial: Partial<DesignState> = {}) => {
+  const setup = (partial: Partial<DesignState> = {}, open = true) => {
     const on = spies<EditorHandlers>(
       "selectPart", "setTool", "placePart", "movePart", "togglePad", "undo", "redo", "route", "stopRouting", "turnPart", "setTurn",
-      "removePart", "setPad", "addNet", "renameNet", "recolourNet", "removeNet", "fill", "removeAllParts",
+      "removePart", "setPad", "addNet", "renameNet", "recolourNet", "removeNet", "fill", "removeAllParts", "selectJoint", "setPins", "closed",
     );
-    const editor = new DesignEditor(on);
-    editor.page.mount(header(), header());
-    editor.page.open();
+    const folded = stageView();
+    const load = vi.fn(async () => folded);
+    const editor = new DesignEditor(on, load);
+    const top = header();
+    editor.page.mount(top, header());
     const show = (more: Partial<DesignState>): void => {
       const state = stateWith(more);
       editor.update(state, sceneOf(state));
     };
+    if (open) editor.page.open();
     show(partial);
-    return { on, editor, show };
+    return { on, editor, show, load, folded, top };
   };
+  const routed = { ...filledDesign, result, stoppedEarly: false };
 
   it("turns and removes the selected part with the keys", () => {
     const { on } = setup({ part: "D1" });
@@ -147,6 +148,7 @@ describe("DesignEditor", () => {
     show({ part: "D1" });
     press("Escape");
     expect(on.selectPart).toHaveBeenCalledWith(null);
+    expect(on.selectJoint).toHaveBeenCalledWith(null);
   });
 
   it("leaves the keys alone while typing and on the other pages", () => {
@@ -169,8 +171,51 @@ describe("DesignEditor", () => {
     expect(toolbar.inert).toBe(false);
   });
 
+  it("folds the model with its parts and cables beside the net, once the page is open", async () => {
+    const { editor, folded, load } = setup({ routed }, false);
+    expect(load).not.toHaveBeenCalled();
+    editor.page.open();
+    await settled();
+    expect(folded.setScene.mock.calls[0]![0]).toMatchObject({ result, components: { length: 13 } });
+  });
+
+  it("catches up with a routing that went on while it was closed", async () => {
+    const routing = { ...filledDesign, startedAt: Date.now(), best: null };
+    const { editor, folded, on, show } = setup({ routing });
+    await settled();
+    editor.page.close();
+    expect(on.stopRouting).not.toHaveBeenCalled();
+    expect(on.closed).toHaveBeenCalledOnce();
+    show({ routing: { ...routing, best: result } });
+    expect(folded.setScene).toHaveBeenCalledOnce();
+    editor.page.open();
+    expect(folded.setScene.mock.calls[1]![0].result).toBe(result);
+    expect(textOf(find(editor.page.element, ".route-words"))).toContain("Best so far");
+  });
+
+  it("lists the joints, unless there are none", () => {
+    const { editor, on, show } = setup({ joint: 1 });
+    const rows = all(find(editor.page.element, ".joints-table"), "tr").slice(1);
+    expect(rows.map((r) => r.classList.contains("is-selected"))).toEqual(tiles.joints.map((_, i) => i === 1));
+    rows[0]!.dispatch("click");
+    expect(on.selectJoint).toHaveBeenCalledWith(0);
+    const section = find(editor.page.element, ".joints").parent as any;
+    expect(section.hidden).toBe(false);
+    show({ current: { ...filledDesign, tiles: { ...tiles, joints: [] } } });
+    expect(section.hidden).toBe(true);
+  });
+
+  it("sums the circuit up on its header button", () => {
+    const { show, top } = setup();
+    const note = find(top, ".el-nav-note");
+    expect(note.textContent).toBe("13 parts, not routed");
+    show({ routed });
+    expect(note.textContent).toBe("13 parts, routed");
+    show({ current: emptyDesign });
+    expect(note.textContent).toBe("");
+  });
+
   it("says that the routing beside the net is from before the last change", () => {
-    const routed = { ...filledDesign, result, stoppedEarly: false };
     const { editor, show } = setup({ routed });
     expect(find(editor.page.element, ".route-stale").hidden).toBe(true);
     show({ routed, current: emptyDesign });

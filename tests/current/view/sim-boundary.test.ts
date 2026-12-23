@@ -64,7 +64,7 @@ describe("view/sim boundary", () => {
       .filter((f) => !/^view\/(net-folded|threading)-view\.ts$/.test(f))
       .filter((f) => importsOf(f).some((i) => /(net-folded|threading)-view/.test(i)));
     expect(statics, `these modules import a 3D view eagerly: ${statics.join(", ")}`).toEqual([]);
-    for (const user of ["view/design-workspace.ts", "view/design-simulate.ts"]) {
+    for (const user of ["view/design-folded.ts", "view/design-simulate.ts"]) {
       expect(readFileSync(SRC + user, "utf8")).toMatch(/import\(["']\.\/net-folded-view/);
     }
   });

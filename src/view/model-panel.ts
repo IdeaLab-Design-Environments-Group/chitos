@@ -1,17 +1,17 @@
 import type { DesignState, TiledDesign } from "../model/design-store.js";
 import { button, capitalised, text, whenChanged } from "./design-dom.js";
 import { HistoryButtons, type HistoryHandlers } from "./design-history.js";
-import { el, heading, renderDefinitionList } from "./dom.js";
-import { type JointHandlers, JointList } from "./joint-list.js";
+import { el, heading } from "./dom.js";
+import { HINGE_COLOR, OPEN_COLOR, SEAM_COLOR } from "./net-shapes.js";
 
-export interface ModelHandlers extends JointHandlers, HistoryHandlers {
+export interface ModelHandlers extends HistoryHandlers {
   openFile(file: File): void;
   save(): void;
   setLongestEdge(mm: number): void;
   setMaxTiles(count: number): void;
 }
 
-/** The Model column: the file, its size, and the tiles and joints it became */
+/** The Model column: the file, its size and the tiles it became */
 export class ModelPanel {
   readonly element = el("section", "column convert-column");
   private readonly dropzone: HTMLButtonElement;
@@ -22,13 +22,11 @@ export class ModelPanel {
   private readonly maxTiles: HTMLInputElement;
   private readonly facts = el("dl", "derived-list model-facts") as HTMLDListElement;
   private readonly notes = el("ul", "model-notes");
-  private readonly joints: JointList;
   private readonly history: HistoryButtons;
 
   /** `meshFormats` are file extensions without the dot */
   constructor(private readonly on: ModelHandlers, meshFormats: readonly string[]) {
     this.history = new HistoryButtons(on);
-    this.joints = new JointList(on);
     const head = el("div", "model-head");
     head.append(heading("h2", "Model"), this.history.element);
     this.status.setAttribute("role", "status");
@@ -54,7 +52,7 @@ export class ModelPanel {
     nameRow.append(this.name, button("de-button", "Save design", () => on.save()));
     const size = el("div", "model-size");
     size.append(this.field("Longest edge", this.longestEdge, "mm"), this.field("Maximum tiles", this.maxTiles));
-    this.about.append(nameRow, size, this.facts, this.notes, heading("h3", "Joints"), this.joints.element);
+    this.about.append(nameRow, size, this.facts, this.notes);
 
     const panel = el("div", "panel");
     panel.append(head, this.dropzone, file, this.status, this.about);
@@ -62,31 +60,42 @@ export class ModelPanel {
   }
 
   update(state: DesignState): void {
-    const { current, busy, status, joint } = state;
+    const { current, busy, status } = state;
     this.status.textContent = busy ? `${busy}…` : status.msg;
     this.status.className = busy || !status.kind ? "status" : `status ${status.kind}`;
     this.history.update(state);
     this.about.hidden = !current;
     if (!current) return;
     this.showDesign(current);
-    this.showJoints(current, joint);
     // a refused size goes back to what it was
     if (!busy) this.showSize(current);
   }
 
   private readonly showDesign = whenChanged(({ design, tiles: { faces, joints, notes } }: TiledDesign) => {
     this.name.textContent = design.name;
-    const sheets = new Set(faces.map((f) => f.sheet)).size;
     const hinges = joints.filter((j) => j.hinge).length;
-    renderDefinitionList(this.facts, [
-      ["Tiles", String(faces.length)],
-      ["Sheets", String(sheets)],
-      ["Joints", joints.length === 0 ? "0" : `${joints.length} (${hinges} hinged, ${joints.length - hinges} seams)`],
-    ]);
+    const open = faces.flatMap((f) => f.sides).filter((side) => side.kind === "boundary").length;
+    this.facts.replaceChildren();
+    this.fact("Tiles", faces.length);
+    this.fact("Sheets", new Set(faces.map((f) => f.sheet)).size);
+    this.fact("Joints", joints.length);
+    if (hinges > 0) this.fact("Hinges", hinges, "is-line", HINGE_COLOR);
+    if (hinges < joints.length) this.fact("Seams", joints.length - hinges, "is-dashed is-thin", SEAM_COLOR);
+    if (open > 0) this.fact("Open edges", open, "is-line is-thin", OPEN_COLOR);
     this.notes.replaceChildren(...notes.map((note) => text("li", "", capitalised(note))));
   });
 
-  private readonly showJoints = whenChanged((current: TiledDesign, selected: number | null) => this.joints.update(current, selected));
+  /** With the line it is drawn with on the net, if it is one */
+  private fact(name: string, count: number, line = "", color = ""): void {
+    const term = el("dt");
+    if (line) {
+      const swatch = el("i", `net-swatch ${line}`);
+      swatch.style.setProperty("--swatch", color);
+      term.append(swatch);
+    }
+    term.append(text("span", "", name));
+    this.facts.append(term, text("dd", "", String(count)));
+  }
 
   private showSize({ design }: TiledDesign): void {
     for (const [input, value] of [[this.longestEdge, design.longestEdge], [this.maxTiles, design.maxTiles]] as const) {

@@ -63,6 +63,8 @@ const SNAP_LEN = 1e-6;
 export interface UnfoldOptions {
   pruneRelief?: boolean;
   tileOf?: readonly number[];
+  /** Date.now() at which to give up, if that is before the relief budget runs out */
+  deadline?: number;
 }
 
 export interface CutMesh {
@@ -765,7 +767,7 @@ export function seamedUnfold(
   defects: DefectReport,
   opts: UnfoldOptions = {},
 ): UnfoldResult {
-  reliefDeadline = Date.now() + RELIEF_SEARCH_BUDGET_MS; // one budget for the whole relief loop
+  reliefDeadline = Math.min(Date.now() + RELIEF_SEARCH_BUDGET_MS, opts.deadline ?? Infinity); // one budget for the whole relief loop
   try {
     return seamedUnfoldWithinBudget(mesh, topo, plan, defects, opts);
   } finally {

@@ -434,3 +434,15 @@ describe("planCuts with rigid tiles", () => {
     expect(isForest(topo, cuts)).toBe(true);
   });
 });
+
+describe("planCuts with variants", () => {
+  it("gives other plans of the same length, each the same every time", () => {
+    const cube = makeCube();
+    const topo = buildTopology(cube);
+    const plan = (variant?: number) => planCuts(cube, topo, angleDefects(cube, topo), { lambda: 0, strategy: "dart", variant });
+    const plans = [0, 1, 2, 3, 4, 5].map((variant) => plan(variant));
+    for (const { cost } of plans) expect(cost.length).toBeCloseTo(plan().cost.length, 9);
+    expect(new Set(plans.map((p) => p.cutEdges.join())).size).toBeGreaterThan(3);
+    expect(plan(3)).toEqual(plans[3]);
+  });
+});

@@ -22,6 +22,19 @@ export interface PlanOptions {
   extraTerminals?: number[];
   /** Rigid tile of each face. A tile is cut through only where no way along its sides is left. */
   tileOf?: readonly number[];
+  /** Picks another plan among those of equal length, which are else told apart by rounding only */
+  variant?: number;
+}
+
+/** Relative difference in length that counts as none */
+const EQUAL_LENGTH = 1e-6;
+
+/** A number from 0 to 1 that looks random, the same on every machine */
+function noise(variant: number, e: number): number {
+  let x = Math.imul(variant + 1, 0x9e3779b1) ^ Math.imul(e + 1, 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d);
+  x = Math.imul(x ^ (x >>> 12), 0x297a2d39);
+  return ((x ^ (x >>> 15)) >>> 0) / 2 ** 32;
 }
 
 export interface ShortestPathResult {
@@ -190,6 +203,7 @@ export function planCuts(
     const vis = 1 - dihedrals[e] / Math.PI;
     return edgeLength(mesh, topo, e) + lambda * vis;
   });
+  if (opts.variant !== undefined) for (const e of weights.keys()) weights[e] *= 1 + EQUAL_LENGTH * noise(opts.variant, e);
   // more than any way round
   const throughTile = weights.reduce((sum, w) => sum + w, 0);
   for (const e of innerEdges(topo, opts.tileOf ?? mesh.faces.map((_, f) => f))) weights[e] += throughTile;

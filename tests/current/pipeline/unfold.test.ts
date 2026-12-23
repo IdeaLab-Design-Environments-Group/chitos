@@ -4,6 +4,7 @@ import { buildTopology, innerEdges } from "../../../src/pipeline/mesh.js";
 import { planCuts } from "../../../src/pipeline/plan-cuts.js";
 import { triangulate } from "../../../src/pipeline/triangulate.js";
 import {
+  ReliefBudgetError,
   RELIEF_MAX,
   cutAlongEdges,
   findSelfOverlap,
@@ -270,6 +271,7 @@ describe("seamedUnfold with rigid tiles", () => {
     };
     expect(throughTiles({})).toBe(1);
     expect(throughTiles({ tileOf })).toBe(0);
+    expect(() => seamedUnfold(prism, topo, plan, defects, { tileOf, deadline: Date.now() - 1 })).toThrow(ReliefBudgetError);
   });
 });
 

@@ -1,6 +1,5 @@
 import type { TileSet } from "../model/route-result.js";
-import { cutAndFold } from "../pipeline/cut-and-fold.js";
-import { PipelineError } from "../pipeline/types.js";
+import { cutAndFold, CutAndFoldError } from "../pipeline/cut-and-fold.js";
 import type { CoreModule } from "./core-module.js";
 
 type Answer = TileSet | { error: string };
@@ -21,8 +20,8 @@ export function makeTiles(core: Pick<CoreModule, "tiles" | "pattern">, input: st
   try {
     cut = cutAndFold(surface.faces);
   } catch (err) {
-    if (!(err instanceof PipelineError)) throw err;
-    return JSON.stringify({ ...surface, notes: [...surface.notes, "could not cut and fold this shape, so it is unfolded the simple way"] });
+    if (!(err instanceof CutAndFoldError)) throw err;
+    return JSON.stringify({ ...surface, notes: [...surface.notes, `used the simple unfolding instead of cut and fold: ${err.message}`] });
   }
 
   const joined = core.pattern(JSON.stringify({ pattern: cut.pattern }));

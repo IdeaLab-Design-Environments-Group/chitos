@@ -1,4 +1,4 @@
-import { add, cross, dot, normalize, scale, sub, type Vec3 as Point } from "../core/vec3.js";
+import { add, cross, dot, length, normalize, scale, sub, type Vec3 as Point } from "../core/vec3.js";
 import type { PatternTile } from "../model/design.js";
 import type { Vec2, Vec3 } from "../model/route-result.js";
 import { assertGenusZero, condition, weldVertices } from "./conditioning.js";
@@ -10,7 +10,7 @@ import { placeSheet } from "./route-seams.js";
 import { labelComponents } from "./sheet-components.js";
 import { triangulate } from "./triangulate.js";
 import { PipelineError, type Sheet, type TriMesh } from "./types.js";
-import { seamedUnfold } from "./unfold.js";
+import { ReliefBudgetError, seamedUnfold } from "./unfold.js";
 
 /** mm. Points this near are the same, well above the rounding of the unfolding */
 const SAME = 1e-4;
@@ -18,6 +18,12 @@ const SAME = 1e-4;
 const THREAD = 1e-3;
 /** Share of the surface that vents may take */
 const MOST_LOST = 0.5;
+/** Share of the surface that is no gain */
+const ROUNDING = 1e-6;
+/** Plans of equal length to try where vents are needed, as each loses another part of the surface */
+const PLANS = 16;
+/** ms for the plans after the first */
+const PLANNING_TIME = 3000;
 
 type Triangle = [number, number, number];
 
@@ -35,29 +41,64 @@ interface Corner {
 
 type Ring = Corner[];
 
+/** One piece of the surface, cut and laid flat */
+interface Layout {
+  parts: { tile: number; ring: Ring }[];
+  vents: number;
+  /** Share of the piece that vents left */
+  left: number;
+  width: number;
+}
+
+interface Attempt {
+  /** Cut through tiles only where nothing else helps */
+  wholeTiles: boolean;
+  variant?: number;
+  deadline?: number;
+}
+
+/** Why a surface has no cut and fold, in words for the user */
+export class CutAndFoldError extends Error {}
+
 /**
- * Cuts a surface of flat polygons and lays it out by the stages of kirigamize, each polygon as one rigid tile.
- * Throws PipelineError if a piece of it cannot be laid flat in one sheet, or little of it would be left.
+ * Cuts a surface of flat polygons and lays it out by the stages of kirigamize.
+ * Polygons stay whole, as one rigid tile each, unless cutting through them loses less of the surface to vents.
+ * Throws CutAndFoldError if a piece cannot be laid flat in one sheet, or little of the surface would be left.
  */
 export function cutAndFold(surface: readonly PatternTile[]): { pattern: PatternTile[]; notes: string[] } {
-  const rings: Ring[] = [];
-  const kept = new Set<number>();
-  let right = 0;
-  let vents = 0;
-  for (const piece of piecesOf(trianglesOf(surface))) {
-    const { sheet, source } = layFlat(piece);
-    const parts = rigidParts(sheet, source);
-    for (const { tile } of parts) kept.add(tile);
-    rings.push(...matchCorners(parts.map((p) => p.ring)).map((ring) => ring.map(({ flat: [x, y], folded }): Corner => ({ flat: [x + right, y], folded }))));
-    right += sheet.sheetRect.widthMm;
-    vents += sheet.vents.length;
+  let layouts: Layout[];
+  try {
+    layouts = piecesOf(trianglesOf(surface)).map(layFlat);
+  } catch (err) {
+    throw err instanceof PipelineError ? new CutAndFoldError(reasonOf(err), { cause: err }) : err;
   }
-  if (rings.some(hangsByThread)) throw new PipelineError("unfold", "a cut would leave a tile hanging by a thread");
+  let right = 0;
+  const rings = layouts.flatMap(({ parts, width }) => {
+    const left = right;
+    right += width;
+    return parts.map((p) => p.ring.map(({ flat: [x, y], folded }): Corner => ({ flat: [x + left, y], folded })));
+  });
   const pattern = atRest(rings).map((ring) => ({ flat: ring.map((c) => c.flat), folded: ring.map((c) => c.folded) }));
-  if (vents === 0) return { pattern, notes: [] };
-  const lost = 1 - totalArea(pattern) / totalArea(surface);
-  if (lost > MOST_LOST) throw new PipelineError("unfold", `laying it flat would take away ${(100 * lost).toFixed(0)}% of the surface`);
-  return { pattern, notes: [ventNote(lost, lost * totalArea(surface), vents, surface.length - kept.size)] };
+
+  const lost = layouts.some((l) => l.vents > 0) ? 1 - totalArea(pattern) / totalArea(surface) : 0;
+  if (lost > MOST_LOST) throw new CutAndFoldError(`vents would remove ${percent(lost)} of the surface`);
+  const partsLeft = new Map<number, number>();
+  for (const { tile } of layouts.flatMap((l) => l.parts)) partsLeft.set(tile, (partsLeft.get(tile) ?? 0) + 1);
+  const gone = surface.length - partsLeft.size;
+  const split = [...partsLeft.values()].filter((n) => n > 1).length;
+  return {
+    pattern,
+    notes: [
+      ...(lost > 0 ? [`vents removed ${percent(lost)} of the surface${gone > 0 ? `, ${gone} of ${surface.length} tiles` : ""}`] : []),
+      ...(split > 0 ? [`cuts and vents split ${split} ${split === 1 ? "tile" : "tiles"}`] : []),
+    ],
+  };
+}
+
+function reasonOf(err: PipelineError): string {
+  if (err instanceof ReliefBudgetError) return "looking for cuts took too long";
+  if (err.stage === "conditioning" || err.stage === "mesh") return "its faces do not join into a clean solid";
+  return "no cuts and vents were found that lay it flat";
 }
 
 function trianglesOf(surface: readonly PatternTile[]): TiledMesh {
@@ -83,21 +124,63 @@ function piecesOf({ mesh, tileOf }: TiledMesh): TiledMesh[] {
   }));
 }
 
+/** Keeps tiles whole unless kirigamize, which cuts through them, saves more of the surface. */
+function layFlat(piece: TiledMesh): Layout {
+  const first = attempt(piece, { wholeTiles: true });
+  if (first instanceof ReliefBudgetError) throw first;
+  const whole = bestPlan(piece, first, { wholeTiles: true, deadline: Date.now() + PLANNING_TIME });
+  const fair = !(whole instanceof PipelineError) && whole.left >= 1 - MOST_LOST;
+  if (fair && whole.vents === 0) return whole;
+  const cutting = { wholeTiles: false, deadline: Date.now() + PLANNING_TIME };
+  const split = attempt(piece, cutting);
+  const best = better(whole, fair ? split : bestPlan(piece, split, cutting));
+  if (best instanceof PipelineError) throw best;
+  return best;
+}
+
+/** Tries other plans than the first, which is the one of kirigamize, until one needs no vents. */
+function bestPlan(piece: TiledMesh, first: Layout | PipelineError, how: Attempt & { deadline: number }): Layout | PipelineError {
+  let best = first;
+  for (let variant = 1; variant < PLANS && Date.now() < how.deadline; variant++) {
+    if (!(best instanceof PipelineError) && best.vents === 0) break;
+    best = better(best, attempt(piece, { ...how, variant }));
+  }
+  return best;
+}
+
+function better(one: Layout | PipelineError, other: Layout | PipelineError): Layout | PipelineError {
+  if (other instanceof PipelineError) return one;
+  return one instanceof PipelineError || other.left > one.left + ROUNDING ? other : one;
+}
+
+function attempt(piece: TiledMesh, how: Attempt): Layout | PipelineError {
+  try {
+    return cutPiece(piece, how);
+  } catch (err) {
+    if (err instanceof PipelineError) return err;
+    throw err;
+  }
+}
+
 /** The stages of kirigamize up to the placed sheet, with its defaults */
-function layFlat({ mesh: piece, tileOf }: TiledMesh): { sheet: Sheet; source: TiledMesh } {
+function cutPiece({ mesh: piece, tileOf }: TiledMesh, { wholeTiles, variant, deadline }: Attempt): Layout {
   const conditioned = condition(piece).mesh;
   if (conditioned.faces.length !== piece.faces.length) throw new PipelineError("conditioning", "a tile is too narrow to unfold");
-  const { mesh } = cutHandles(conditioned, tileOf);
+  const spared = wholeTiles ? tileOf : undefined;
+  const { mesh } = cutHandles(conditioned, spared);
   const topo = buildTopology(mesh);
   assertGenusZero(mesh, topo);
   const defects = angleDefects(mesh, topo);
-  const plan = planCuts(mesh, topo, defects, { lambda: 0, strategy: "dart", tileOf });
-  const sheet = placeSheet(seamedUnfold(mesh, topo, plan, defects, { tileOf }), { mesh, topo, defects });
-  return { sheet, source: { mesh, tileOf } };
+  const plan = planCuts(mesh, topo, defects, { lambda: 0, strategy: "dart", tileOf: spared, variant });
+  const sheet = placeSheet(seamedUnfold(mesh, topo, plan, defects, { tileOf: spared, deadline }), { mesh, topo, defects });
+  const parts = matchCorners(rigidParts(sheet, { mesh, tileOf }));
+  if (parts.some((p) => hangsByThread(p.ring))) throw new PipelineError("unfold", "a cut would leave a tile hanging by a thread");
+  const left = parts.reduce((sum, { ring }) => sum + area(ring.map((c) => c.flat)), 0) / meshArea(piece);
+  return { parts, vents: sheet.vents.length, left, width: sheet.sheetRect.widthMm };
 }
 
 /** Outlines of the sheet's rigid parts, each after one it hangs from */
-function rigidParts({ vertices, faces, goalPos }: Sheet, source: TiledMesh): { tile: number; ring: Ring }[] {
+function rigidParts({ vertices, faces, goalPos }: Sheet, source: TiledMesh): Layout["parts"] {
   const tileAt = tileFinder(source);
   const tiles = faces.map((face) => tileAt(face.map((v) => goalPos[v]!)));
   const across = new Map(faces.flatMap((face, f) => sidesOf(face).map(([a, b]) => [`${a} ${b}`, f] as const)));
@@ -162,10 +245,10 @@ function outlineOf(faces: readonly Triangle[]): number[] {
 }
 
 /** Keeps a corner on a straight side only where another tile has one there, and adds those that are missing */
-function matchCorners(rings: readonly Ring[]): Ring[] {
-  const turning = rings.map(withoutStraight);
-  const sides = turning.flatMap((ring) => sidesOf(ring));
-  return turning.map((ring) => sidesOf(ring).flatMap(([a, b]) => {
+function matchCorners(parts: Layout["parts"]): Layout["parts"] {
+  const turning = parts.map(({ tile, ring }) => ({ tile, ring: withoutStraight(ring) }));
+  const sides = turning.flatMap(({ ring }) => sidesOf(ring));
+  return turning.map(({ tile, ring }) => ({ tile, ring: sidesOf(ring).flatMap(([a, b]) => {
     const size = distance(a.folded, b.folded);
     const along = sides.flatMap(([c, d]) => {
       const [from, to] = [placeOn(a, b, d), placeOn(a, b, c)];
@@ -173,7 +256,7 @@ function matchCorners(rings: readonly Ring[]): Ring[] {
     }).filter((t) => t > SAME && t < size - SAME).sort((s, t) => s - t);
     const places = along.filter((t, i) => i === 0 || t - along[i - 1]! > SAME);
     return [a, ...places.map((t): Corner => ({ flat: between(a.flat, b.flat, t / size), folded: between(a.folded, b.folded, t / size) }))];
-  }));
+  }) }));
 }
 
 /** Whether a corner nearly touches a side of its own tile that it is not on */
@@ -222,12 +305,13 @@ function atRest(rings: readonly Ring[]): Ring[] {
   }));
 }
 
-function ventNote(share: number, lost: number, vents: number, gone: number): string {
-  const says = `cut ${lost.toFixed(0)} mm² (${(100 * share).toFixed(1)}%) out at ${vents} inward ${vents === 1 ? "corner" : "corners"} so that the surface lies flat`;
-  return gone === 0 ? says : `${says}, ${gone} ${gone === 1 ? "tile is" : "tiles are"} gone`;
-}
+const percent = (share: number): string => `${(100 * share).toFixed(share < 0.1 ? 1 : 0)}%`;
 
 const area = (ring: readonly Vec2[]): number => sidesOf(ring).reduce((sum, [a, b]) => sum + a[0] * b[1] - b[0] * a[1], 0) / 2;
+
+function meshArea({ vertices, faces }: TriMesh): number {
+  return faces.reduce((sum, [a, b, c]) => sum + length(cross(sub(vertices[b]!, vertices[a]!), sub(vertices[c]!, vertices[a]!))) / 2, 0);
+}
 
 const totalArea = (tiles: readonly PatternTile[]): number => tiles.reduce((sum, t) => sum + area(t.flat), 0);
 

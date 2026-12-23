@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { PatternTile } from "../../../src/model/design.js";
 import { area, convexOverlap } from "../../../src/model/polygon.js";
 import type { Vec2, Vec3 } from "../../../src/model/route-result.js";
-import { cutAndFold } from "../../../src/pipeline/cut-and-fold.js";
+import { cutAndFold, CutAndFoldError } from "../../../src/pipeline/cut-and-fold.js";
 import { kirigamize } from "../../../src/pipeline/kirigamize.js";
 import { triangulate } from "../../../src/pipeline/triangulate.js";
-import { PipelineError, type TriMesh } from "../../../src/pipeline/types.js";
+import type { TriMesh } from "../../../src/pipeline/types.js";
 import { SURFACES } from "../fixtures/folded-tiles.js";
 
 const apart = (p: readonly number[], q: readonly number[]): number => Math.hypot(...p.map((v, k) => v - q[k]!));
@@ -126,9 +126,7 @@ describe("cutAndFold", () => {
     expect(sheetCount(pattern)).toBe(1);
     const lost = totalArea(surface) - totalArea(pattern);
     expect(lost).toBeGreaterThan(1);
-    expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain(`${((100 * lost) / totalArea(surface)).toFixed(1)}%`);
-    expect(notes[0]).not.toContain("gone");
+    expect(notes[0]).toBe(`vents removed ${((100 * lost) / totalArea(surface)).toFixed(1)}% of the surface`);
   });
 
   it("lays separate pieces side by side", () => {
@@ -169,23 +167,58 @@ describe("cutAndFold", () => {
     }));
   });
 
-  it("says how many tiles a vent took away whole", () => {
-    const { pattern, notes } = cutAndFold(SURFACES["box-on-box"]!);
+  it("says how many tiles the vents took away whole", () => {
+    const { pattern, notes } = cutAndFold(SURFACES["t-prism"]!);
     expectSound(pattern);
-    expect(SURFACES["box-on-box"]).toHaveLength(12);
-    expect(pattern).toHaveLength(7);
-    expect(notes[0]).toMatch(/at 1 inward corner .*, 5 tiles are gone$/);
+    expect(pattern).toHaveLength(8);
+    expect(notes).toEqual(["vents removed 11% of the surface, 2 of 10 tiles"]);
   });
 
-  it("gives up when most of the surface would be lost", () => {
-    expect(() => cutAndFold(SURFACES["water-tower-12"]!)).toThrow(/90% of the surface/);
+  it.each(["l-prism", "box-on-box", "saddle-roof"])("loses no more of the %s than kirigamize", (name) => {
+    const { pattern } = cutAndFold(SURFACES[name]!);
+    expectSound(pattern);
+    const mesh = trianglesOf(SURFACES[name]!);
+    const { sheet } = kirigamize(mesh, { verify: false });
+    const kiri = sheet.faces.reduce((sum, face) => sum + area(face.map((v): Vec2 => [sheet.vertices[v]!.x, sheet.vertices[v]!.y])), 0);
+    expect(totalArea(pattern)).toBeGreaterThan(kiri - 1e-3);
   });
 
-  it("gives up when a vent leaves a tile hanging by a thread", () => {
-    expect(() => cutAndFold(SURFACES.thread!)).toThrow(/thread/);
+  it("loses the same whatever the rounding, though many cuts of the L are equally long", () => {
+    for (const nudge of [1e-9, -2e-9, 3e-9]) {
+      const nudged = SURFACES["l-prism"]!.map(({ flat, folded }): PatternTile => ({
+        flat, folded: folded.map(([x, y, z]): Vec3 => [x + nudge * Math.sin(x + 2 * y), y + nudge * Math.sin(y + 3 * z), z + nudge * Math.sin(z + x)]),
+      }));
+      expect(cutAndFold(nudged).notes).toEqual(["vents removed 9.5% of the surface"]);
+    }
   });
 
-  it("throws a PipelineError where the stages find no way", () => {
-    expect(() => cutAndFold(SURFACES["water-tower"]!)).toThrow(PipelineError);
+  it("leaves no tile hanging by a thread", () => {
+    expectSound(cutAndFold(SURFACES.thread!).pattern);
+  });
+
+  it.each(["t-prism", "plus-prism"])("tries other cuts of the %s where the first ones leave no room for vents", (name) => {
+    const { pattern } = cutAndFold(SURFACES[name]!);
+    expectSound(pattern);
+    expect(totalArea(pattern) / totalArea(SURFACES[name]!)).toBeGreaterThan(0.8);
+  });
+
+  it("splits tiles only where that saves surface, and says so", () => {
+    expect(cutAndFold(SURFACES["l-prism"]!).pattern).toHaveLength(8);
+    const { pattern, notes } = cutAndFold(SURFACES["box-on-box"]!);
+    expect(pattern.length).toBeGreaterThan(12);
+    expect(notes).toEqual(["vents removed 7.1% of the surface", "cuts and vents split 2 tiles"]);
+  });
+
+  it.each([
+    ["water-tower-12", "vents would remove 90% of the surface"],
+    ["no-cuts", "no cuts and vents were found that lay it flat"],
+  ])("gives up on %s in plain words", (name, reason) => {
+    expect(() => cutAndFold(SURFACES[name]!)).toThrow(new CutAndFoldError(reason));
+  });
+
+  it("gives up on faces that do not join into a solid", () => {
+    const flat: Vec2[] = [[0, 0], [10, 0], [0, 10]];
+    const fins = [[0, 1, 0], [0, 0, 1], [0, -1, 0]].map(([, y, z]): PatternTile => ({ flat, folded: flat.map(([x, d]): Vec3 => [x, d * y!, d * z!]) }));
+    expect(() => cutAndFold(fins)).toThrow(new CutAndFoldError("its faces do not join into a clean solid"));
   });
 });

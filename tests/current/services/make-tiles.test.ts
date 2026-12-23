@@ -39,11 +39,11 @@ describe("makeTiles", () => {
   });
 
   it("keeps the core's own unfolding where the cut and fold finds none", () => {
-    const router = core(SURFACES["water-tower"]!, ["laid out as 3 sheets"]);
+    const router = core(SURFACES["no-cuts"]!, ["laid out as 3 sheets"]);
     const tiles = made(router);
-    expect(tiles.faces).toEqual(SURFACES["water-tower"]);
+    expect(tiles.faces).toEqual(SURFACES["no-cuts"]);
     expect(router.pattern).not.toHaveBeenCalled();
-    expect(tiles.notes).toEqual(["laid out as 3 sheets", "could not cut and fold this shape, so it is unfolded the simple way"]);
+    expect(tiles.notes).toEqual(["laid out as 3 sheets", "used the simple unfolding instead of cut and fold: no cuts and vents were found that lay it flat"]);
   });
 
   it("joins a stored pattern as it is", () => {

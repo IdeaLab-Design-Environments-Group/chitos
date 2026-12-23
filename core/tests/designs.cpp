@@ -61,13 +61,15 @@ const solution& solved(const std::string& name)
 {
     static const std::map<std::string, solution> all = [] {
         std::map<std::string, std::future<solution>> running;
-        for (const char* design : {"tetra", "cube", "three_net", "tetra_five_pin"})
-            running[design] = std::async(std::launch::async, [design = std::string{design}] {
-                if (design != "tetra_five_pin") return solve(design_board(design));
-                nlohmann::json j = design_json("tetra");
-                j["jointPins"] = {5, 5, 5, 5, 5, 5};
-                return solve(build_board(parse_design(j), fab_library()));
-            });
+        const std::map<std::string, nlohmann::json> tetra_pins{{"tetra_four_pin_hinge", {nullptr, nullptr, nullptr, 4}},
+                                                               {"tetra_five_pin", {5, 5, 5, 5, 5, 5}}};
+        for (const char* design : {"tetra", "cube", "three_net"})
+            running[design] = std::async(std::launch::async, [design = std::string{design}] { return solve(design_board(design)); });
+        for (const auto& [name, pins] : tetra_pins) {
+            nlohmann::json j = design_json("tetra");
+            j["jointPins"] = pins;
+            running[name] = std::async(std::launch::async, [j] { return solve(build_board(parse_design(j), fab_library())); });
+        }
         std::map<std::string, solution> out;
         for (auto& [design, result] : running) out.emplace(design, result.get());
         return out;

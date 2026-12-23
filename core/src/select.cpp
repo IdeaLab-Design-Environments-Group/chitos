@@ -1,12 +1,12 @@
 #include "chitos/select.hpp"
 
-#include "chitos/overlap.hpp"
 #include "chitos/placement.hpp"
 #include "chitos/pogo.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -29,31 +29,6 @@ std::map<int, int> pogo_of_node(const board& b)
         out[b.pogo_pad_nodes[i]] = static_cast<int>(i);
     }
     return out;
-}
-
-bool holes_clash(const cable_candidate& x, const cable_candidate& y, double min_gap)
-{
-    for (const vec2& h : x.holes)
-        for (const vec2& k : y.holes)
-            if ((h - k).norm() < min_gap) return true;
-    return false;
-}
-
-bool strips_clash(const cable_candidate& x, const cable_candidate& y, double cable)
-{
-    for (const cable_segment& s : x.segments)
-        for (const cable_segment& t : y.segments)
-            if (s.side == t.side && same_strip(s.a, s.b, t.a, t.b, cable)) return true;
-    return false;
-}
-
-int crossings(const cable_candidate& x, const cable_candidate& y)
-{
-    int n = 0;
-    for (const cable_segment& s : x.segments)
-        for (const cable_segment& t : y.segments)
-            if (s.side == t.side && segments_cross(s.a, s.b, t.a, t.b)) ++n;
-    return n;
 }
 
 // Whether a cable gets in the way of housing c: a hole or an underside piece in it, or a piece over one of its tails
@@ -484,25 +459,18 @@ private:
         }
     }
 
-    // Pairwise rules: clashes forbid a pair, crossings price it.
     void add_clashes()
     {
         const params& p = b_.params;
         const int cables = static_cast<int>(offered_.size());
         std::vector<std::pair<int, int>> clashes;           // cable pairs never chosen together
         std::vector<std::pair<int, int>> housing_clashes;   // (cable, connector)
-        // per two groups of cables sharing their ends: per cable of the first, those of the second it crosses, how often
-        std::map<std::pair<int, int>, std::map<int, row>> crossed;
         for (int i = 0; i < cables; ++i) {
             const cable_candidate& ci = offered_[i].cable;
             for (int j = i + 1; j < cables; ++j) {
                 const cable_candidate& cj = offered_[j].cable;
                 if (ci.face != cj.face) continue;
-                const bool same_net = offered_[i].net == offered_[j].net;
-                if (holes_clash(ci, cj, p.wire_pitch()) || (!same_net && strips_clash(ci, cj, p.cableDiameter)))
-                    clashes.push_back({i, j});
-                else if (!same_net)
-                    if (const int k = crossings(ci, cj); k > 0) crossed[{ends_[i], ends_[j]}][i].push_back({x_[j], k});
+                if (cables_clash(ci, cj, p)) clashes.push_back({i, j});
             }
             for (int c = 0; c < static_cast<int>(b_.connectors.size()); ++c)
                 if (b_.connector_blocker[c] < 0 && fouls_housing(b_, ci, b_.connectors[c], p)) housing_clashes.push_back({i, c});
@@ -514,41 +482,12 @@ private:
             m_.add_row(std::move(r), -unlimited, 1);
         }
         for (const auto& [i, c] : housing_clashes) m_.add_row({{x_[i], 1}, {y_[c], 1}}, -unlimited, 1);
-
-        // at most one cable of each group is chosen, so one variable counts the crossings of two groups
-        for (const auto& [groups, by_cable] : crossed) {
-            const int w = m_.add_var(p.wCross, 0, unlimited, false);
-            std::set<int> first;
-            std::set<int> second;
-            std::size_t pairs = 0;
-            double least = unlimited;
-            for (const auto& [i, others] : by_cable) {
-                double most = 0;
-                for (const auto& [x, k] : others) {
-                    most = std::max(most, k);
-                    least = std::min(least, k);
-                    second.insert(x);
-                }
-                first.insert(x_[i]);
-                pairs += others.size();
-                row r = others;
-                r.push_back({x_[i], most});
-                r.push_back({w, -1});
-                m_.add_row(std::move(r), -unlimited, most);
-            }
-            if (first.size() < 2 || pairs < first.size() * second.size()) continue;
-            // every cable of one crosses every cable of the other, which a single row says more tightly
-            row all{{w, -1}};
-            for (const std::set<int>& group : {first, second})
-                for (const int x : group) all.push_back({x, least});
-            m_.add_row(std::move(all), -unlimited, least);
-        }
     }
 };
 
 }  // namespace
 
-std::vector<offered_cable> offer_cables(const board& b)
+std::vector<offered_cable> offer_cables(const board& b, const std::vector<cable_candidate>& chosen)
 {
     const params& p = b.params;
     const std::map<int, int> pogo_at = pogo_of_node(b);
@@ -560,8 +499,12 @@ std::vector<offered_cable> offer_cables(const board& b)
         std::vector<vec2> slots = hole_slots(fs, points, p);
         for (const vec2& s : pin_approach_slots(fs, b, p)) slots.push_back(s);
         // a second graph whose underside skips every housing, so some cables survive whichever are chosen
-        const std::array<cable_graph, 2> graphs{build_cable_graph(fs, slots, points, p),
-                                                build_cable_graph(clear_of_housings(b, fs), slots, points, p)};
+        std::array<cable_graph, 2> graphs{build_cable_graph(fs, slots, points, p),
+                                          build_cable_graph(clear_of_housings(b, fs), slots, points, p)};
+        std::vector<cable_candidate> here;
+        std::copy_if(chosen.begin(), chosen.end(), std::back_inserter(here), [&](const cable_candidate& c) { return c.face == f.id; });
+        if (!here.empty())
+            for (cable_graph& g : graphs) keep_off(g, here, p);
         const auto fouls = [&](const cable_candidate& c, int connector) {
             return connector >= 0 && fouls_housing(b, c, b.connectors[connector], p);
         };
@@ -595,6 +538,7 @@ selection select_cables(const board& b, const std::vector<offered_cable>& offere
     milp_options mo;
     mo.time_limit = o.time_limit;
     mo.rel_gap = b.params.milpGap;
+    if (o.settle) mo.good_enough = [&](const milp_result& r) { return !model.read(r).skipped.empty(); };
     if (o.on_better) mo.on_better = [&](const milp_result& r) { o.on_better(model.read(r)); };
     return model.read(solve_milp(model.model(), mo));
 }

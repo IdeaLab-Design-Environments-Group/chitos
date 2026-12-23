@@ -8,15 +8,41 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
+#include <tuple>
+#include <utility>
 
 namespace chitos {
 
 namespace {
 
+constexpr int offer_turns = 4;  // times more cables are offered while pins are left out
+
 bool found(const selection& s) { return s.status == milp_status::optimal || s.status == milp_status::feasible; }
+
+// The one that leaves fewer pins out, then the cheaper one.
+selection better_of(selection a, selection b)
+{
+    if (!found(b)) return a;
+    return std::pair{b.skipped.size(), b.objective} <= std::pair{a.skipped.size(), a.objective} ? b : a;
+}
+
+// Adds the cables that are not among those offered. Returns whether there were any.
+bool add_new(std::vector<offered_cable>& offered, std::vector<offered_cable> more)
+{
+    std::map<std::tuple<int, int, int>, std::vector<std::vector<vec2>>> known;  // hole lists by net and ends
+    const auto ends = [](const offered_cable& o) { return std::tuple{o.net, o.cable.from, o.cable.to}; };
+    for (const offered_cable& o : offered) known[ends(o)].push_back(o.cable.holes);
+    std::erase_if(more, [&](const offered_cable& o) {
+        const auto& same = known[ends(o)];
+        return std::find(same.begin(), same.end(), o.cable.holes) != same.end();
+    });
+    std::move(more.begin(), more.end(), std::back_inserter(offered));
+    return !more.empty();
+}
 
 class stopwatch {
 public:
@@ -89,17 +115,26 @@ verification check_routes(const board& b, const std::vector<net_route>& routes)
 solution solve(const board& b, const std::function<void(const solution&)>& on_better)
 {
     const stopwatch clock;
-    const std::vector<offered_cable> offered = offer_cables(b);
+    std::vector<offered_cable> offered = offer_cables(b);
     const reach_report reach = check_reach(b, offered);
     select_options o;
     o.lost = reach.lost;
-    o.time_limit = b.params.milpTimeLimit;
     if (on_better)
         o.on_better = [&](const selection& sel) {
             const solution s = routed(b, sel, clock);
             if (s.check.ok) on_better(s);
         };
-    const selection sel = select_cables(b, offered, o);
+    const auto select = [&](bool settle) {
+        o.settle = settle;
+        o.time_limit = b.params.milpTimeLimit - clock.seconds();
+        return select_cables(b, offered, o);
+    };
+    selection sel = select(true);
+    for (int turn = 0; turn < offer_turns && !sel.skipped.empty(); ++turn) {
+        if (!add_new(offered, offer_cables(b, sel.cables))) break;
+        sel = better_of(std::move(sel), select(true));
+    }
+    if (!sel.skipped.empty()) sel = better_of(std::move(sel), select(false));
 
     solution s = routed(b, sel, clock);
     std::vector<std::string> why = reach.messages;

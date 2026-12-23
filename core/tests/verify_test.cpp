@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <string>
 #include <vector>
 
 #include "chitos/verify.hpp"
@@ -246,39 +249,54 @@ TEST(Verify, CableBendingAtAPogoPinMustCrossOnIt)
     EXPECT_TRUE(crossed.ok) << (crossed.messages.empty() ? "" : crossed.messages[0]);
 }
 
-// Two nets reaching neighbouring pins of one housing from opposite sides pass each other at the
-// pins. Allowed there, as the router allows it; the same cables ending at plain holes clash.
-TEST(Verify, CablesMayPassAtNeighbouringPogoPins)
+// Cables a and b on one side of a tile, first as two nets, then as one.
+bool side_by_side_ok(const std::array<chitos::vec2, 2>& a, const std::array<chitos::vec2, 2>& b,
+                     chitos::node_kind end = chitos::node_kind::pad)
 {
-    const chitos::params p;
-    const auto build = [&](chitos::node_kind end) {
-        fx::problem pr;
-        auto& g = pr.g;
-        const auto at = [&](double x, double y, chitos::node_kind kind) {
-            const int v = fx::add_node(g);
-            g.nodes[v].pos = {x, y};
-            g.nodes[v].kind = kind;
-            g.nodes[v].side = chitos::layer_side::bottom;
-            return v;
-        };
-        // from a real solve: pins 2.54 apart, cables arriving from opposite sides
-        const int pin_a = at(41.88, 25.38, end);
-        const int pin_b = at(43.15, 23.18, end);
-        const int far_a = at(46.02, 12.39, chitos::node_kind::hole);
-        const int far_b = at(39.47, 29.88, chitos::node_kind::hole);
-        const int run_a = fx::add_edge(g, far_a, pin_a, chitos::edge_kind::run, 13.6);
-        const int run_b = fx::add_edge(g, far_b, pin_b, chitos::edge_kind::run, 7.6);
-        for (auto& e : g.edges) e.side = chitos::layer_side::bottom;
-        pr.terminals = {{"PWR", {}}, {"GND", {}}};
-        return std::pair{pr, std::vector<std::vector<int>>{{run_a}, {run_b}}};
+    fx::problem pr;
+    auto& g = pr.g;
+    std::vector<int> ids;
+    for (const auto& pos : {a[0], a[1], b[0], b[1]}) {
+        ids.push_back(fx::add_node(g));
+        g.nodes.back().pos = pos;
+        g.nodes.back().kind = end;
+        g.nodes.back().side = chitos::layer_side::top;
+    }
+    const int ea = fx::add_edge(g, ids[0], ids[1], chitos::edge_kind::run, 1);
+    const int eb = fx::add_edge(g, ids[2], ids[3], chitos::edge_kind::run, 1);
+    for (auto& e : g.edges) e.side = chitos::layer_side::top;
+    const auto clear = [&](const std::vector<chitos::terminal_set>& nets, const std::vector<chitos::net_route>& routes) {
+        const auto v = chitos::verify(g, nets, routes, close_tol);
+        return std::none_of(v.messages.begin(), v.messages.end(),
+                            [](const std::string& m) { return m.find("cross or touch") != std::string::npos; });
     };
-    const auto [pins, pin_routes] = build(chitos::node_kind::pogo_end);
-    auto v = chitos::verify(pins.g, pins.terminals, all_edges_per_net(pins, pin_routes), close_tol, p);
-    for (const auto& m : v.messages) EXPECT_EQ(m.find("same place"), std::string::npos) << m;
-    const auto [holes, hole_routes] = build(chitos::node_kind::hole);
-    v = chitos::verify(holes.g, holes.terminals, all_edges_per_net(holes, hole_routes), close_tol, p);
-    ASSERT_FALSE(v.messages.empty());
-    EXPECT_NE(v.messages[0].find("same place"), std::string::npos) << v.messages[0];
+    const bool two = clear({{"PWR", {ids[0], ids[1]}}, {"GND", {ids[2], ids[3]}}}, {{"PWR", {ea}}, {"GND", {eb}}});
+    EXPECT_EQ(two, clear({{"PWR", ids}}, {{"PWR", {ea, eb}}}));
+    return two;
+}
+
+TEST(Verify, CablesCrossingOnOneSideAreRejected)
+{
+    EXPECT_FALSE(side_by_side_ok({{{0, 0}, {20, 0}}}, {{{10, -10}, {10, 10}}}));
+}
+
+TEST(Verify, CablesCloserThanOneCableAreRejected)
+{
+    EXPECT_FALSE(side_by_side_ok({{{0, 0}, {20, 0}}}, {{{10, 1.4}, {10, 10}}}));
+    EXPECT_TRUE(side_by_side_ok({{{0, 0}, {20, 0}}}, {{{10, 1.6}, {10, 10}}}));
+}
+
+// Pins 2.54 apart, cables arriving from opposite sides.
+TEST(Verify, CablesPassingAtNeighbouringPogoPinsAreRejected)
+{
+    EXPECT_FALSE(side_by_side_ok({{{46.02, 12.39}, {41.88, 25.38}}}, {{{39.47, 29.88}, {43.15, 23.18}}},
+                                 chitos::node_kind::pogo_end));
+}
+
+TEST(Verify, CablesMayMeetAtAPadButNotLieOnEachOther)
+{
+    EXPECT_TRUE(side_by_side_ok({{{0, 0}, {20, 0}}}, {{{0, 0}, {15, 15}}}));
+    EXPECT_FALSE(side_by_side_ok({{{0, 0}, {20, 0}}}, {{{0, 0}, {20, 2}}}));
 }
 
 }  // namespace

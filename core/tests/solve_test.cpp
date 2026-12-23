@@ -19,7 +19,7 @@ using nlohmann::json;
 
 chitos::board built(const json& j) { return chitos::build_board(chitos::parse_design(j), chitos::testing::fab_library()); }
 
-const char* const designs[] = {"tetra", "tetra_five_pin", "cube", "three_net"};
+const char* const designs[] = {"tetra", "tetra_four_pin_hinge", "tetra_five_pin", "cube", "three_net"};
 
 class SolvedDesign : public ::testing::TestWithParam<const char*> {
 protected:

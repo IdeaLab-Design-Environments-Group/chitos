@@ -92,7 +92,21 @@ TEST(CableCandidates, CheapestComesFirst)
     const auto cost = [&](const chitos::cable_candidate& c) {
         return p.wLen * c.length + p.wHole * static_cast<double>(c.holes.size());
     };
-    for (std::size_t i = 1; i < cands.size(); ++i) EXPECT_LE(cost(cands[i - 1]), cost(cands[i]) + 1e-9);
+    ASSERT_EQ(static_cast<int>(cands.size()), p.cableCandidates);
+    for (const auto& c : cands) EXPECT_LE(cost(cands.front()), cost(c) + 1e-9);
+}
+
+TEST(CableCandidates, KeepClearOfCablesInTheWay)
+{
+    const auto& b = default_board();
+    const chitos::params& p = b.params;
+    const chitos::face_sides fs = chitos::face_free_space(b, 1);
+    const auto points = net_points(b, 1, 1);
+    auto g = chitos::build_cable_graph(fs, chitos::hole_slots(fs, points, p), points, p);
+    const auto first = chitos::cable_candidates(g, 1, 0, 1, p).front();
+    ASSERT_TRUE(chitos::cables_clash(first, first, p));
+    chitos::keep_off(g, {first}, p);
+    EXPECT_FALSE(chitos::cables_clash(chitos::cable_candidates(g, 1, 0, 1, p).front(), first, p));
 }
 
 // The drill leaves holeWeb of tile between any two holes, those of one cable included.

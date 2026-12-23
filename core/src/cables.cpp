@@ -2,6 +2,7 @@
 
 #include "chitos/funnel.hpp"
 #include "chitos/homotopy.hpp"
+#include "chitos/overlap.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,6 +25,9 @@ constexpr double pass_step = 0.25;  // mm between tried pass-through positions
 constexpr int pass_shifts = 2;  // pass-through positions tried per piece end
 constexpr double ring_reach = 3.0;  // mm a pad ring slot may move out to clear its pad
 constexpr int pad_ring_slots = 8;  // hole slots tried around each top pad
+constexpr double arc_wear = 0.25;  // of its cost, added to an arc per cable that took it
+constexpr double clash_toll = 20;  // mm-equivalent price of passing where another cable lies
+constexpr int search_turns = 4;  // searches per cable wanted between two points
 
 polygon box_polygon(const vec2& centre, const vec2& axis, double lo_x, double hi_x, double half_y)
 {
@@ -109,12 +113,38 @@ bool holes_spaced(const std::vector<vec2>& holes, const params& p)
 struct path_result {
     std::vector<int> nodes;
     std::vector<int> arcs;  // arc index within out[node]
-    double cost{};
 };
 
 double arc_cost(const cable_graph::arc& a, bool into_hole, const params& p)
 {
-    return p.wLen * a.length + p.wHole * (static_cast<double>(a.pass_holes.size()) + (into_hole ? 1 : 0));
+    return p.wLen * a.length + p.wHole * (static_cast<double>(a.pass_holes.size()) + (into_hole ? 1 : 0)) + a.toll;
+}
+
+// Whether the arc is the step through a hole slot, from its arrival to its departure node.
+bool goes_through(const cable_graph& g, int from, const cable_graph::arc& a) { return g.is_hole[from] != 0 && g.is_hole[a.to] == 0; }
+
+// Adds the arc's straight pieces and holes to a cable that has come to node `from`.
+void lay(cable_candidate& c, const cable_graph& g, int from, const cable_graph::arc& a)
+{
+    vec2 at = g.pos[from];
+    layer_side s = a.side;
+    for (const vec2& h : a.pass_holes) {
+        c.segments.push_back({at, h, s});
+        c.holes.push_back(h);
+        at = h;
+        s = other(s);
+    }
+    c.segments.push_back({at, g.pos[a.to], s});
+    c.length += a.length;
+    if (g.is_hole[a.to] != 0) c.holes.push_back(g.pos[a.to]);
+}
+
+bool touches_itself(const cable_candidate& c, const params& p)
+{
+    for (std::size_t i = 0; i < c.segments.size(); ++i)
+        for (std::size_t j = i + 2; j < c.segments.size(); j += 2)
+            if (cables_clash(c.segments[i].a, c.segments[i].b, c.segments[j].a, c.segments[j].b, p.cableDiameter)) return true;
+    return false;
 }
 
 using queue_item = std::pair<double, int>;
@@ -141,10 +171,15 @@ std::vector<double> costs_to(const cable_graph& g, int t, const params& p)
     return cost;
 }
 
-// The cheapest path past the banned nodes that does not start with a banned arc. to_goal holds costs_to(t), so the
-// search hardly leaves the path it is after.
-path_result shortest(const cable_graph& g, int s, int t, const std::vector<char>& banned_node,
-                     const std::set<int>& banned_first, const std::vector<double>& to_goal, const params& p)
+// What the arcs and holes that earlier cables took cost on top, so that the next cable differs.
+struct wear {
+    std::vector<std::vector<std::pair<int, double>>> arcs;  // per node, by index in its out
+    std::vector<double> holes;                              // per node
+};
+
+// The cheapest path with wear. to_goal holds costs_to(t), so the search hardly leaves the path it is after.
+path_result shortest(const cable_graph& g, int s, int t, const wear& worn, const std::vector<double>& to_goal,
+                     const params& p)
 {
     const std::size_t n = g.pos.size();
     std::vector<double> dist(n, std::numeric_limits<double>::infinity());
@@ -161,8 +196,9 @@ path_result shortest(const cable_graph& g, int s, int t, const std::vector<char>
         if (v == t) break;
         for (int i = 0; i < static_cast<int>(g.out[v].size()); ++i) {
             const cable_graph::arc& a = g.out[v][i];
-            if (banned_node[a.to] || done[a.to] || !std::isfinite(to_goal[a.to]) || (v == s && banned_first.count(i))) continue;
-            const double nd = dist[v] + arc_cost(a, g.is_hole[a.to] != 0, p);
+            if (done[a.to] || !std::isfinite(to_goal[a.to])) continue;
+            double nd = dist[v] + arc_cost(a, g.is_hole[a.to] != 0, p) + worn.holes[a.to];
+            for (const auto& [arc, extra] : worn.arcs[v]) nd += arc == i ? extra : 0;
             if (nd < dist[a.to]) {
                 dist[a.to] = nd;
                 via[a.to] = {v, i};
@@ -172,7 +208,6 @@ path_result shortest(const cable_graph& g, int s, int t, const std::vector<char>
     }
     path_result r;
     if (!std::isfinite(dist[t])) return r;
-    r.cost = dist[t];
     for (int v = t; v != s; v = via[v].first) {
         r.nodes.push_back(v);
         r.arcs.push_back(via[v].second);
@@ -181,59 +216,6 @@ path_result shortest(const cable_graph& g, int s, int t, const std::vector<char>
     std::reverse(r.nodes.begin(), r.nodes.end());
     std::reverse(r.arcs.begin(), r.arcs.end());
     return r;
-}
-
-double path_cost(const cable_graph& g, const std::vector<int>& nodes, const std::vector<int>& arcs, std::size_t upto,
-                 const params& p)
-{
-    double c = 0;
-    for (std::size_t i = 0; i < upto; ++i) {
-        const cable_graph::arc& a = g.out[nodes[i]][arcs[i]];
-        c += arc_cost(a, g.is_hole[a.to] != 0, p);
-    }
-    return c;
-}
-
-// Yen's k shortest simple paths.
-std::vector<path_result> k_shortest(const cable_graph& g, int s, int t, int k, const params& p)
-{
-    const int n = static_cast<int>(g.pos.size());
-    std::vector<path_result> found;
-    std::vector<path_result> pending;
-    const std::vector<double> to_goal = costs_to(g, t, p);
-    path_result first = shortest(g, s, t, std::vector<char>(n, 0), {}, to_goal, p);
-    if (first.nodes.empty()) return found;
-    found.push_back(first);
-    while (static_cast<int>(found.size()) < k) {
-        const path_result& last = found.back();
-        for (std::size_t i = 0; i + 1 < last.nodes.size(); ++i) {
-            const int spur = last.nodes[i];
-            std::set<int> banned_first;
-            for (const path_result& f : found)
-                if (f.nodes.size() > i && std::equal(f.nodes.begin(), f.nodes.begin() + static_cast<long>(i) + 1,
-                                                     last.nodes.begin()))
-                    banned_first.insert(f.arcs[i]);
-            std::vector<char> banned_node(n, 0);
-            for (std::size_t j = 0; j < i; ++j) banned_node[last.nodes[j]] = 1;
-            const path_result tail = shortest(g, spur, t, banned_node, banned_first, to_goal, p);
-            if (tail.nodes.empty()) continue;
-            path_result total;
-            total.nodes.assign(last.nodes.begin(), last.nodes.begin() + static_cast<long>(i));
-            total.arcs.assign(last.arcs.begin(), last.arcs.begin() + static_cast<long>(i));
-            total.nodes.insert(total.nodes.end(), tail.nodes.begin(), tail.nodes.end());
-            total.arcs.insert(total.arcs.end(), tail.arcs.begin(), tail.arcs.end());
-            total.cost = path_cost(g, total.nodes, total.arcs, total.arcs.size(), p);
-            const auto same = [&](const path_result& o) { return o.nodes == total.nodes && o.arcs == total.arcs; };
-            if (std::none_of(found.begin(), found.end(), same) && std::none_of(pending.begin(), pending.end(), same))
-                pending.push_back(total);
-        }
-        if (pending.empty()) break;
-        const auto best = std::min_element(pending.begin(), pending.end(),
-                                           [](const path_result& x, const path_result& y) { return x.cost < y.cost; });
-        found.push_back(*best);
-        pending.erase(best);
-    }
-    return found;
 }
 
 }  // namespace
@@ -515,35 +497,54 @@ cable_graph build_cable_graph(const face_sides& fs, const std::vector<vec2>& slo
     return g;
 }
 
+bool cables_clash(const cable_candidate& x, const cable_candidate& y, const params& p)
+{
+    for (const vec2& h : x.holes)
+        for (const vec2& k : y.holes)
+            if ((h - k).norm() < p.wire_pitch()) return true;
+    for (const cable_segment& s : x.segments)
+        for (const cable_segment& t : y.segments)
+            if (s.side == t.side && cables_clash(s.a, s.b, t.a, t.b, p.cableDiameter)) return true;
+    return false;
+}
+
+void keep_off(cable_graph& g, const std::vector<cable_candidate>& cables, const params& p)
+{
+    for (int v = 0; v < static_cast<int>(g.out.size()); ++v)
+        for (cable_graph::arc& a : g.out[v]) {
+            if (goes_through(g, v, a)) continue;
+            cable_candidate piece;
+            lay(piece, g, v, a);
+            for (const cable_candidate& c : cables)
+                if (cables_clash(piece, c, p)) a.toll += clash_toll;
+        }
+}
+
 std::vector<cable_candidate> cable_candidates(const cable_graph& g, int face, int a, int b, const params& p)
 {
     std::vector<cable_candidate> out;
+    const std::vector<double> to_goal = costs_to(g, g.end_of[b], p);
+    wear worn{std::vector<std::vector<std::pair<int, double>>>(g.out.size()), std::vector<double>(g.out.size(), 0.0)};
     const int want = std::max(1, p.cableCandidates);
-    for (const path_result& r : k_shortest(g, g.start_of[a], g.end_of[b], 2 * want, p)) {
+    for (int turn = 0; turn < search_turns * want && static_cast<int>(out.size()) < want; ++turn) {
+        const path_result r = shortest(g, g.start_of[a], g.end_of[b], worn, to_goal, p);
+        if (r.nodes.empty()) break;
         cable_candidate c;
         c.face = face;
         c.from = g.solder_node[a];
         c.to = g.solder_node[b];
-        vec2 at = g.pos[r.nodes.front()];
         for (std::size_t i = 0; i < r.arcs.size(); ++i) {
-            const cable_graph::arc& arc = g.out[r.nodes[i]][r.arcs[i]];
-            const int to = arc.to;
-            if (g.is_hole[to] == 0 && g.is_hole[r.nodes[i]] != 0) continue;  // the through step inside a slot
-            layer_side s = arc.side;
-            for (const vec2& h : arc.pass_holes) {
-                c.segments.push_back({at, h, s});
-                c.holes.push_back(h);
-                at = h;
-                s = other(s);
-            }
-            c.segments.push_back({at, g.pos[to], s});
-            c.length += arc.length;
-            at = g.pos[to];
-            if (g.is_hole[to] != 0) c.holes.push_back(at);
+            const int from = r.nodes[i];
+            const cable_graph::arc& arc = g.out[from][r.arcs[i]];
+            if (goes_through(g, from, arc)) continue;
+            lay(c, g, from, arc);
+            const bool into_hole = g.is_hole[arc.to] != 0;
+            worn.arcs[from].push_back({r.arcs[i], arc_wear * arc_cost(arc, into_hole, p)});
+            if (into_hole) worn.holes[arc.to] += p.wHole;
         }
-        if (static_cast<int>(c.holes.size()) > p.maxCableHoles || !holes_spaced(c.holes, p)) continue;
+        if (static_cast<int>(c.holes.size()) > p.maxCableHoles || !holes_spaced(c.holes, p) || touches_itself(c, p)) continue;
+        if (std::any_of(out.begin(), out.end(), [&](const cable_candidate& o) { return o.holes == c.holes; })) continue;
         out.push_back(std::move(c));
-        if (static_cast<int>(out.size()) == want) break;
     }
     return out;
 }

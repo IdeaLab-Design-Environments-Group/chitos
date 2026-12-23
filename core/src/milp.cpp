@@ -216,7 +216,7 @@ milp_result solve_milp(const milp_model& m, const milp_options& o)
             if (best.gap <= o.rel_gap) best.status = milp_status::optimal;
             break;
         }
-    if (best.status == milp_status::optimal) return best;
+    if (best.status == milp_status::optimal || (!best.values.empty() && o.good_enough && o.good_enough(best))) return best;
     search full;
     full.time_limit = o.time_limit - clock.seconds();
     full.rel_gap = o.rel_gap;

@@ -79,6 +79,7 @@ struct cable_graph {
         double length{};
         std::vector<vec2> pass_holes;  // pass-through holes along the piece, in order
         layer_side side{layer_side::top};  // side the piece starts on
+        double toll{};                 // cost on top, for the cables it is in the way of
     };
     std::vector<vec2> pos;          // per node
     std::vector<layer_side> side;   // side a cable is on when it leaves this node (out) or arrives (in)
@@ -97,8 +98,16 @@ std::vector<vec2> pin_approach_slots(const face_sides& fs, const board& b, const
 cable_graph build_cable_graph(const face_sides& fs, const std::vector<vec2>& slots,
                               const std::vector<solder_point>& points, const params& p);
 
-// Up to params::cableCandidates cheapest cables from solder point a to b (indices into the points
-// the graph was built from), cost wLen per mm plus wHole per hole, at most params::maxCableHoles holes.
+// Whether two cables on one face cannot both be laid: they touch on one side, or their holes are too close.
+bool cables_clash(const cable_candidate& x, const cable_candidate& y, const params& p);
+
+// Puts a toll on every arc for each of these cables of its face that it clashes with, so that new cables keep clear
+// of them where they can.
+void keep_off(cable_graph& g, const std::vector<cable_candidate>& cables, const params& p);
+
+// Up to params::cableCandidates cables from solder point a to b (indices into the points the graph was built
+// from), at most params::maxCableHoles holes: the cheapest at wLen per mm plus wHole per hole, then others that
+// keep off the lines and holes of those before.
 std::vector<cable_candidate> cable_candidates(const cable_graph& g, int face, int a, int b, const params& p);
 
 }  // namespace chitos

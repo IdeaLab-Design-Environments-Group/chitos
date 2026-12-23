@@ -17,8 +17,9 @@ struct offered_cable {
     int net{};
 };
 
-// Per face and net, candidate cables between pads, and between them and the nearest pogo ends at each joint.
-std::vector<offered_cable> offer_cables(const board& b);
+// Per face and net, candidate cables between pads, and between them and the nearest pogo ends at each joint. They
+// keep clear of cables already chosen where they can.
+std::vector<offered_cable> offer_cables(const board& b, const std::vector<cable_candidate>& chosen = {});
 
 // A part's pin on a net, by the resource of its graph nodes.
 struct net_pin {
@@ -41,14 +42,15 @@ struct selection {
 struct select_options {
     std::vector<net_pin> lost;  // pins no cable can reach, left out
     double time_limit{300.0};   // s
+    bool settle{};              // stop early at a routing that leaves pins out, for a new try with more cables
     std::function<void(const selection&)> on_better;
 };
 
 // Binaries for cables, housings and pin contacts, a single-commodity flow per net from its first pin through
-// cables and closed pogo contacts, joints in use that form trees over the tiles, pad and pin cable limits, and conflicts: two nets' cables sharing a strip or
-// holes too close, any two cables sharing a hole, and a cable crossing a housing. A pin may be left out at a price
-// above any routing, so there is always an answer. Cost wLen per mm, wHole per hole,
-// wCross per crossing of two nets on one side, wConnector per housing, wPogo per contact.
+// cables and closed pogo contacts, joints in use that form trees over the tiles, pad and pin cable limits, and
+// conflicts: two cables touching on one side or with holes too close, and a cable crossing a housing. A pin may
+// be left out at a price above any routing, so there is always an answer. Cost wLen per mm, wHole per hole,
+// wConnector per housing, wPogo per contact.
 selection select_cables(const board& b, const std::vector<offered_cable>& offered, const select_options& o);
 
 // Rebuilds b's graph from the chosen cables (pads, pogo ends, holes with through edges, one edge per

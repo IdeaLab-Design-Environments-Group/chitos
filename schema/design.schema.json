@@ -81,6 +81,35 @@
       "type": "integer",
       "minimum": 1
     },
+    "pattern": {
+      "description": "The cut and folded pattern, made from mesh once and kept, so part positions stay valid. One entry per tile: its corners on the flat pattern (mm) and the same corners in the folded pose (mm). Sides that coincide in both are hinges, sides that coincide only when folded are seams, other sides are open edges. Without it the router unfolds the mesh itself.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "flat",
+          "folded"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "flat": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "$ref": "#/definitions/vec2"
+            }
+          },
+          "folded": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "$ref": "#/definitions/vec3"
+            }
+          }
+        }
+      }
+    },
     "parts": {
       "type": "array",
       "items": {

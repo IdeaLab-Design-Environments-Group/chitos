@@ -164,6 +164,7 @@ describe("footprint files", () => {
 describe("router jobs", () => {
   const core = (over: Partial<CoreModule> = {}): CoreModule => ({
     tiles: (input) => JSON.stringify({ got: JSON.parse(input) }),
+    pattern: (input) => JSON.stringify({ joined: JSON.parse(input) }),
     route: (d, f, onSolution) => {
       onSolution('{"n":1}');
       return JSON.stringify({ d: JSON.parse(d), f: JSON.parse(f) });

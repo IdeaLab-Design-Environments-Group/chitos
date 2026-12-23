@@ -53,6 +53,7 @@ const REFERENCE_ERRORS: [string, (d: Json) => void, string][] = [
   ["pad of no part", (d) => (d.pads[0].part = "D7"), 'pads[0].part "D7" is not in the design'],
   ["pad on no net", (d) => (d.pads[0].net = "VCC"), 'pads[0].net "VCC" is not in the design'],
   ["pad the part lacks", (d) => (d.pads[0].pad = "3"), 'pads[0].pad "3" is not a pad of LED_1206'],
+  ["unnamed pad", (d) => ((d.parts[0].footprint = "Header_JST_PH_1x02_P2mm_Vertical_SMD"), (d.pads[0].pad = "")), "pads[0].pad must not be empty"],
   ["pad on two nets", (d) => d.pads.push({ part: "D1", pad: "2", net: "GND" }), "pads[1] puts pad 2 of D1 on a second net"],
 ];
 

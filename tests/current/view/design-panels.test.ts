@@ -189,6 +189,13 @@ describe("PartPanel", () => {
     change(first!, "PWR");
     expect(on.setPad).toHaveBeenLastCalledWith("D1", "1", "PWR");
   });
+
+  it("leaves out pads without a name, which only hold the part down", () => {
+    const header = { ...design.parts[0]!, id: "J1", footprint: "Header_JST_PH_1x02_P2mm_Vertical_SMD" };
+    const panel = new PartPanel(spies<PartHandlers>("setPad"));
+    panel.update({ ...design, parts: [header] }, "J1", undefined);
+    expect(all(panel.element, ".part-pad-name").map((n) => n.textContent)).toEqual(["Pad 1", "Pad 2"]);
+  });
 });
 
 describe("PartList", () => {

@@ -103,11 +103,13 @@ polygon outline_of(std::vector<stroke> strokes)
         open = next == strokes.end();
         if (open) break;
         if ((next->points.front() - ring.back()).norm() >= line_join) std::reverse(next->points.begin(), next->points.end());
-        ring.insert(ring.end(), next->points.begin() + 1, next->points.end());
+        // ends a little apart are both corners
+        const bool shared = (next->points.front() - ring.back()).norm() < same;
+        ring.insert(ring.end(), next->points.begin() + (shared ? 1 : 0), next->points.end());
         strokes.erase(next);
     }
     if (open || (ring.front() - ring.back()).norm() > line_join) return all.box();
-    ring.pop_back();
+    if ((ring.front() - ring.back()).norm() < same) ring.pop_back();
     return ring.size() < 3 ? all.box() : ring;
 }
 

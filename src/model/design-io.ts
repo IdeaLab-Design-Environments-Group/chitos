@@ -92,7 +92,7 @@ function readNet(json: unknown, at: string): DesignNet {
 
 function readPad(json: unknown, at: string): DesignPad {
   const p = fields(json, at, ["part", "pad", "net"]);
-  return { part: text(p.part, `${at}.part`), pad: text(p.pad, `${at}.pad`), net: text(p.net, `${at}.net`) };
+  return { part: text(p.part, `${at}.part`), pad: filled(p.pad, `${at}.pad`), net: text(p.net, `${at}.net`) };
 }
 
 function readParams(json: unknown): Record<string, number> {

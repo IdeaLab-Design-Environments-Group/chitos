@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 #include "chitos/footprint.hpp"
@@ -47,6 +48,14 @@ TEST(Footprint, CoinCellHolderHasTabsAndCoveredPad)
     EXPECT_NEAR(*fp.cell, 10, 1e-9);
     EXPECT_TRUE(fp.pad("2").covered);
     EXPECT_FALSE(fp.pad("1").covered);
+}
+
+// Its lines meet 0.02 mm apart at the corners, where both ends count.
+TEST(Footprint, CourtyardKeepsBothEndsOfLinesThatNearlyMeet)
+{
+    double reach = 0;
+    for (const auto& c : fab_footprint("Microchip_RN4871").courtyard) reach = std::max(reach, c.x());
+    EXPECT_NEAR(reach, 5.38, 1e-9);
 }
 
 // The holder's courtyard is an octagon with two tabs, drawn as loose lines.

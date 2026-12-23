@@ -1,11 +1,11 @@
 /** The fab parts under their KiCad names: pads and courtyards in mm, y up, about the part's origin. */
 import { FAB_OUTLINES } from "./fab-outlines.generated.js";
-import { padAt, padPoints, padSize, terminals } from "./footprint.js";
+import { carriesCopper, padAt, padPoints, padSize } from "./footprint.js";
 import { componentById } from "./library.js";
 import type { Side, Vec2 } from "./route-result.js";
 
 export interface FabPad {
-  /** As in the footprint, so several pads can share one */
+  /** As in the footprint, so several pads can share one. Empty on a pad that only holds the part down. */
   name: string;
   pos: Vec2;
   size: Vec2;
@@ -57,11 +57,12 @@ export function fabFootprint(name: string): FabFootprint | undefined {
   const [x0, y0, x1, y1] = outline.courtyard;
   const courtyard: Box = { min: [x0, y0], max: [x1, y1] };
   const cell = name === COIN_CELL_HOLDER ? COIN_CELL_RADIUS : undefined;
-  const flat = terminals(component.footprint).map(([key, pad]) => {
+  const copper = Object.entries(component.footprint).filter(([, pad]) => carriesCopper(pad)).sort((a, b) => a[1].index - b[1].index);
+  const flat = copper.map(([key, pad]) => {
     const { x, y } = padAt(pad);
     const { w, h } = padSize(pad);
     return {
-      // the library numbers repeats: 1, 1_1, 1_2
+      // the library numbers repeats: 1, 1_1, 1_2, and _1 without a name
       name: key.replace(/_\d+$/, ""),
       pos: [x, y] as Vec2,
       size: [w, h] as Vec2,
@@ -123,8 +124,9 @@ export function boxAround(pads: readonly { pos: Vec2; size: Vec2 }[]): Box {
 export function wireable(name: string): Check {
   const footprint = fabFootprint(name);
   if (!footprint) return { ok: false, reason: `there is no fab part called ${name}` };
+  const wired = footprint.pads.filter((p) => p.name !== "");
   let nearest = { apart: Infinity, a: "", b: "" };
-  footprint.pads.forEach((a, i) => footprint.pads.slice(i + 1).forEach((b) => {
+  wired.forEach((a, i) => wired.slice(i + 1).forEach((b) => {
     const apart = Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1]);
     if (a.name !== b.name && apart < nearest.apart) nearest = { apart, a: a.name, b: b.name };
   }));

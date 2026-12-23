@@ -85,9 +85,9 @@ export interface PickedPad {
   net: string | null;
 }
 
-/** The pad within `reach` of a point */
+/** The pad within `reach` of a point. Pads without a name only hold the part down. */
 export function padAtPoint(components: readonly RoutedComponent[], point: Vec2, reach: number): PickedPad | null {
-  const pads = components.flatMap((c) => c.pads.map((pad) => ({ ...pad, part: c.id, axis: c.axis })));
+  const pads = components.flatMap((c) => c.pads.filter((pad) => pad.name !== "").map((pad) => ({ ...pad, part: c.id, axis: c.axis })));
   const pad = nearest(pads, (p) => outside(point, p.pos, p.axis, p.size), reach);
   return pad && { part: pad.part, pad: pad.name, net: pad.net };
 }

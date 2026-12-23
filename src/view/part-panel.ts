@@ -55,7 +55,7 @@ export class PartPanel {
   }
 
   private pads(design: Design, { id, footprint }: DesignPart): HTMLElement[] {
-    const names = [...new Set((fabFootprint(footprint)?.pads ?? []).map((p) => p.name))];
+    const names = [...new Set((fabFootprint(footprint)?.pads ?? []).map((p) => p.name).filter((name) => name !== ""))];
     names.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
     return names.map((pad) => {
       const net = design.pads.find((p) => p.part === id && p.pad === pad)?.net ?? "";

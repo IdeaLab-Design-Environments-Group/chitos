@@ -96,4 +96,11 @@ describe("picking", () => {
     expect(padAtPoint(components, [pad.pos[0] + 1.5, pad.pos[1]], 2)).toMatchObject({ part: "D1", pad: "2" });
     expect(padAtPoint(components, components[0]!.pads.find((p) => p.name === "1")!.pos, 5)).toEqual({ part: "D1", pad: "1", net: "GND" });
   });
+
+  it("passes over pads without a name, which only hold the part down", () => {
+    const [header] = placeComponents({ ...empty, parts: [{ ...led, footprint: "Header_JST_PH_1x02_P2mm_Vertical_SMD" }] });
+    const loose = header!.pads.map((p, i) => ({ ...p, name: i === 0 ? "" : p.name }));
+    expect(padAtPoint([{ ...header!, pads: loose }], loose[0]!.pos, 0)).toBeNull();
+    expect(padAtPoint([header!], loose[0]!.pos, 0)).not.toBeNull();
+  });
 });

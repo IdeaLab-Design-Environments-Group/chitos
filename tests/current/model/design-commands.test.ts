@@ -110,6 +110,10 @@ describe("nets", () => {
     expect(moved.pads.filter((p) => p.part === "D1" && p.pad === "2")).toEqual([{ part: "D1", pad: "2", net: "GND" }]);
     expect(clearPad(moved, "D1", "2").pads).toHaveLength(2);
   });
+
+  it("keeps pads without a name off every net", () => {
+    expect(() => assignPad(sample(), "D1", "", "GND")).toThrow(/without a name/);
+  });
 });
 
 describe("joint pins, size and tiles", () => {

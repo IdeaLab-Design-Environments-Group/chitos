@@ -6,6 +6,8 @@ import { fitsOnTile, placeComponents, tileAt } from "../../../src/model/placed-c
 import type { RouteResult, Tile, TileSet, Vec2 } from "../../../src/model/route-result.js";
 
 const HOLDER = "Battery-Holder_Coin-Cell_CR2032_Linx_BAT-HLD-001";
+/** Has two unnamed pads that hold it down */
+const JST = "Header_JST_PH_1x02_P2mm_Vertical_SMD";
 
 const read = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), "utf8")) as T;
 
@@ -57,6 +59,12 @@ describe("placeComponents", () => {
     const [holder] = placeComponents(designOf([{ id: "BT1", footprint: HOLDER, tile: 0, pos: [0, 0], rot: 0 }], [{ part: "BT1", pad: "1", net: "PWR" }]));
     expect(holder!.pads.filter((p) => p.name === "1").map((p) => p.net)).toEqual(["PWR", "PWR"]);
     expect(holder!.pads.find((p) => p.name === "2")!.net).toBeNull();
+  });
+
+  it("places unnamed pads on no net", () => {
+    const pads = [{ part: "J1", pad: "1", net: "PWR" }, { part: "J1", pad: "2", net: "GND" }];
+    const [header] = placeComponents(designOf([{ ...led("J1", [0, 0]), footprint: JST }], pads));
+    expect(header!.pads.map((p) => [p.name, p.net])).toEqual([["1", "PWR"], ["2", "GND"], ["", null], ["", null]]);
   });
 
   it("turns anticlockwise with y up", () => {
@@ -146,6 +154,15 @@ describe("fitsOnTile", () => {
     const header: DesignPart = { id: "J1", footprint: "PinHeader_01x02_P2.54mm_Horizontal_SMD", tile: 0, pos: [37, 20], rot: 0 };
     expect(fit(header)).toEqual({ ok: false, reason: "off the tile" });
     expect(fit({ ...header, rot: 180 })).toEqual({ ok: true });
+  });
+
+  it("counts unnamed pads that stick out of the courtyard", () => {
+    const socket = "Conn_USB_microB_Socket_WurthElektronik_629105136821";
+    const left = -fabFootprint(socket)!.courtyard.min[0];
+    // they end 0.85 mm outside it
+    const at = (x: number) => fit({ ...led("J1", [x, 20]), footprint: socket });
+    expect(at(left + 0.8)).toEqual({ ok: false, reason: "off the tile" });
+    expect(at(left + 0.9)).toEqual({ ok: true });
   });
 
   it("explains an unknown footprint", () => {

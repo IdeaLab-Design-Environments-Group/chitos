@@ -8,12 +8,12 @@ const FAB = new URL("../../../footprints/fab/", import.meta.url);
 
 type Item = ReturnType<typeof sParse>;
 
-/** Named copper pads straight from the file, y still down */
+/** Copper pads straight from the file, y still down */
 function padsInFile(name: string) {
   const items = sParse(readFileSync(new URL(`${name}.kicad_mod`, FAB), "utf8")) as Item[];
   const args = (item: Item[], key: string) => ((item.find((e) => Array.isArray(e) && e[0] === key) as Item[]) ?? []).slice(1);
   return items
-    .filter((i): i is Item[] => Array.isArray(i) && i[0] === "pad" && i[1] !== "" && i[2] !== "np_thru_hole")
+    .filter((i): i is Item[] => Array.isArray(i) && i[0] === "pad" && i[2] !== "np_thru_hole")
     .filter((i) => args(i, "layers").some((l) => String(l).endsWith(".Cu")))
     .map((i) => {
       const [x, y, turn = 0] = args(i, "at").map(Number) as [number, number, number?];
@@ -49,6 +49,12 @@ describe("fab library", () => {
         expect(pad.size[1], at).toBeCloseTo(want.size[1]!, 3);
       });
     }
+  });
+
+  it("keeps unnamed pads, which hold the part down", () => {
+    const names = (name: string) => fabFootprint(name)!.pads.map((p) => p.name);
+    expect(names("Header_JST_PH_1x02_P2mm_Vertical_SMD")).toEqual(["1", "2", "", ""]);
+    expect(names("LED_1206")).toEqual(["1", "2"]);
   });
 
   it("has up to date courtyards", () => {

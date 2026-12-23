@@ -112,6 +112,7 @@ export function removeNet(design: Design, name: string): Design {
 
 /** Puts every pad of that name on a net, off any net it was on */
 export function assignPad(design: Design, part: string, pad: string, net: string): Design {
+  if (pad === "") throw new AppError("create", "a pad without a name cannot be on a net");
   return { ...design, pads: [...clearPad(design, part, pad).pads, { part, pad, net }] };
 }
 

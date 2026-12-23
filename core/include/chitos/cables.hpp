@@ -14,6 +14,7 @@ namespace chitos {
 struct face_sides {
     int face{};
     polygon tile;
+    polygon plate;  // the tile as printed
     region top;     // tile less parts and unwired pads grown by the cable margin, open around wired pads
     region bottom;  // tile less unwired legs; candidate housings are handled as conflicts
     triangulation top_tri;
@@ -31,6 +32,9 @@ std::vector<obstacle> part_obstacles(const board& b, int face, layer_side side);
 // The same face with every candidate housing (pogo.hpp) cut from the underside, for cables that must
 // pass no housing whichever are chosen.
 face_sides clear_of_housings(const board& b, face_sides fs);
+
+// A face's tile as printed: smaller, so that folded neighbours do not meet. sideGaps in net-outlines.ts draws the same.
+polygon printed_tile(const net& net, int face);
 
 // Part pad outlines on a face, in face coordinates.
 std::vector<polygon> pad_outlines(const board& b, int face);
@@ -67,7 +71,7 @@ struct cable_candidate {
 
 // Hole slots on the bisector of each top corner the taut paths between these points bend at
 // (corridors and funnel over the top triangulation), slot k at hole radius + holeWeb + k wire pitches,
-// k < holeSlots, kept only where a hole fits: inside both sides' free space and holeEdgeClearance off the tile edge.
+// k < holeSlots, kept only where a hole fits: inside both sides' free space and holeWeb off the printed edge.
 std::vector<vec2> hole_slots(const face_sides& fs, const std::vector<solder_point>& points, const params& p);
 
 // Directed graph of straight one-side cable pieces between solder points and hole slots. A cable

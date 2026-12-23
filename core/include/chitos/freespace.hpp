@@ -34,6 +34,9 @@ polygon counter_clockwise(polygon ring);
 // The ring moved out by margin, or in if negative; empty if nothing is left.
 polygon grown(const polygon& ring, double margin);
 
+// The ring with side k (from corner k to the next) moved in by gaps[k]. A ring too thin for that gives up some gap.
+polygon inset(const polygon& ring, const std::vector<double>& gaps);
+
 // Regular polygon around a circle, so that it covers it.
 polygon circle_polygon(const vec2& centre, double radius);
 
@@ -45,6 +48,11 @@ bool contains(const region& r, const vec2& p);
 
 // Inside a counter-clockwise ring or on it.
 bool contains(const polygon& ring, const vec2& p);
+
+double segment_distance(const vec2& q, const vec2& a, const vec2& b);
+
+// Inside a counter-clockwise ring, at least clearance from its sides.
+bool well_inside(const polygon& ring, const vec2& p, double clearance);
 
 // The parts of a-b in r, as distances from a, in order; the boundary counts as inside.
 std::vector<std::pair<double, double>> free_stretches(const region& r, const vec2& a, const vec2& b);

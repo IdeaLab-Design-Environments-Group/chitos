@@ -28,7 +28,7 @@ describe("NetSummary", () => {
     view.setScene(routedScene("tetra"));
     expect(texts(by(view, "net-verdict"))).toEqual(["Verified"]);
     expect(by(view, "net-verdict")[0]!.className).toContain("is-ok");
-    expect(rows(view)).toEqual({ "PWR cable": "360 mm in 15 pieces", "GND cable": "555 mm in 15 pieces", "Holes to drill": "33", Connectors: "3", Crossings: expect.any(String) });
+    expect(rows(view)).toEqual({ "PWR cable": "360 mm in 15 pieces", "GND cable": "541 mm in 15 pieces", "Holes to drill": "37", Connectors: "3", Crossings: expect.any(String) });
     expect(by(view, "net-message")).toHaveLength(0);
   });
 

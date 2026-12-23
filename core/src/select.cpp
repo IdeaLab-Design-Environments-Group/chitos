@@ -43,6 +43,8 @@ bool fouls_housing(const board& b, const cable_candidate& x, const pogo_connecto
     for (const int q : c.pairs)
         for (const int v : {b.pogo_pin_nodes[q], b.pogo_pad_nodes[q]}) {
             const node& tail = b.graph.nodes[v];
+            if (tail.face == x.face && std::any_of(x.holes.begin(), x.holes.end(), [&](const vec2& h) { return crowds_tail(h, tail.pos, p); }))
+                return true;
             if (v == x.from || v == x.to || tail.face != x.face) continue;
             for (const cable_segment& s : x.segments)
                 if (segment_distance(tail.pos, s.a, s.b) < p.cableDiameter / 2) return true;

@@ -18,6 +18,11 @@ namespace chitos {
 
 namespace {
 
+// mm, as in net-outlines.ts and cable-geometry.ts
+constexpr double tile_gap = 0.8;
+constexpr double widest_gap = 4;
+constexpr double tile_thickness = 1.5;
+
 constexpr double beyond = 1e3;  // mm, past any tile
 constexpr double same_point = 1e-6;
 constexpr double rounding = 1e-9;  // mm
@@ -36,17 +41,10 @@ polygon box_polygon(const vec2& centre, const vec2& axis, double lo_x, double hi
             centre + axis * hi_x + across * half_y, centre + axis * lo_x + across * half_y};
 }
 
-double to_segment(const vec2& q, const vec2& a, const vec2& b)
-{
-    const vec2 d = b - a;
-    const double t = d.squaredNorm() > 0 ? std::clamp((q - a).dot(d) / d.squaredNorm(), 0.0, 1.0) : 0.0;
-    return (q - (a + t * d)).norm();
-}
-
 double edge_distance(const polygon& ring, const vec2& q)
 {
     double best = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < ring.size(); ++i) best = std::min(best, to_segment(q, ring[i], ring[(i + 1) % ring.size()]));
+    for (std::size_t i = 0; i < ring.size(); ++i) best = std::min(best, segment_distance(q, ring[i], ring[(i + 1) % ring.size()]));
     return best;
 }
 
@@ -54,8 +52,9 @@ layer_side other(layer_side s) { return s == layer_side::top ? layer_side::botto
 
 bool hole_fits(const face_sides& fs, const vec2& q, const params& p)
 {
-    return contains(fs.top, q) && contains(fs.bottom, q) && edge_distance(fs.tile, q) >= p.holeEdgeClearance &&
-           clear_of(fs.pads, q, p.hole_diameter() / 2 + p.holeWeb) && clear_of(fs.courtyards, q, p.hole_diameter() / 2);
+    const double rim = p.hole_diameter() / 2 + p.holeWeb;
+    return contains(fs.top, q) && contains(fs.bottom, q) && well_inside(fs.plate, q, rim) && clear_of(fs.pads, q, rim) &&
+           clear_of(fs.courtyards, q, p.hole_diameter() / 2);
 }
 
 // Where each side is free along the straight line between two points.
@@ -279,6 +278,20 @@ std::vector<obstacle> housing_obstacles(const board& b, int face)
     return out;
 }
 
+polygon printed_tile(const net& net, int face)
+{
+    const std::vector<vec2>& flat = net.faces[face].flat;
+    std::vector<double> gaps(flat.size(), tile_gap);
+    for (const joint& j : net_joints(net)) {
+        const double closing = dihedral_angle(net, j) - M_PI;  // of the outer sides
+        if (closing <= 0) continue;
+        const double gap = std::clamp(tile_thickness * std::tan(closing / 2), tile_gap, widest_gap);
+        if (j.face_a == face) gaps[j.side_a] = gap;
+        if (j.face_b == face) gaps[j.side_b] = gap;
+    }
+    return counter_clockwise(inset(flat, gaps));
+}
+
 std::vector<polygon> pad_outlines(const board& b, int face)
 {
     std::vector<polygon> out;
@@ -298,6 +311,7 @@ face_sides face_free_space(const board& b, int face)
     face_sides fs;
     fs.face = face;
     fs.tile = b.net.faces[face].flat;
+    fs.plate = printed_tile(b.net, face);
     const double m = cable_margin(b.params);
     fs.top = free_region(fs.tile, part_obstacles(b, face, layer_side::top), m);
     fs.bottom = free_region(fs.tile, part_obstacles(b, face, layer_side::bottom), m);

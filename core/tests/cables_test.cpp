@@ -6,6 +6,7 @@
 #include "chitos/cables.hpp"
 #include "chitos/freespace.hpp"
 #include "designs.hpp"
+#include "mesh_fixtures.hpp"
 
 namespace {
 
@@ -24,6 +25,29 @@ std::vector<chitos::solder_point> net_points(const chitos::board& b, int net, in
     for (const int v : b.terminals[net].nodes)
         if (b.graph.nodes[v].face == face) out.push_back({v, b.graph.nodes[v].pos, b.graph.nodes[v].side});
     return out;
+}
+
+// Tiles that close onto each other's outer side lose their thickness there.
+TEST(PrintedTile, IsSmallerAndMoreSoAtAnInwardFold)
+{
+    chitos::mesh m = chitos::fixtures::l_prism();
+    for (auto& v : m.vertices) v *= 60;
+    const auto net = chitos::unfold(m);
+    int inward = 0;
+    for (const auto& j : chitos::net_joints(net)) {
+        const auto& f = net.faces[j.face_a];
+        const auto plate = chitos::printed_tile(net, j.face_a);
+        ASSERT_EQ(plate.size(), f.flat.size());
+        const chitos::vec2 middle = f.side_point(j.side_a, 0.5);
+        const chitos::vec2 side = f.side_point(j.side_a, 1) - f.side_point(j.side_a, 0);
+        const chitos::vec2 in = chitos::vec2(-side.y(), side.x()).normalized();
+        const bool folds_in = chitos::dihedral_angle(net, j) > M_PI + 1e-6;
+        const double gap = folds_in ? 1.5 : 0.8;
+        inward += folds_in ? 1 : 0;
+        EXPECT_FALSE(chitos::well_inside(plate, middle + (gap - 0.01) * in, 0));
+        EXPECT_TRUE(chitos::well_inside(plate, middle + (gap + 0.01) * in, 0));
+    }
+    EXPECT_EQ(inward, 1);
 }
 
 TEST(CableFreeSpace, PartBodiesBlockTheTopOnly)

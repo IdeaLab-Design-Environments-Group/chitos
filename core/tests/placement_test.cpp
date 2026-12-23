@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
+#include "chitos/cables.hpp"
 #include "chitos/placement.hpp"
 #include "chitos/select.hpp"
 #include "designs.hpp"
@@ -93,6 +95,18 @@ TEST_F(PlacementTest, HoleUnderAPartOrOnAPadIsCaught)
     EXPECT_TRUE(any_says(errors, "is under D3"));
 }
 
+TEST_F(PlacementTest, HoleTooNearThePrintedEdgeIsCaught)
+{
+    const chitos::face& f = b.net.faces[3];
+    const vec2 in = (f.centroid() - f.side_point(0, 0.5)).normalized();
+    const double wall_end = 0.8 + b.params.hole_diameter() / 2 + b.params.holeWeb;
+    const auto through = [&](double depth) {
+        return chitos::hole_errors(b, lay(node_of("D2", "2"), {f.side_point(0, 0.5) + depth * in, f.centroid()}, node_of("D3", "2")));
+    };
+    EXPECT_TRUE(any_says(through(wall_end - 0.01), "hole 0 (top) is too close to the edge on tile 3"));
+    EXPECT_FALSE(any_says(through(wall_end + 0.01), "too close to the edge"));
+}
+
 // The cable is soldered to the pin's tail on top; it may not dive under the housing the pin stands in.
 TEST_F(PlacementTest, UndersideCableUnderItsOwnHousingIsCaught)
 {
@@ -119,6 +133,32 @@ TEST_F(PlacementTest, ConnectorInUseWhereAPartStandsIsCaught)
     EXPECT_TRUE(any_says(chitos::housing_errors(b, routes), b.parts[0].id + " stands"));
 }
 
+// A cable's hole that would leave less than holeWeb beside the hole of a tail.
+TEST_F(PlacementTest, HoleCrowdingATailIsCaught)
+{
+    const auto usable = std::find(b.connector_blocker.begin(), b.connector_blocker.end(), -1);
+    ASSERT_NE(usable, b.connector_blocker.end());
+    const int q = b.connectors[usable - b.connector_blocker.begin()].pairs[0];
+    const chitos::pogo_pair& pair = b.pogos[q];
+    const vec2 in = (b.net.faces[pair.pin_face].centroid() - pair.pin).normalized();
+    const double least = (b.params.hole_diameter() + chitos::tail_hole) / 2 + b.params.holeWeb;
+    const auto errors = [&](double away) {
+        chitos::cable_candidate c;
+        c.face = pair.pin_face;
+        c.from = c.to = b.pogo_pin_nodes[q];
+        c.holes = {pair.pin + away * in};
+        c.segments = {{pair.pin, c.holes[0], layer_side::top}, {c.holes[0], pair.pin, layer_side::bottom}};
+        chitos::selection s;
+        s.cables = {c};
+        s.cable_net = {2};
+        s.pogo_use = {{q, 2}};
+        return chitos::housing_errors(b, chitos::apply_selection(b, s));
+    };
+    const std::string what = "is too close to " + b.graph.nodes[b.pogo_pin_nodes[q]].label;
+    EXPECT_TRUE(any_says(errors(least - 0.01), what));
+    EXPECT_FALSE(any_says(errors(least + 0.01), what));
+}
+
 // Every cable the router may choose keeps clear of the housings it is soldered to.
 TEST_F(PlacementTest, OfferedCablesStayOffTheirOwnHousings)
 {
@@ -135,6 +175,17 @@ TEST_F(PlacementTest, OfferedCablesStayOffTheirOwnHousings)
                         EXPECT_FALSE(chitos::runs_into_housing(b.connectors[b.pogos[q].connector], o.cable.face, s.a, s.b, b.params));
             }
     EXPECT_GT(tails, 0);
+}
+
+TEST_F(PlacementTest, OfferedHolesLeaveTheTilesARim)
+{
+    for (const std::string name : {"tetra", "three_net"}) {
+        const chitos::board made = chitos::testing::design_board(name);
+        const double clearance = made.params.hole_diameter() / 2 + made.params.holeWeb - 1e-9;
+        for (const auto& o : chitos::offer_cables(made))
+            for (const vec2& h : o.cable.holes)
+                EXPECT_TRUE(chitos::well_inside(chitos::printed_tile(made.net, o.cable.face), h, clearance)) << name << " tile " << o.cable.face;
+    }
 }
 
 }  // namespace

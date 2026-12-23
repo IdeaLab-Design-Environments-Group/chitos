@@ -16,6 +16,7 @@ constexpr int clip_precision = 6;
 constexpr double miter_limit = 2.0;
 constexpr double eps = 1e-9;
 constexpr int circle_sides = 32;
+constexpr double least_inset = 0.05;  // share of the gaps below which a sliver keeps its outline
 
 double cross(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
 
@@ -196,6 +197,47 @@ region free_region(const polygon& tile, const std::vector<obstacle>& obstacles, 
 }
 
 polygon counter_clockwise(polygon ring) { return oriented(std::move(ring), true); }
+
+polygon inset(const polygon& ring, const std::vector<double>& gaps)
+{
+    const std::size_t n = ring.size();
+    const double inward = signed_area(ring) >= 0 ? 1 : -1;
+    std::vector<vec2> normals;
+    for (std::size_t i = 0; i < n; ++i) normals.push_back(inward * left_normal(ring[(i + 1) % n] - ring[i]).normalized());
+    for (double share = 1; share > least_inset; share /= 2) {
+        polygon out;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::size_t before = (i + n - 1) % n;
+            const vec2& e = normals[before];
+            const vec2& f = normals[i];
+            const double det = cross(e, f);
+            // where the two moved sides meet; on a straight line they only move along
+            const vec2 by = std::abs(det) < eps ? vec2{f * gaps[i]}
+                                                : vec2{(gaps[before] * f.y() - gaps[i] * e.y()) / det, (gaps[i] * e.x() - gaps[before] * f.x()) / det};
+            out.push_back(ring[i] + share * by);
+        }
+        bool intact = true;
+        for (std::size_t i = 0; i < n; ++i)
+            intact = intact && (ring[(i + 1) % n] - ring[i]).dot(out[(i + 1) % n] - out[i]) > 0;
+        if (intact) return out;
+    }
+    return ring;
+}
+
+double segment_distance(const vec2& q, const vec2& a, const vec2& b)
+{
+    const vec2 d = b - a;
+    const double t = d.squaredNorm() > 0 ? std::clamp((q - a).dot(d) / d.squaredNorm(), 0.0, 1.0) : 0.0;
+    return (q - (a + t * d)).norm();
+}
+
+bool well_inside(const polygon& ring, const vec2& p, double clearance)
+{
+    if (!contains(ring, p)) return false;
+    for (std::size_t i = 0; i < ring.size(); ++i)
+        if (segment_distance(p, ring[i], ring[(i + 1) % ring.size()]) < clearance) return false;
+    return true;
+}
 
 polygon grown(const polygon& ring, double margin)
 {

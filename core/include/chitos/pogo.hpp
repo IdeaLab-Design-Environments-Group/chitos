@@ -104,6 +104,12 @@ std::vector<std::pair<double, double>> closing_intervals(const net& net, const j
 // Whether q, on the given face, lies within margin of either housing of c.
 bool pogo_covers(const pogo_connector& c, int face, const vec2& q, double margin, const params& p);
 
+// Whether a cable's hole at h leaves too little of the tile beside a tail's hole.
+inline bool crowds_tail(const vec2& h, const vec2& tail, const params& p)
+{
+    return (h - tail).norm() < (p.hole_diameter() + tail_hole) / 2 + p.holeWeb - 1e-6;
+}
+
 // Whether any housing of a overlaps a housing of b on the same face.
 bool pogo_overlap(const pogo_connector& a, const pogo_connector& b, const params& p);
 

@@ -4,6 +4,7 @@ import type { Joint, PogoPair, RouteResult, Tile, TileSide, Vec2, Vec3 } from ".
 
 const SIDE = 60;
 const PITCH = 2.5;
+const TAIL_HOLE = 0.8;
 const [MALE_WIDTH, MALE_HEIGHT, FEMALE_WIDTH, FEMALE_HEIGHT] = [7.9, 5.2, 6.9, 4.6];
 
 const open: TileSide = { kind: "boundary", partnerFace: -1, partnerSide: -1 };
@@ -33,19 +34,26 @@ export function jointScene(dihedral: number, pins = 2, connected = true): NetSce
   const setback = half + (dihedral < Math.PI / 2 ? (FEMALE_HEIGHT + MALE_HEIGHT) / Math.tan(dihedral) : 0);
   const lifted = dihedral > Math.PI / 2 ? (half - setback * Math.cos(dihedral)) / Math.sin(dihedral) : 0;
   const standoff = Math.max(FEMALE_HEIGHT, lifted);
+  // a tail's hole is below it, or 1 mm clear of the housing where that would cover it
+  const edge = -half * Math.cos(dihedral);
+  const lead = edge > -TAIL_HOLE / 2 ? edge + 1 + TAIL_HOLE / 2 : 0;
   const pogoPairs = Array.from({ length: pins }, (_, index): PogoPair => {
     const pad: Vec2 = [SIDE + setback, SIDE / 2 + (index - (pins - 1) / 2) * PITCH];
     const base3d = place(pad, -standoff);
+    const back3d = place(pad, -standoff - MALE_HEIGHT);
     return {
-      id: index, joint: 0, connector: 0, index, pin: { face: 0, pos: [base3d[0], base3d[1]] }, pad: { face: 1, pos: pad },
-      pos3d: place(pad), base3d, riser: -base3d[2], axisAngle: 0, net: "SIG",
+      id: index, joint: 0, connector: 0, index, pin: { face: 0, pos: [back3d[0] - lead, back3d[1]] }, pad: { face: 1, pos: pad },
+      pos3d: place(pad), base3d, riser: -back3d[2], axisAngle: 0, net: "SIG",
     };
   });
+  // what the leaning male housing and its tails cover, across the joint
+  const [root, back] = [standoff, standoff + MALE_HEIGHT].map((z) => place([SIDE + setback, SIDE / 2], -z)[0]) as [number, number];
+  const covered = (root + Math.abs(edge) + Math.min(back - Math.abs(edge), back - lead - TAIL_HOLE / 2)) / 2;
   const row = (pins - 1) * PITCH;
   const result: RouteResult = {
     version: 2, params: { cableDiameter: 1.57, holeDiameter: 1.77 }, faces, joints, holes: [], pogoPairs,
     pogoConnectors: [{
-      id: 0, joint: 0, pins, male: { face: 0, pos: [pogoPairs[0]!.pin.pos[0], SIDE / 2], dir: [0, 1] },
+      id: 0, joint: 0, pins, male: { face: 0, pos: [covered, SIDE / 2], dir: [0, 1] },
       female: { face: 1, pos: [SIDE + setback, SIDE / 2], dir: [0, 1] },
       length: row + 16.4, width: MALE_WIDTH, femaleLength: row + 15.4, femaleWidth: FEMALE_WIDTH, maleHeight: MALE_HEIGHT,
       femaleHeight: FEMALE_HEIGHT, magnetDiameter: 4.05, magnetOffset: row / 2 + 4.25, standoff,

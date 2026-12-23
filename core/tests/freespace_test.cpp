@@ -228,6 +228,30 @@ TEST(Rings, ContainTheirInsideAndEdge)
     for (const chitos::vec2& out : {chitos::vec2(4.001, 2), chitos::vec2(-1, 4)}) EXPECT_FALSE(chitos::contains(ring, out));
 }
 
+// An L with its inner corner at (4, 4).
+TEST(Rings, InsetMovesEachSideByItsOwnGap)
+{
+    const polygon ell{{0, 0}, {10, 0}, {10, 4}, {4, 4}, {4, 10}, {0, 10}};
+    const polygon want{{0.6, 0.1}, {9.8, 0.1}, {9.8, 3.7}, {3.6, 3.7}, {3.6, 9.5}, {0.6, 9.5}};
+    const polygon got = chitos::inset(ell, {0.1, 0.2, 0.3, 0.4, 0.5, 0.6});
+    ASSERT_EQ(got.size(), want.size());
+    for (std::size_t i = 0; i < want.size(); ++i) EXPECT_NEAR((got[i] - want[i]).norm(), 0, tol) << "corner " << i;
+}
+
+TEST(Rings, InsetOfASliverStaysARing)
+{
+    const polygon thin = chitos::inset(square(0, 0, 30, 1), {0.8, 0.8, 0.8, 0.8});
+    EXPECT_GT(thin[3].y(), thin[0].y());
+}
+
+TEST(Rings, WellInsideKeepsOffTheSides)
+{
+    const auto ring = square(0, 0, 4, 4);
+    EXPECT_TRUE(chitos::well_inside(ring, {1, 2}, 0.9));
+    EXPECT_FALSE(chitos::well_inside(ring, {1, 2}, 1.1));
+    EXPECT_FALSE(chitos::well_inside(ring, {-2, 2}, 1));
+}
+
 TEST(Rings, GrowShrinkAndOverlap)
 {
     EXPECT_NEAR(chitos::area({{chitos::grown(square(0, 0, 4, 4), 1)}, {}}), 36, 1e-6);

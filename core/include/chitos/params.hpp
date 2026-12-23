@@ -45,13 +45,13 @@ struct params {
 
     // holes and cable runs
     double maxRun{60.0};            // longest straight cable run between two anchors
-    double holeEdgeClearance{1.5};  // min distance from hole centre to tile edge
+    double holeEdgeClearance{1.5};  // min distance from a pin hole's centre to the tile edge
 
     // cable: hole size and wire pitch follow from it
     int cableAwg{22};               // only 22 is accepted
     double cableDiameter{1.57};     // UL1007 22 AWG 7/30, Southwire nominal OD
     double holeClearance{0.2};      // hole diameter over cable diameter
-    double holeWeb{1.3};            // material left between neighbouring holes
+    double holeWeb{1.3};            // material left between holes, and to the printed edge
 
     double hole_diameter() const;
     double wire_pitch() const;      // least distance between two holes' centres

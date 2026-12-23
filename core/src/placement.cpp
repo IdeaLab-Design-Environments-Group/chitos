@@ -31,13 +31,6 @@ std::string on_tile(int face) { return " on tile " + std::to_string(face); }
 
 }  // namespace
 
-double segment_distance(const vec2& q, const vec2& a, const vec2& b)
-{
-    const vec2 d = b - a;
-    const double t = d.squaredNorm() > 0 ? std::clamp((q - a).dot(d) / d.squaredNorm(), 0.0, 1.0) : 0.0;
-    return (q - (a + t * d)).norm();
-}
-
 bool runs_into_housing(const pogo_connector& c, int face, const vec2& s, const vec2& e, const params& p)
 {
     const double r = p.cableDiameter / 2;
@@ -77,6 +70,8 @@ std::vector<std::string> hole_errors(const board& b, const std::vector<net_route
         if (e.kind != edge_kind::through || hole.kind != node_kind::hole) return;
         if (!clear_of_pads(b, hole.face, hole.pos, p.hole_diameter() / 2 + p.holeWeb - rounding))
             out.push_back(r.net + ": " + hole.label + " is on a pad" + on_tile(hole.face));
+        if (!well_inside(printed_tile(b.net, hole.face), hole.pos, p.hole_diameter() / 2 + p.holeWeb - rounding))
+            out.push_back(r.net + ": " + hole.label + " is too close to the edge" + on_tile(hole.face));
         for (const part& pt : b.parts)
             if (pt.face == hole.face && !clear_of({pt.courtyard}, hole.pos, p.hole_diameter() / 2 - rounding))
                 out.push_back(r.net + ": " + hole.label + " is under " + pt.id);
@@ -107,6 +102,10 @@ std::vector<std::string> housing_errors(const board& b, const std::vector<net_ro
             if (e.kind == edge_kind::through && from.kind == node_kind::hole &&
                 pogo_covers(con, from.face, from.pos, p.hole_diameter() / 2, p))
                 out.push_back(r.net + ": " + from.label + " is under " + name);
+            if (e.kind == edge_kind::through && from.kind == node_kind::hole)
+                for (const int v : tails)
+                    if (b.graph.nodes[v].face == from.face && crowds_tail(from.pos, b.graph.nodes[v].pos, p))
+                        out.push_back(r.net + ": " + from.label + " is too close to " + b.graph.nodes[v].label);
             if (!on_face(e) || from.face != to.face) return;
             if (e.side == layer_side::bottom && runs_into_housing(con, from.face, from.pos, to.pos, p))
                 out.push_back(r.net + ": " + piece_label(b, e) + " runs into " + name);

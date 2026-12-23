@@ -1,4 +1,4 @@
-import { partProblems, fitJointPins, routeBlocker } from "../model/design-checks.js";
+import { fitJointPins, partProblems, routeBlocker } from "../model/design-checks.js";
 import {
   addNet, addPart, assignPad, clearPad, movePart, newDesign, refitParts, removePart, renameNet, rotatePart, setLongestEdge, setMaxTiles,
 } from "../model/design-commands.js";

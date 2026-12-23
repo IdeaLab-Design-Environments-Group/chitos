@@ -7,8 +7,14 @@ import { el } from "./dom.js";
 
 export interface JointHandlers {
   selectJoint(joint: number | null): void;
-  setPins(joint: number, pins: number): void;
+  /** Null leaves them to the router */
+  setPins(joint: number, pins: number | null): void;
 }
+
+const HINTS: Readonly<Record<string, string>> = {
+  Fits: "Largest connector that fits",
+  Pins: "Auto takes the fewest that carry every net the tiles share",
+};
 
 /** The joints between tiles: how long, what connector fits, and how many pins to use */
 export class JointList {
@@ -22,7 +28,7 @@ export class JointList {
     for (const title of ["Joint", "Length", "Fits", "Pins"]) {
       const cell = text("th", "", title);
       cell.setAttribute("scope", "col");
-      if (title === "Fits") cell.title = "Largest connector that fits";
+      cell.title = HINTS[title] ?? "";
       titles.append(cell);
     }
     head.append(titles);
@@ -36,7 +42,7 @@ export class JointList {
     });
   }
 
-  private row(joint: Joint, index: number, name: string, pins: number, selected: boolean): HTMLElement {
+  private row(joint: Joint, index: number, name: string, pins: number | null, selected: boolean): HTMLElement {
     const row = el("tr", selected ? "is-selected" : "");
     const pick = button("joints-name", capitalised(name), () => {});
     pick.dataset.key = `joint ${index}`;
@@ -57,19 +63,19 @@ export class JointList {
     return row;
   }
 
-  private pins(index: number, name: string, choices: readonly number[], pins: number): HTMLElement {
+  private pins(index: number, name: string, choices: readonly number[], pins: number | null): HTMLElement {
     if (choices.length === 0) return text("span", "", "–");
     const select = el("select", "de-select") as HTMLSelectElement;
     select.dataset.key = `pins ${index}`;
     select.setAttribute("aria-label", `Pins at ${name}`);
-    for (const count of choices) {
-      const option = text("option", "", String(count)) as HTMLOptionElement;
-      option.value = String(count);
+    for (const count of [null, ...choices]) {
+      const option = text("option", "", String(count ?? "Auto")) as HTMLOptionElement;
+      option.value = String(count ?? "");
       select.append(option);
     }
-    select.value = String(pins);
+    select.value = String(pins ?? "");
     select.addEventListener("click", (e) => e.stopPropagation());
-    select.addEventListener("change", () => this.on.setPins(index, Number(select.value)));
+    select.addEventListener("change", () => this.on.setPins(index, select.value === "" ? null : Number(select.value)));
     return select;
   }
 }

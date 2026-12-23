@@ -23,15 +23,16 @@ describe("JointList", () => {
   const setup = (joints = tiles.joints, selected: number | null = null) => {
     const on = spies<JointHandlers>("selectJoint", "setPins");
     const list = new JointList(on);
-    list.update({ ...filledDesign, tiles: { ...tiles, joints } }, selected);
+    list.update({ design: { ...design, jointPins: [3] }, tiles: { ...tiles, joints } }, selected);
     return { on, list, rows: all(list.element, "tr").slice(1) };
   };
 
   it("shows each joint's length, what fits and the pins used", () => {
     const { rows } = setup();
     expect(rows).toHaveLength(tiles.joints.length);
-    expect(textOf(rows[0])).toMatch(/^Seam 1 70 mm 5 pins 2 3 4 5$/);
-    expect(find(rows[0], "select").value).toBe("2");
+    expect(textOf(rows[0])).toMatch(/^Seam 1 70 mm 5 pins Auto 2 3 4 5$/);
+    expect(find(rows[0], "select").value).toBe("3");
+    expect(find(rows[1], "select").value).toBe("");
   });
 
   it("offers no pins where no connector fits", () => {
@@ -50,7 +51,8 @@ describe("JointList", () => {
   it("sets the pins", () => {
     const { on, rows } = setup();
     change(find(rows[2], "select"), "4");
-    expect(on.setPins).toHaveBeenCalledWith(2, 4);
+    change(find(rows[0], "select"), "");
+    expect(on.setPins.mock.calls).toEqual([[2, 4], [0, null]]);
   });
 });
 

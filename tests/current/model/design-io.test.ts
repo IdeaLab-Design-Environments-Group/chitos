@@ -42,6 +42,7 @@ const SCHEMA_ERRORS: [string, (d: Json) => void, string][] = [
   ["negative tile", (d) => (d.parts[0].tile = -1), "parts[0].tile must be a whole number from 0"],
   ["null net", (d) => (d.nets[1] = null), "nets[1] must be an object"],
   ["six pins", (d) => (d.jointPins = [2, 6]), "jointPins[1] must be a whole number from 2 to 5"],
+  ["zero pins", (d) => (d.jointPins = [null, 0]), "jointPins[1] must be a whole number from 2 to 5"],
   ["text param", (d) => (d.params.wHole = "9"), "params.wHole must be a number"],
 ];
 
@@ -66,6 +67,14 @@ describe("design files", () => {
     expect(matchesSchema(JSON.parse(serializeDesign(sample())))).toBe(true);
     const { params: _, ...plain } = sample();
     expect(parseDesign(serializeDesign(plain))).toEqual(plain);
+  });
+
+  it("keep numbers and automatic joints", () => {
+    for (const jointPins of [[], [2, 5], [null, null, 4]]) {
+      const design = { ...sample(), jointPins };
+      expect(parseDesign(serializeDesign(design))).toEqual(design);
+      expect(matchesSchema(JSON.parse(serializeDesign(design)))).toBe(true);
+    }
   });
 
   it.each(SCHEMA_ERRORS)("with a %s are refused, as by the schema", (_, change, message) => {

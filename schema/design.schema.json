@@ -167,10 +167,13 @@
       }
     },
     "jointPins": {
-      "description": "Pins per connector for each joint, in the order of the tiles' joints; joints past the end get 2",
+      "description": "Pins per connector for each joint, in the order of the tiles' joints. Null, or past the end, is automatic: the smallest connector that carries every net the tiles share",
       "type": "array",
       "items": {
-        "type": "integer",
+        "type": [
+          "integer",
+          "null"
+        ],
         "minimum": 2,
         "maximum": 5
       }

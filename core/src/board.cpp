@@ -154,14 +154,15 @@ int add_node(board& b, node_kind kind, int face, layer_side side, const vec2& po
 }
 
 // Pins per joint: what the design asks for, or else enough for every net that crosses between tiles, if they fit.
-std::vector<int> connector_sizes(const board& b, const std::vector<int>& chosen)
+std::vector<int> connector_sizes(const board& b, const std::vector<std::optional<int>>& chosen)
 {
     const int nets = std::max(min_connector_pins, crossing_nets(b.parts));
-    std::vector<int> out = chosen;
+    std::vector<int> out;
     const std::vector<joint> joints = net_joints(b.net);
-    for (std::size_t j = chosen.size(); j < joints.size(); ++j)
-        out.push_back(std::clamp(largest_fit(b.net, joints[j], b.params), min_connector_pins, nets));
-    out.resize(joints.size());
+    for (std::size_t j = 0; j < joints.size(); ++j) {
+        const bool fixed = j < chosen.size() && chosen[j];
+        out.push_back(fixed ? *chosen[j] : std::clamp(largest_fit(b.net, joints[j], b.params), min_connector_pins, nets));
+    }
     // a surface of one tile has no joints, but the list may not be empty
     if (out.empty()) out.push_back(min_connector_pins);
     return out;

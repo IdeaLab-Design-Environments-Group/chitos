@@ -39,7 +39,7 @@ export interface Design {
   parts: readonly DesignPart[];
   nets: readonly DesignNet[];
   pads: readonly DesignPad[];
-  /** Pins per connector for each joint; joints past the end get 2 */
-  jointPins: readonly number[];
+  /** Pins per connector for each joint. Null, or past the end: the fewest that carry every net the tiles share. */
+  jointPins: readonly (number | null)[];
   params?: Readonly<Record<string, number>>;
 }

@@ -137,9 +137,13 @@ design parse_design(const json& j)
 
     const json& pins = list(j, "jointPins", "design");
     for (std::size_t i = 0; i < pins.size(); ++i) {
-        d.joint_pins.push_back(whole(pins[i], at("jointPins", i)));
-        if (d.joint_pins.back() < min_connector_pins || d.joint_pins.back() > max_connector_pins)
-            throw design_error{at("jointPins", i) + " must be 2 to 5"};
+        std::optional<int> chosen;
+        if (!pins[i].is_null()) {
+            chosen = whole(pins[i], at("jointPins", i));
+            if (*chosen < min_connector_pins || *chosen > max_connector_pins)
+                throw design_error{at("jointPins", i) + " must be 2 to 5"};
+        }
+        d.joint_pins.push_back(chosen);
     }
 
     if (const auto it = j.find("params"); it != j.end()) {

@@ -61,7 +61,7 @@ function readDesign(json: unknown): Design {
     parts: list(d.parts, "parts", readPart),
     nets: list(d.nets, "nets", readNet),
     pads: list(d.pads, "pads", readPad),
-    jointPins: list(d.jointPins, "jointPins", (v, at) => whole(v, at, MIN_JOINT_PINS, MAX_JOINT_PINS)),
+    jointPins: list(d.jointPins, "jointPins", (v, at) => (v === null ? null : whole(v, at, MIN_JOINT_PINS, MAX_JOINT_PINS))),
     ...(d.params === undefined ? {} : { params: readParams(d.params) }),
   };
 }

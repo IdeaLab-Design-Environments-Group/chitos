@@ -1,3 +1,4 @@
+import { autoPins } from "./design-checks.js";
 import type { Design } from "./design.js";
 import type { NetScene } from "./net-scene.js";
 import { placeComponents } from "./placed-components.js";
@@ -153,9 +154,10 @@ export function shownRoute({ current, routing, routed }: DesignState): ShownRout
 }
 
 /** Everything about a design that changes how it is routed on given tiles */
-function circuitKey({ design: { parts, pads, jointPins }, tiles }: TiledDesign): string {
+function circuitKey({ design, tiles }: TiledDesign): string {
+  const { parts, pads, jointPins } = design;
   const wired = pads.map((p) => JSON.stringify([p.part, p.pad, p.net])).sort();
-  return JSON.stringify([parts, wired, tiles.joints.map((_, i) => jointPins[i] ?? 2)]);
+  return JSON.stringify([parts, wired, tiles.joints.map((joint, i) => jointPins[i] ?? autoPins(design, joint))]);
 }
 
 const coloursOf = ({ nets }: Design): Record<string, string> => Object.fromEntries(nets.map((n) => [n.name, n.color]));

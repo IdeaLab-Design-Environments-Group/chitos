@@ -1,6 +1,7 @@
 #ifndef CHITOS_DESIGN_HPP
 #define CHITOS_DESIGN_HPP
 
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -44,7 +45,7 @@ struct design {
     std::vector<design_part> parts;
     std::vector<std::string> nets;
     std::vector<design_pad> pads;
-    std::vector<int> joint_pins;  // joints past the end get enough for the nets that cross
+    std::vector<std::optional<int>> joint_pins;  // empty or past the end: enough for the nets that cross
     chitos::params params;
 };
 

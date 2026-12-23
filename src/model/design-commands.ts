@@ -120,15 +120,15 @@ export function clearPad(design: Design, part: string, pad: string): Design {
   return { ...design, pads: design.pads.filter((p) => p.part !== part || p.pad !== pad) };
 }
 
-export function setJointPins(design: Design, joint: number, pins: number): Design {
-  if (!Number.isInteger(pins) || pins < MIN_JOINT_PINS || pins > MAX_JOINT_PINS) {
+/** Null makes the joint automatic */
+export function setJointPins(design: Design, joint: number, pins: number | null): Design {
+  if (pins !== null && (!Number.isInteger(pins) || pins < MIN_JOINT_PINS || pins > MAX_JOINT_PINS)) {
     throw new AppError("create", `a connector has ${MIN_JOINT_PINS} to ${MAX_JOINT_PINS} pins`);
   }
   const count = Math.max(design.jointPins.length, joint + 1);
-  return {
-    ...design,
-    jointPins: Array.from({ length: count }, (_, i) => (i === joint ? pins : design.jointPins[i] ?? MIN_JOINT_PINS)),
-  };
+  const jointPins = Array.from({ length: count }, (_, i) => (i === joint ? pins : design.jointPins[i] ?? null));
+  while (jointPins.at(-1) === null) jointPins.pop();
+  return { ...design, jointPins };
 }
 
 /** The tiles change with it: make them again, then call refitParts. */

@@ -20,6 +20,7 @@ describe("quickFill", () => {
     const got = placeComponents(design);
     expect(notes).toEqual([]);
     expect(got.map((c) => [c.footprint, c.face])).toEqual(want.map((c) => [c.footprint, c.face]));
+    expect(design.jointPins).toEqual([]);
     want.forEach((w, i) => {
       const g = got[i]!;
       expect(Math.hypot(g.pos[0] - w.pos[0], g.pos[1] - w.pos[1]), w.id).toBeLessThan(1e-9);

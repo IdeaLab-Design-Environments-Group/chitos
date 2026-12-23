@@ -102,7 +102,7 @@ describe("shownRoute", () => {
     ["a pad changed net", assignPad(lit, "D1", "1", "PWR"), true],
     ["a net was renamed", renameNet(lit, "GND", "Ground"), true],
     ["a joint got more pins", setJointPins(lit, 1, 3), true],
-    ["the default pins were written out", setJointPins(lit, 1, 2), false],
+    ["a joint was set to what it gets anyway", setJointPins(lit, 1, 2), false],
     ["a net only changed colour", recolourNet(lit, "GND", "#123456"), false],
     ["a net without pads was added", addNet(lit), false],
     ["a pad was put on its net again", assignPad(lit, "D1", "1", "GND"), false],

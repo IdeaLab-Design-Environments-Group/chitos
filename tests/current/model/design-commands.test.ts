@@ -117,10 +117,18 @@ describe("nets", () => {
 });
 
 describe("joint pins, size and tiles", () => {
-  it("fills earlier joints with the default", () => {
+  it("leaves earlier joints automatic", () => {
     const d = setJointPins(sample(), 2, 4);
-    expect(d.jointPins).toEqual([2, 2, 4]);
-    expect(setJointPins(d, 0, 5).jointPins).toEqual([5, 2, 4]);
+    expect(d.jointPins).toEqual([null, null, 4]);
+    expect(setJointPins(d, 0, 5).jointPins).toEqual([5, null, 4]);
+  });
+
+  it("makes a joint automatic again", () => {
+    const d = setJointPins(setJointPins(sample(), 2, 4), 0, 5);
+    expect(setJointPins(d, 0, null).jointPins).toEqual([null, null, 4]);
+    expect(setJointPins(d, 2, null).jointPins).toEqual([5]);
+    expect(setJointPins(setJointPins(d, 0, null), 2, null).jointPins).toEqual([]);
+    expect(setJointPins(d, 7, null).jointPins).toEqual(d.jointPins);
   });
 
   it("refuses values the schema does not allow", () => {

@@ -70,6 +70,14 @@ TEST(Design, JointsPastTheEndGetAPinPerNetThatCrosses)
     EXPECT_EQ(chitos::testing::design_board("tetra").params.pogoPins, std::vector<int>(6, 2));
 }
 
+TEST(Design, NullJointPinsAreAutomatic)
+{
+    json j = design_json("three_net");
+    j["jointPins"] = {nullptr, 2, nullptr, 5};
+    const auto b = chitos::build_board(chitos::parse_design(j), fab_library());
+    EXPECT_EQ(b.params.pogoPins, (std::vector<int>{4, 2, 4, 5, 4, 4}));
+}
+
 TEST(Design, ConnectorsAreNoLongerThanTheirJoints)
 {
     json j = design_json("three_net");
@@ -90,6 +98,7 @@ TEST(Design, MissingOrMistypedFieldsAreNamed)
     expect_complaint([](json& j) { j["parts"][1]["pos"] = {1, 2, 3}; }, {"parts[1].pos", "2 numbers"});
     expect_complaint([](json& j) { j["mesh"]["faces"][0][0] = 9; }, {"mesh.faces[0]", "vertex 9"});
     expect_complaint([](json& j) { j["jointPins"] = {7}; }, {"jointPins[0]", "2 to 5"});
+    expect_complaint([](json& j) { j["jointPins"] = {nullptr, 0}; }, {"jointPins[1]", "2 to 5"});
     expect_complaint([](json& j) { j["longestEdge"] = 0; }, {"longestEdge"});
     expect_complaint([](json& j) { j["version"] = 3; }, {"version"});
     expect_complaint([](json& j) { j["params"] = {{"cableAwg", 24}}; }, {"params", "22"});

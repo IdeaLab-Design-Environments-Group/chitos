@@ -64,10 +64,12 @@ bool find_pass(const face_sides& fs, const vec2& a, const vec2& b, layer_side sa
                const params& p, vec2& hole)
 {
     const double len = (b - a).norm();
+    if (from > to || !piece_ok(fs, sa, a, a + (b - a) * (from / len))) return false;
     for (double d = from; d <= to; d += pass_step) {
         const vec2 h = a + (b - a) * (d / len);
         if (!hole_fits(fs, h, p)) continue;
-        if (piece_ok(fs, sa, a, h) && piece_ok(fs, other(sa), h, b)) {
+        if (!piece_ok(fs, sa, a, h)) return false;  // nor is any longer stretch
+        if (piece_ok(fs, other(sa), h, b)) {
             hole = h;
             return true;
         }
@@ -191,7 +193,7 @@ std::vector<path_result> k_shortest(const cable_graph& g, int s, int t, int k, c
 bool clear_of(const std::vector<polygon>& rings, const vec2& q, double clearance)
 {
     return std::none_of(rings.begin(), rings.end(), [&](const polygon& ring) {
-        return contains(region{{ring}, {}}, q) || edge_distance(ring, q) < clearance;
+        return edge_distance(ring, q) < clearance || contains(ring, q);
     });
 }
 

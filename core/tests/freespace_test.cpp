@@ -202,6 +202,13 @@ TEST(FreeRegion, OpeningsStayFree)
     EXPECT_TRUE(chitos::contains(r, {11.5, 10}));
 }
 
+TEST(Rings, ContainTheirInsideAndEdge)
+{
+    const auto ring = square(0, 0, 4, 4);
+    for (const chitos::vec2& in : {chitos::vec2(2, 2), chitos::vec2(0, 2), chitos::vec2(4, 4)}) EXPECT_TRUE(chitos::contains(ring, in));
+    for (const chitos::vec2& out : {chitos::vec2(4.001, 2), chitos::vec2(-1, 4)}) EXPECT_FALSE(chitos::contains(ring, out));
+}
+
 TEST(Rings, GrowShrinkAndOverlap)
 {
     EXPECT_NEAR(chitos::area({{chitos::grown(square(0, 0, 4, 4), 1)}, {}}), 36, 1e-6);

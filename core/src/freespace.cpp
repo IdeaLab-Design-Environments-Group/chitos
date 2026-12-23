@@ -68,16 +68,24 @@ void collect(const Clipper2Lib::PolyPathD& node, region& r)
     }
 }
 
-std::vector<const polygon*> rings_of(const region& r)
+template <typename Visit>
+void each_ring(const region& r, Visit visit)
 {
-    std::vector<const polygon*> rings;
-    for (const polygon& p : r.outer) rings.push_back(&p);
-    for (const polygon& p : r.holes) rings.push_back(&p);
-    return rings;
+    for (const polygon& p : r.outer) visit(p);
+    for (const polygon& p : r.holes) visit(p);
+}
+
+// Whether the boxes around a-b and c-d are apart by more than any tolerance used here.
+bool boxes_apart(const vec2& a, const vec2& b, const vec2& c, const vec2& d)
+{
+    constexpr double slack = 4 * eps;
+    return std::max(a.x(), b.x()) + slack < std::min(c.x(), d.x()) || std::max(c.x(), d.x()) + slack < std::min(a.x(), b.x()) ||
+           std::max(a.y(), b.y()) + slack < std::min(c.y(), d.y()) || std::max(c.y(), d.y()) + slack < std::min(a.y(), b.y());
 }
 
 bool on_segment(const vec2& p, const vec2& a, const vec2& b)
 {
+    if (boxes_apart(p, p, a, b)) return false;
     const vec2 d = b - a;
     const double len = d.norm();
     if (len < eps) return (p - a).norm() <= eps;
@@ -102,9 +110,17 @@ int winding(const polygon& ring, const vec2& p)
     return w;
 }
 
+bool on_ring(const polygon& ring, const vec2& p)
+{
+    for (std::size_t i = 0; i < ring.size(); ++i)
+        if (on_segment(p, ring[i], ring[(i + 1) % ring.size()])) return true;
+    return false;
+}
+
 // Parameters along a->b where it meets the ring edge c->d.
 void add_crossings(const vec2& a, const vec2& b, const vec2& c, const vec2& d, std::vector<double>& ts)
 {
+    if (boxes_apart(a, b, c, d)) return;
     const vec2 ab = b - a;
     const double len2 = ab.squaredNorm();
     for (const vec2& q : {c, d})
@@ -213,16 +229,18 @@ double area(const region& r)
     return sum;
 }
 
+bool contains(const polygon& ring, const vec2& p) { return winding(ring, p) > 0 || on_ring(ring, p); }
+
 bool contains(const region& r, const vec2& p)
 {
     int w = 0;
-    for (const polygon* ring : rings_of(r)) {
-        for (std::size_t i = 0; i < ring->size(); ++i)
-            if (on_segment(p, (*ring)[i], (*ring)[(i + 1) % ring->size()])) return true;
-        w += winding(*ring, p);
-    }
+    bool edge = false;
+    each_ring(r, [&](const polygon& ring) {
+        edge = edge || on_ring(ring, p);
+        w += winding(ring, p);
+    });
     // winding rather than outer/hole tests, so islands inside holes work
-    return w > 0;
+    return edge || w > 0;
 }
 
 bool segment_inside(const region& r, const vec2& a, const vec2& b)
@@ -230,9 +248,9 @@ bool segment_inside(const region& r, const vec2& a, const vec2& b)
     if (!contains(r, a) || !contains(r, b)) return false;
     if ((b - a).norm() < eps) return true;
     std::vector<double> ts{0, 1};
-    for (const polygon* ring : rings_of(r))
-        for (std::size_t i = 0; i < ring->size(); ++i)
-            add_crossings(a, b, (*ring)[i], (*ring)[(i + 1) % ring->size()], ts);
+    each_ring(r, [&](const polygon& ring) {
+        for (std::size_t i = 0; i < ring.size(); ++i) add_crossings(a, b, ring[i], ring[(i + 1) % ring.size()], ts);
+    });
     std::sort(ts.begin(), ts.end());
     for (std::size_t i = 0; i + 1 < ts.size(); ++i) {
         const double t0 = std::clamp(ts[i], 0.0, 1.0);
@@ -247,18 +265,18 @@ std::vector<corner> free_corners(const region& r)
 {
     // free space lies left of every ring edge: outers CCW, holes CW
     std::vector<corner> corners;
-    for (const polygon* ring : rings_of(r)) {
-        const std::size_t n = ring->size();
+    each_ring(r, [&](const polygon& ring) {
+        const std::size_t n = ring.size();
         for (std::size_t i = 0; i < n; ++i) {
-            const vec2& prev = (*ring)[(i + n - 1) % n];
-            const vec2& here = (*ring)[i];
-            const vec2& next = (*ring)[(i + 1) % n];
+            const vec2& prev = ring[(i + n - 1) % n];
+            const vec2& here = ring[i];
+            const vec2& next = ring[(i + 1) % n];
             const vec2 d_in = (here - prev).normalized();
             const vec2 d_out = (next - here).normalized();
             if (cross(d_in, d_out) >= -eps) continue;
             corners.push_back({here, (left_normal(d_in) + left_normal(d_out)).normalized()});
         }
-    }
+    });
     return corners;
 }
 
@@ -266,12 +284,12 @@ triangulation triangulate(const region& r)
 {
     std::vector<CDT::V2d<double>> points;
     std::vector<CDT::Edge> edges;
-    for (const polygon* ring : rings_of(r)) {
+    each_ring(r, [&](const polygon& ring) {
         const auto first = static_cast<CDT::VertInd>(points.size());
-        const auto n = static_cast<CDT::VertInd>(ring->size());
-        for (const vec2& p : *ring) points.emplace_back(p.x(), p.y());
+        const auto n = static_cast<CDT::VertInd>(ring.size());
+        for (const vec2& p : ring) points.emplace_back(p.x(), p.y());
         for (CDT::VertInd i = 0; i < n; ++i) edges.emplace_back(first + i, first + (i + 1) % n);
-    }
+    });
     if (points.size() < 3) return {};
     CDT::RemoveDuplicatesAndRemapEdges(points, edges);
     CDT::Triangulation<double> cdt;

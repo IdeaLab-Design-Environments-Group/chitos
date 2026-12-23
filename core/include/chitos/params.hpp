@@ -26,7 +26,7 @@ struct params {
     int maxCableHoles{6};
     int cableNeighbours{4};   // pogo ends each solder point is paired with, nearest first
     double milpTimeLimit{300.0};  // s, per solve
-    double milpGap{0.05};        // relative optimality gap accepted
+    double milpGap{0.01};        // relative optimality gap accepted
 
     // magnetic pogo connectors: EDAC MPM (male) / MPF (female) VB0 series, from the part drawings
     std::vector<int> pogoPins{2};  // pins per connector on each joint (seams, then hinges), 2 to 5; later joints take the last

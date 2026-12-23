@@ -212,7 +212,7 @@ int blocker_of(const board& b, const pogo_connector& c)
     const double rim = b.params.hole_diameter() / 2;
     for (std::size_t i = 0; i < b.parts.size(); ++i) {
         const part& pt = b.parts[i];
-        const region keep_out{{grown(pt.courtyard, rim)}, {}};
+        const polygon keep_out = grown(pt.courtyard, rim);
         for (const int q : c.pairs) {
             const pogo_pair& pair = b.pogos[q];
             if ((pair.pin_face == pt.face && contains(keep_out, pair.pin)) ||

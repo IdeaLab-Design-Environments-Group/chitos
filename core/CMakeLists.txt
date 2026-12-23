@@ -130,7 +130,7 @@ if(CHITOS_BUILD_TESTS)
   )
   target_link_libraries(chitos_tests PRIVATE chitos GTest::gtest_main)
 
-  # full solves, about two minutes; skip with ctest -LE slow
+  # full solves, about half a minute; skip with ctest -LE slow
   add_executable(chitos_slow_tests tests/solve_test.cpp tests/export_test.cpp tests/designs.cpp)
   target_link_libraries(chitos_slow_tests PRIVATE chitos GTest::gtest_main)
   foreach(suite chitos_tests chitos_slow_tests)

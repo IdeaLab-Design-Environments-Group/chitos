@@ -13,6 +13,9 @@ namespace chitos {
 
 namespace {
 
+// s; which pins to leave out settles early, proving it takes far longer
+constexpr double partial_limit = 30.0;
+
 bool found(const selection& s) { return s.status == milp_status::optimal || s.status == milp_status::feasible; }
 
 class stopwatch {
@@ -73,7 +76,7 @@ solution solve(const board& b, const std::function<void(const solution&)>& on_be
     if (sel.status == milp_status::infeasible) {
         o.may_skip = true;
         o.on_better = {};
-        o.time_limit = std::max(1.0, b.params.milpTimeLimit - clock.seconds());
+        o.time_limit = std::clamp(b.params.milpTimeLimit - clock.seconds(), 1.0, partial_limit);
         sel = select_cables(b, offered, o);
     }
 

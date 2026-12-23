@@ -17,6 +17,7 @@ namespace {
 
 constexpr std::size_t pin_pads = 2;  // pads each pogo end is paired with, nearest first
 constexpr double skip_cost = 1e4;    // mm-equivalent cost of leaving a pin without a cable
+constexpr int max_group = 3;         // tiles; more rows than larger groups are worth
 constexpr double unlimited = 1e30;
 
 // Pogo pair index per pogo end node of the board graph.
@@ -147,6 +148,343 @@ private:
     }
 };
 
+// Every group of up to max_group tiles that connectors join to one another.
+std::set<std::set<int>> tile_groups(const board& b)
+{
+    std::set<std::set<int>> all;
+    std::set<std::set<int>> grown;
+    for (const face& f : b.net.faces) grown.insert({f.id});
+    for (int size = 1; size <= max_group; ++size) {
+        all.insert(grown.begin(), grown.end());
+        std::set<std::set<int>> next;
+        for (const std::set<int>& group : grown)
+            for (const pogo_connector& c : b.connectors)
+                if (group.count(c.pin_face) != group.count(c.pad_face)) {
+                    std::set<int> larger = group;
+                    larger.insert({c.pin_face, c.pad_face});
+                    next.insert(std::move(larger));
+                }
+        grown = std::move(next);
+    }
+    return all;
+}
+
+using row = std::vector<std::pair<int, double>>;
+
+// The MILP over the offered cables and the board's connectors.
+class selection_model {
+public:
+    selection_model(const board& b, const std::vector<offered_cable>& offered, const select_options& o)
+        : b_{b}, offered_{offered}, options_{o}, pogo_at_{pogo_of_node(b)}, tile_groups_{tile_groups(b)}
+    {
+        add_cables();
+        add_connectors();
+        for (int n = 0; n < static_cast<int>(b_.terminals.size()); ++n) add_net(n);
+        add_clashes();
+    }
+
+    const milp_model& model() const { return m_; }
+
+    selection read(const milp_result& r) const
+    {
+        selection s;
+        s.status = r.status;
+        if (r.status != milp_status::optimal && r.status != milp_status::feasible) return s;
+        s.objective = r.objective;
+        s.gap = r.gap;
+        const auto on = [&](int v) { return r.values[v] > 0.5; };
+        for (std::size_t i = 0; i < offered_.size(); ++i)
+            if (on(x_[i])) {
+                s.cables.push_back(offered_[i].cable);
+                s.cable_net.push_back(offered_[i].net);
+            }
+        for (std::size_t c = 0; c < b_.connectors.size(); ++c)
+            if (on(y_[c])) s.connectors.push_back(static_cast<int>(c));
+        for (std::size_t q = 0; q < b_.pogos.size(); ++q)
+            for (std::size_t n = 0; n < b_.terminals.size(); ++n)
+                if (on(z_[q][n])) s.pogo_use.push_back({static_cast<int>(q), static_cast<int>(n)});
+        for (const auto& [pin, var] : skips_)
+            if (on(var)) s.skipped.push_back(pin);
+        return s;
+    }
+
+private:
+    const board& b_;
+    const std::vector<offered_cable>& offered_;
+    const select_options& options_;
+    std::map<int, int> pogo_at_;
+    milp_model m_;
+    std::vector<int> x_;               // per offered cable
+    std::vector<int> ends_;            // per offered cable, the same for cables of one net between the same two pins
+    std::vector<int> y_;               // per connector
+    std::vector<std::vector<int>> z_;  // per pogo pair and net
+    std::vector<std::pair<net_pin, int>> skips_;
+    std::set<std::set<int>> tile_groups_;
+
+    int metal(int v) const { return b_.graph.nodes[v].resource; }
+
+    void add_cables()
+    {
+        const params& p = b_.params;
+        std::map<std::array<int, 3>, int> seen;
+        for (const offered_cable& o : offered_) {
+            x_.push_back(m_.add_var(p.wLen * o.cable.length + p.wHole * static_cast<double>(o.cable.holes.size()), 0, 1, true));
+            const auto [a, b] = std::minmax({metal(o.cable.from), metal(o.cable.to)});
+            ends_.push_back(seen.insert({{o.net, a, b}, static_cast<int>(seen.size())}).first->second);
+        }
+    }
+
+    void add_connectors()
+    {
+        std::map<int, row> per_joint;
+        for (std::size_t c = 0; c < b_.connectors.size(); ++c) {
+            y_.push_back(m_.add_var(b_.params.wConnector, 0, b_.connector_blocker[c] < 0 ? 1 : 0, true));
+            per_joint[b_.connectors[c].seam].push_back({y_[c], 1});
+        }
+        for (const auto& [joint, terms] : per_joint) m_.add_row(terms, -unlimited, 1);  // one housing per joint
+        for (const pogo_pair& q : b_.pogos) {
+            row r;
+            z_.emplace_back();
+            for (std::size_t n = 0; n < b_.terminals.size(); ++n) {
+                z_.back().push_back(m_.add_var(b_.params.wPogo, 0, 1, true));
+                r.push_back({z_.back()[n], 1});
+            }
+            r.push_back({y_[q.connector], -1});
+            m_.add_row(r, -unlimited, 0);
+        }
+    }
+
+    // The net's pins less the lost ones, its source first.
+    std::vector<int> pins_of(int n) const
+    {
+        std::vector<int> pins;
+        for (const int v : b_.terminals[n].nodes) {
+            const int pin = metal(v);
+            const bool lost = std::find(options_.lost.begin(), options_.lost.end(), net_pin{n, pin}) != options_.lost.end();
+            if (!lost && std::find(pins.begin(), pins.end(), pin) == pins.end()) pins.push_back(pin);
+        }
+        return pins;
+    }
+
+    void add_net(int n)
+    {
+        const std::vector<int> pins = pins_of(n);
+        if (pins.size() < 2) {
+            for (std::size_t i = 0; i < offered_.size(); ++i)
+                if (offered_[i].net == n) m_.upper[x_[i]] = 0;
+            for (const std::vector<int>& of_net : z_) m_.upper[of_net[n]] = 0;
+            return;
+        }
+        std::map<int, int> skip;  // pin -> variable, 1 when it is left out
+        if (options_.may_skip)
+            for (std::size_t i = 1; i < pins.size(); ++i) {
+                skip[pins[i]] = m_.add_var(skip_cost, 0, 1, true);
+                skips_.push_back({{n, pins[i]}, skip[pins[i]]});
+            }
+        add_flow(n, pins, skip);
+        add_degrees(n, pins, skip);
+        add_tree(n, pins, skip);
+        add_tile_cuts(n, pins, skip);
+    }
+
+    // One unit of flow from the first pin to each other pin, through chosen cables and contacts only.
+    void add_flow(int n, const std::vector<int>& pins, const std::map<int, int>& skip)
+    {
+        const double cap = static_cast<double>(pins.size()) - 1;
+        std::map<int, row> balance;  // pin or pogo end -> flow terms (out +, in -)
+        const auto link = [&](int u, int v, const std::vector<int>& ways) {
+            for (const auto& [from, to] : {std::pair{u, v}, std::pair{v, u}}) {
+                const int f = m_.add_var(0, 0, cap, false);
+                row open{{f, 1}};
+                for (const int way : ways) open.push_back({way, -cap});
+                m_.add_row(std::move(open), -unlimited, 0);
+                balance[from].push_back({f, 1});
+                balance[to].push_back({f, -1});
+            }
+        };
+        std::map<int, std::vector<int>> between;  // the cables two ends have to choose from
+        for (std::size_t i = 0; i < offered_.size(); ++i)
+            if (offered_[i].net == n) between[ends_[i]].push_back(static_cast<int>(i));
+        for (const auto& [ends, cables] : between) {
+            row one;
+            std::vector<int> ways;
+            for (const int i : cables) {
+                one.push_back({x_[i], 1});
+                ways.push_back(x_[i]);
+            }
+            if (cables.size() > 1) m_.add_row(std::move(one), -unlimited, 1);
+            const cable_candidate& c = offered_[cables.front()].cable;
+            link(metal(c.from), metal(c.to), ways);
+        }
+        for (std::size_t q = 0; q < b_.pogos.size(); ++q)
+            link(metal(b_.pogo_pin_nodes[q]), metal(b_.pogo_pad_nodes[q]), {z_[q][n]});
+        for (const int pin : pins) balance[pin];
+        for (auto& [v, r] : balance) {
+            double rhs = 0;
+            if (v == pins.front()) {
+                rhs = cap;
+                for (const auto& [pin, var] : skip) r.push_back({var, 1});
+            } else if (std::find(pins.begin(), pins.end(), v) != pins.end()) {
+                rhs = -1;
+                if (skip.count(v)) r.push_back({skip.at(v), -1});
+            }
+            m_.add_row(r, rhs, rhs);
+        }
+    }
+
+    // No more cables at a pad than fit, one at each end of a contact in use, and one or more at every pin.
+    void add_degrees(int n, const std::vector<int>& pins, const std::map<int, int>& skip)
+    {
+        std::map<int, row> degree;  // cables meeting at each pad or pogo end
+        for (std::size_t i = 0; i < offered_.size(); ++i)
+            if (offered_[i].net == n)
+                for (const int v : {offered_[i].cable.from, offered_[i].cable.to}) degree[v].push_back({x_[i], 1});
+        std::map<int, row> pin_degree;
+        for (const int pin : pins) pin_degree[pin];
+        for (auto& [v, r] : degree) {
+            const node& nd = b_.graph.nodes[v];
+            if (nd.kind == node_kind::pad) {
+                m_.add_row(r, 0, nd.cable_limit);
+                row& all = pin_degree[nd.resource];
+                all.insert(all.end(), r.begin(), r.end());
+            } else {
+                r.push_back({z_[pogo_at_.at(v)][n], -1});
+                m_.add_row(r, 0, 0);
+            }
+        }
+        for (std::size_t q = 0; q < b_.pogos.size(); ++q)
+            for (const int v : {b_.pogo_pin_nodes[q], b_.pogo_pad_nodes[q]})
+                if (!degree.count(v)) m_.upper[z_[q][n]] = 0;
+        for (auto& [pin, r] : pin_degree) {
+            if (std::find(pins.begin(), pins.end(), pin) == pins.end()) continue;
+            if (skip.count(pin)) r.push_back({skip.at(pin), 1});
+            m_.add_row(r, 1, unlimited);
+        }
+    }
+
+    // edges = nodes - 1, each contact adding two nodes and one edge
+    void add_tree(int n, const std::vector<int>& pins, const std::map<int, int>& skip)
+    {
+        const double edges = static_cast<double>(pins.size()) - 1;
+        row tree;
+        for (std::size_t i = 0; i < offered_.size(); ++i)
+            if (offered_[i].net == n) tree.push_back({x_[i], 1});
+        for (const std::vector<int>& of_net : z_) tree.push_back({of_net[n], -1});
+        for (const auto& [pin, var] : skip) tree.push_back({var, 1});
+        m_.add_row(tree, edges, edges);
+    }
+
+    // Implied by the flow, but they bring the bound close to the best routing: enough contacts to leave every group of
+    // tiles and to join all of them, and a cable on a tile for each pin there, as each has to lead to a contact.
+    void add_tile_cuts(int n, const std::vector<int>& pins, const std::map<int, int>& skip)
+    {
+        std::map<int, std::vector<int>> on_tile;  // the net's pins
+        for (const int v : b_.terminals[n].nodes) {
+            std::vector<int>& here = on_tile[b_.graph.nodes[v].face];
+            const bool kept = std::find(pins.begin(), pins.end(), metal(v)) != pins.end();
+            if (kept && std::find(here.begin(), here.end(), metal(v)) == here.end()) here.push_back(metal(v));
+        }
+        std::erase_if(on_tile, [](const auto& tile) { return tile.second.empty(); });
+        if (on_tile.size() < 2) return;
+        const auto has_source = [&](const std::vector<int>& here) { return here.front() == pins.front(); };
+        // a row holds only while the pins it counts on are not left out
+        const auto unless_skipped = [&](row& r, int pin) {
+            if (const auto it = skip.find(pin); it != skip.end()) r.push_back({it->second, 1});
+        };
+
+        row joined;
+        for (const std::vector<int>& of_net : z_) joined.push_back({of_net[n], 1});
+        for (const auto& [tile, here] : on_tile)
+            if (!has_source(here)) unless_skipped(joined, here.front());
+        m_.add_row(std::move(joined), static_cast<double>(on_tile.size()) - 1, unlimited);
+
+        for (const auto& [tile, here] : on_tile) {
+            row cables;
+            for (std::size_t i = 0; i < offered_.size(); ++i)
+                if (offered_[i].net == n && offered_[i].cable.face == tile) cables.push_back({x_[i], 1});
+            for (const int pin : here) unless_skipped(cables, pin);
+            if (has_source(here)) unless_skipped(cables, (on_tile.begin()->first == tile ? std::next(on_tile.begin()) : on_tile.begin())->second.front());
+            m_.add_row(std::move(cables), static_cast<double>(here.size()), unlimited);
+        }
+
+        for (const std::set<int>& group : tile_groups_) {
+            int inside = -1;  // a pin on each side of the cut, the source if it is there
+            int outside = -1;
+            for (const auto& [tile, here] : on_tile) {
+                int& side = group.count(tile) ? inside : outside;
+                if (side < 0 || has_source(here)) side = here.front();
+            }
+            if (inside < 0 || outside < 0) continue;
+            row leaving;
+            for (std::size_t q = 0; q < b_.pogos.size(); ++q)
+                if (group.count(b_.pogos[q].pin_face) != group.count(b_.pogos[q].pad_face)) leaving.push_back({z_[q][n], 1});
+            unless_skipped(leaving, inside == pins.front() ? outside : inside);
+            m_.add_row(std::move(leaving), 1, unlimited);
+        }
+    }
+
+    // Pairwise rules: clashes forbid a pair, crossings price it.
+    void add_clashes()
+    {
+        const params& p = b_.params;
+        const int cables = static_cast<int>(offered_.size());
+        std::vector<std::pair<int, int>> clashes;           // cable pairs never chosen together
+        std::vector<std::pair<int, int>> housing_clashes;   // (cable, connector)
+        // per two groups of cables sharing their ends: per cable of the first, those of the second it crosses, how often
+        std::map<std::pair<int, int>, std::map<int, row>> crossed;
+        for (int i = 0; i < cables; ++i) {
+            const cable_candidate& ci = offered_[i].cable;
+            for (int j = i + 1; j < cables; ++j) {
+                const cable_candidate& cj = offered_[j].cable;
+                if (ci.face != cj.face) continue;
+                const bool same_net = offered_[i].net == offered_[j].net;
+                if (holes_clash(ci, cj, p.wire_pitch()) || (!same_net && strips_clash(ci, cj, p.cableDiameter)))
+                    clashes.push_back({i, j});
+                else if (!same_net)
+                    if (const int k = crossings(ci, cj); k > 0) crossed[{ends_[i], ends_[j]}][i].push_back({x_[j], k});
+            }
+            for (int c = 0; c < static_cast<int>(b_.connectors.size()); ++c)
+                if (b_.connector_blocker[c] < 0 && fouls_housing(b_, ci, b_.connectors[c], p)) housing_clashes.push_back({i, c});
+        }
+
+        for (const std::vector<int>& clique : clique_cover(cables, clashes)) {
+            row r;
+            for (const int i : clique) r.push_back({x_[i], 1});
+            m_.add_row(std::move(r), -unlimited, 1);
+        }
+        for (const auto& [i, c] : housing_clashes) m_.add_row({{x_[i], 1}, {y_[c], 1}}, -unlimited, 1);
+
+        // at most one cable of each group is chosen, so one variable counts the crossings of two groups
+        for (const auto& [groups, by_cable] : crossed) {
+            const int w = m_.add_var(p.wCross, 0, unlimited, false);
+            std::set<int> first;
+            std::set<int> second;
+            std::size_t pairs = 0;
+            double least = unlimited;
+            for (const auto& [i, others] : by_cable) {
+                double most = 0;
+                for (const auto& [x, k] : others) {
+                    most = std::max(most, k);
+                    least = std::min(least, k);
+                    second.insert(x);
+                }
+                first.insert(x_[i]);
+                pairs += others.size();
+                row r = others;
+                r.push_back({x_[i], most});
+                r.push_back({w, -1});
+                m_.add_row(std::move(r), -unlimited, most);
+            }
+            if (first.size() < 2 || pairs < first.size() * second.size()) continue;
+            // every cable of one crosses every cable of the other, which a single row says more tightly
+            row all{{w, -1}};
+            for (const std::set<int>& group : {first, second})
+                for (const int x : group) all.push_back({x, least});
+            m_.add_row(std::move(all), -unlimited, least);
+        }
+    }
+};
+
 }  // namespace
 
 std::vector<offered_cable> offer_cables(const board& b)
@@ -192,178 +530,12 @@ std::vector<offered_cable> offer_cables(const board& b)
 
 selection select_cables(const board& b, const std::vector<offered_cable>& offered, const select_options& o)
 {
-    const params& p = b.params;
-    const int nets = static_cast<int>(b.terminals.size());
-    const std::map<int, int> pogo_at = pogo_of_node(b);
-    using row = std::vector<std::pair<int, double>>;
-    milp_model m;
-    std::vector<int> x(offered.size());
-    for (std::size_t i = 0; i < offered.size(); ++i) {
-        const cable_candidate& c = offered[i].cable;
-        x[i] = m.add_var(p.wLen * c.length + p.wHole * static_cast<double>(c.holes.size()), 0, 1, true);
-    }
-    std::vector<int> y(b.connectors.size());
-    std::map<int, row> per_joint;
-    for (std::size_t c = 0; c < b.connectors.size(); ++c) {
-        y[c] = m.add_var(p.wConnector, 0, b.connector_blocker[c] < 0 ? 1 : 0, true);
-        per_joint[b.connectors[c].seam].push_back({y[c], 1});
-    }
-    for (const auto& [joint, terms] : per_joint) m.add_row(terms, -unlimited, 1);  // one housing per joint
-    std::vector<std::vector<int>> z(b.pogos.size(), std::vector<int>(nets));
-    for (std::size_t q = 0; q < b.pogos.size(); ++q) {
-        row r;
-        for (int n = 0; n < nets; ++n) {
-            z[q][n] = m.add_var(p.wPogo, 0, 1, true);
-            r.push_back({z[q][n], 1});
-        }
-        r.push_back({y[b.pogos[q].connector], -1});
-        m.add_row(r, -unlimited, 0);
-    }
-
-    std::vector<std::pair<net_pin, int>> skips;  // pin, variable
-    for (int n = 0; n < nets; ++n) {
-        std::vector<int> pins;
-        for (const int v : b.terminals[n].nodes) {
-            const int pin = b.graph.nodes[v].resource;
-            const bool lost = std::find(o.lost.begin(), o.lost.end(), net_pin{n, pin}) != o.lost.end();
-            if (!lost && std::find(pins.begin(), pins.end(), pin) == pins.end()) pins.push_back(pin);
-        }
-        if (pins.size() < 2) {
-            for (std::size_t i = 0; i < offered.size(); ++i)
-                if (offered[i].net == n) m.upper[x[i]] = 0;
-            for (std::size_t q = 0; q < b.pogos.size(); ++q) m.upper[z[q][n]] = 0;
-            continue;
-        }
-        const double cap = static_cast<double>(pins.size()) - 1;
-        std::map<int, int> skip;  // pin -> variable, 1 when it is left out
-        if (o.may_skip)
-            for (std::size_t i = 1; i < pins.size(); ++i) {
-                skip[pins[i]] = m.add_var(skip_cost, 0, 1, true);
-                skips.push_back({{n, pins[i]}, skip[pins[i]]});
-            }
-
-        std::map<int, row> balance;  // pin or pogo end -> flow terms (out +, in -)
-        const auto at = [&](int v) { return b.graph.nodes[v].resource; };
-        const auto add_flow = [&](int u, int v, int gate) {
-            for (const auto& [from, to] : {std::pair{at(u), at(v)}, std::pair{at(v), at(u)}}) {
-                const int f = m.add_var(0, 0, cap, false);
-                m.add_row({{f, 1}, {gate, -cap}}, -unlimited, 0);
-                balance[from].push_back({f, 1});
-                balance[to].push_back({f, -1});
-            }
-        };
-        for (std::size_t i = 0; i < offered.size(); ++i)
-            if (offered[i].net == n) add_flow(offered[i].cable.from, offered[i].cable.to, x[i]);
-        for (std::size_t q = 0; q < b.pogos.size(); ++q) add_flow(b.pogo_pin_nodes[q], b.pogo_pad_nodes[q], z[q][n]);
-        for (const int pin : pins) balance[pin];
-        for (auto& [v, r] : balance) {
-            double rhs = 0;
-            if (v == pins.front()) {
-                rhs = cap;
-                for (const auto& [pin, var] : skip) r.push_back({var, 1});
-            } else if (std::find(pins.begin(), pins.end(), v) != pins.end()) {
-                rhs = -1;
-                if (skip.count(v)) r.push_back({skip.at(v), -1});
-            }
-            m.add_row(r, rhs, rhs);
-        }
-
-        std::map<int, row> degree;  // cables meeting at each pad or pogo end
-        for (std::size_t i = 0; i < offered.size(); ++i)
-            if (offered[i].net == n)
-                for (const int v : {offered[i].cable.from, offered[i].cable.to}) degree[v].push_back({x[i], 1});
-        std::map<int, row> pin_degree;
-        for (const int pin : pins) pin_degree[pin];
-        for (auto& [v, r] : degree) {
-            const node& nd = b.graph.nodes[v];
-            if (nd.kind == node_kind::pad) {
-                m.add_row(r, 0, nd.cable_limit);
-                row& all = pin_degree[nd.resource];
-                all.insert(all.end(), r.begin(), r.end());
-            } else {
-                // one cable soldered at each end of a contact in use
-                r.push_back({z[pogo_at.at(v)][n], -1});
-                m.add_row(r, 0, 0);
-            }
-        }
-        for (std::size_t q = 0; q < b.pogos.size(); ++q)
-            for (const int v : {b.pogo_pin_nodes[q], b.pogo_pad_nodes[q]})
-                if (!degree.count(v)) m.upper[z[q][n]] = 0;
-        for (auto& [pin, r] : pin_degree) {
-            if (std::find(pins.begin(), pins.end(), pin) == pins.end()) continue;
-            if (skip.count(pin)) r.push_back({skip.at(pin), 1});
-            m.add_row(r, 1, unlimited);
-        }
-
-        // a tree: edges = nodes - 1, each contact adding two nodes and one edge
-        row tree;
-        for (std::size_t i = 0; i < offered.size(); ++i)
-            if (offered[i].net == n) tree.push_back({x[i], 1});
-        for (std::size_t q = 0; q < b.pogos.size(); ++q) tree.push_back({z[q][n], -1});
-        for (const auto& [pin, var] : skip) tree.push_back({var, 1});
-        m.add_row(tree, cap, cap);
-    }
-
-    // pairwise rules: clashes forbid a pair, crossings price it
-    std::vector<std::pair<int, int>> clashes;           // cable pairs never chosen together
-    std::vector<std::pair<int, int>> housing_clashes;   // (cable, connector)
-    std::map<std::pair<int, int>, int> crossing_count;  // two nets' cables crossing on one side
-    for (std::size_t i = 0; i < offered.size(); ++i) {
-        const cable_candidate& ci = offered[i].cable;
-        for (std::size_t j = i + 1; j < offered.size(); ++j) {
-            const cable_candidate& cj = offered[j].cable;
-            if (ci.face != cj.face) continue;
-            const std::pair<int, int> pair{static_cast<int>(i), static_cast<int>(j)};
-            const bool same_net = offered[i].net == offered[j].net;
-            if (holes_clash(ci, cj, p.wire_pitch()) || (!same_net && strips_clash(ci, cj, p.cableDiameter)))
-                clashes.push_back(pair);
-            else if (!same_net)
-                if (const int k = crossings(ci, cj); k > 0) crossing_count[pair] = k;
-        }
-        for (std::size_t c = 0; c < b.connectors.size(); ++c)
-            if (b.connector_blocker[c] < 0 && fouls_housing(b, ci, b.connectors[c], p))
-                housing_clashes.push_back({static_cast<int>(i), static_cast<int>(c)});
-    }
-
-    for (const std::vector<int>& clique : clique_cover(static_cast<int>(offered.size()), clashes)) {
-        row r;
-        for (const int i : clique) r.push_back({x[i], 1});
-        m.add_row(std::move(r), -unlimited, 1);
-    }
-    for (const auto& [i, c] : housing_clashes) m.add_row({{x[i], 1}, {y[c], 1}}, -unlimited, 1);
-
-    // w is 1 when both crossing cables are chosen
-    for (const auto& [ij, k] : crossing_count) {
-        const int w = m.add_var(p.wCross * k, 0, 1, false);
-        m.add_row({{x[ij.first], 1}, {x[ij.second], 1}, {w, -1}}, -unlimited, 1);
-    }
-
-    const auto read = [&](const milp_result& r) {
-        selection s;
-        s.status = r.status;
-        if (r.status != milp_status::optimal && r.status != milp_status::feasible) return s;
-        s.objective = r.objective;
-        s.gap = r.gap;
-        const auto on = [&](int v) { return r.values[v] > 0.5; };
-        for (std::size_t i = 0; i < offered.size(); ++i)
-            if (on(x[i])) {
-                s.cables.push_back(offered[i].cable);
-                s.cable_net.push_back(offered[i].net);
-            }
-        for (std::size_t c = 0; c < b.connectors.size(); ++c)
-            if (on(y[c])) s.connectors.push_back(static_cast<int>(c));
-        for (std::size_t q = 0; q < b.pogos.size(); ++q)
-            for (int n = 0; n < nets; ++n)
-                if (on(z[q][n])) s.pogo_use.push_back({static_cast<int>(q), n});
-        for (const auto& [pin, var] : skips)
-            if (on(var)) s.skipped.push_back(pin);
-        return s;
-    };
+    const selection_model model{b, offered, o};
     milp_options mo;
     mo.time_limit = o.time_limit;
-    mo.rel_gap = p.milpGap;
-    if (o.on_better) mo.on_better = [&](const milp_result& r) { o.on_better(read(r)); };
-    return read(solve_milp(m, mo));
+    mo.rel_gap = b.params.milpGap;
+    if (o.on_better) mo.on_better = [&](const milp_result& r) { o.on_better(model.read(r)); };
+    return model.read(solve_milp(model.model(), mo));
 }
 
 std::vector<net_route> apply_selection(board& b, const selection& s)

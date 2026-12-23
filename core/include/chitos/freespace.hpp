@@ -42,6 +42,9 @@ double shared_area(const polygon& a, const polygon& b);
 // Inside an outer ring and outside every hole; the boundary counts as inside.
 bool contains(const region& r, const vec2& p);
 
+// Inside a counter-clockwise ring or on it.
+bool contains(const polygon& ring, const vec2& p);
+
 // Whether the whole segment lies in r.
 bool segment_inside(const region& r, const vec2& a, const vec2& b);
 

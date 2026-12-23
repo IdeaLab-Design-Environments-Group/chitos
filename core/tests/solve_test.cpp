@@ -80,6 +80,16 @@ TEST_P(SolvedDesign, PadsTakeNoMoreCablesThanFit)
             EXPECT_LE(count, s.b.graph.nodes[v].cable_limit) << s.b.graph.nodes[v].label;
 }
 
+// Costs proven optimal with milpGap 0; a change that loses good candidates or rules out good routings shows here.
+TEST(Solve, CostsStayNearTheBest)
+{
+    const std::map<std::string, double> best{{"tetra", 1414.71}, {"cube", 2596.65}, {"three_net", 769.45}};
+    for (const auto& [name, cost] : best) {
+        const chitos::solution& s = solved(name);
+        EXPECT_LE(s.stats.objective, cost * (1 + s.b.params.milpGap) + 0.01) << name;
+    }
+}
+
 // Every better routing handed out on the way is one a user could build.
 TEST(Solve, BetterRoutingsAreCompleteAndGetCheaper)
 {

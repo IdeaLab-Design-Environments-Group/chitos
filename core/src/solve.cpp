@@ -13,9 +13,6 @@ namespace chitos {
 
 namespace {
 
-// s; which pins to leave out settles early, proving it takes far longer
-constexpr double partial_limit = 30.0;
-
 bool found(const selection& s) { return s.status == milp_status::optimal || s.status == milp_status::feasible; }
 
 class stopwatch {
@@ -38,12 +35,21 @@ solution routed(const board& b, const selection& sel, const stopwatch& clock)
     return s;
 }
 
-std::string no_answer(const selection& sel, double limit)
+// Why the search left pins out, or found nothing at all.
+std::vector<std::string> gaps_left(const board& b, const selection& sel)
 {
-    if (sel.status == milp_status::infeasible) return "the cables and connectors do not all fit; there is not even a partial routing";
-    std::ostringstream out;
-    out << "no routing was found within " << limit << " s; move parts apart or raise milpTimeLimit";
-    return out.str();
+    std::ostringstream limit;
+    limit << " within " << b.params.milpTimeLimit << " s";
+    if (!found(sel)) return {"no routing was found" + limit.str() + "; move parts apart or raise milpTimeLimit"};
+    std::vector<std::string> out;
+    for (const net_pin& pin : sel.skipped) {
+        const std::string who = pin_label(b, pin);
+        out.push_back(b.terminals[pin.net].net + ": " +
+                      (sel.status == milp_status::optimal
+                           ? "no room for a cable to " + who + " beside the other cables, holes and connectors"
+                           : "no cable to " + who + " was found" + limit.str()));
+    }
+    return out;
 }
 
 }  // namespace
@@ -72,20 +78,18 @@ solution solve(const board& b, const std::function<void(const solution&)>& on_be
             const solution s = routed(b, sel, clock);
             if (s.check.ok) on_better(s);
         };
-    selection sel = select_cables(b, offered, o);
-    if (sel.status == milp_status::infeasible) {
-        o.may_skip = true;
-        o.on_better = {};
-        o.time_limit = std::clamp(b.params.milpTimeLimit - clock.seconds(), 1.0, partial_limit);
-        sel = select_cables(b, offered, o);
-    }
+    const selection sel = select_cables(b, offered, o);
 
     solution s = routed(b, sel, clock);
     std::vector<std::string> why = reach.messages;
-    for (const net_pin& pin : sel.skipped)
-        why.push_back(b.terminals[pin.net].net + ": no room for a cable to " + pin_label(b, pin) +
-                      " beside the other cables, holes and connectors");
-    if (!found(sel)) why.push_back(no_answer(sel, b.params.milpTimeLimit));
+    for (std::string& m : gaps_left(b, sel)) why.push_back(std::move(m));
+    // the reasons already name the pads, so the verifier's list of what follows from them goes
+    const auto explained = [&](const std::string& m) {
+        return m.ends_with(" not reached") && std::any_of(why.begin(), why.end(), [&](const std::string& reason) {
+            return reason.compare(0, reason.find(": ") + 2, m, 0, m.find(": ") + 2) == 0;
+        });
+    };
+    if (found(sel)) std::erase_if(s.check.messages, explained);
     s.check.messages.insert(s.check.messages.begin(), why.begin(), why.end());
     s.check.ok = s.check.ok && why.empty();
     return s;

@@ -46,12 +46,14 @@ export class JointList {
     row.addEventListener("click", () => this.on.selectJoint(selected ? null : index));
     const choices = pinChoices(joint);
     const cells = [pick, lengthText(joint.length), choices.length > 0 ? `${choices.at(-1)} pins` : "None", this.pins(index, name, choices, pins)];
-    row.append(...cells.map((content) => {
+    const [nameCell, length, fits, count] = cells.map((content) => {
       const cell = el("td");
       if (typeof content === "string") cell.textContent = content;
       else cell.append(content);
       return cell;
-    }));
+    }) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    if (choices.length === 0) fits.title = "No connector fits this joint the way the net folds";
+    row.append(nameCell, length, fits, count);
     return row;
   }
 

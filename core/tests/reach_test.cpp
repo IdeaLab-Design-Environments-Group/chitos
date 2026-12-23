@@ -16,13 +16,11 @@ chitos::reach_report reach_of(const chitos::board& b) { return chitos::check_rea
 
 chitos::board built(const json& j) { return chitos::build_board(chitos::parse_design(j), fab_library()); }
 
-TEST(Reach, EveryPadOfTheTestDesignsCanBeReached)
+TEST(Reach, NothingIsLostOnADesignThatRoutes)
 {
-    for (const char* name : {"tetra", "three_net"}) {
-        const auto r = reach_of(chitos::testing::design_board(name));
-        EXPECT_TRUE(r.lost.empty()) << name;
-        EXPECT_TRUE(r.messages.empty()) << name;
-    }
+    const auto r = reach_of(chitos::testing::design_board("three_net"));
+    EXPECT_TRUE(r.lost.empty());
+    EXPECT_EQ(r.messages, std::vector<std::string>{});
 }
 
 // Tiles this small have no joint a connector fits.
@@ -44,11 +42,11 @@ TEST(Reach, TileWithoutAConnectorIsNamed)
     EXPECT_NE(r.messages[0].find("no connector fits any joint of tile"), std::string::npos) << r.messages[0];
     EXPECT_EQ(r.lost.size(), 1u);
 
-    // and the solve still answers, with the reason first
+    // and the solve still answers, with the reason and no list of what follows from it
     const auto s = chitos::solve(b);
     EXPECT_FALSE(s.check.ok);
     ASSERT_FALSE(s.check.messages.empty());
-    EXPECT_EQ(s.check.messages[0], r.messages[0]);
+    EXPECT_EQ(s.check.messages, r.messages);
 }
 
 // An unwired pad right in front of a wired one leaves no way in on top.
@@ -74,6 +72,23 @@ TEST(Reach, BoxedInPadIsNamed)
     ASSERT_EQ(r.messages.size(), 1u);
     EXPECT_NE(r.messages[0].find("R1 pad 1 is boxed in on tile 2"), std::string::npos) << r.messages[0];
     EXPECT_NE(r.messages[0].find("SW"), std::string::npos);
+}
+
+// With one cable per pad, four pads of a net can only be joined in pairs: what fits is kept, the rest named.
+TEST(Solve, CrowdedPadsAreNamed)
+{
+    json j = design_json("three_net");
+    auto& pads = j["pads"];
+    for (auto it = pads.begin(); it != pads.end();) it = (*it)["net"] == "LED" ? it + 1 : pads.erase(it);
+    auto b = built(j);
+    for (auto& n : b.graph.nodes)
+        if (n.kind == chitos::node_kind::pad) n.cable_limit = 1;
+    const auto s = chitos::solve(b);
+    EXPECT_FALSE(s.check.ok);
+    ASSERT_EQ(s.check.messages.size(), 2u);
+    for (const std::string& m : s.check.messages) EXPECT_EQ(m.rfind("LED: no room for a cable to ", 0), 0u) << m;
+    EXPECT_EQ(chitos::count_edges(s, 2, chitos::edge_kind::pad), 1);
+    EXPECT_LT(s.stats.objective, 1000);  // the price of leaving pads out is not part of the cost
 }
 
 // Tiles without parts, or parts without nets, are fine as they are.

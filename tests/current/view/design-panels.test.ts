@@ -37,6 +37,7 @@ describe("JointList", () => {
   it("offers no pins where no connector fits", () => {
     const { rows } = setup([{ ...tiles.joints[0]!, maxPins: 0 }]);
     expect(textOf(rows[0])).toBe("Seam 1 70 mm None –");
+    expect(all(rows[0], "td")[2]!.title).toBe("No connector fits this joint the way the net folds");
   });
 
   it("selects by row, and lets go of the selected one", () => {

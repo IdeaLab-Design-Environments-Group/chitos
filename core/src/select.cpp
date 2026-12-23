@@ -16,7 +16,7 @@ namespace chitos {
 namespace {
 
 constexpr std::size_t pin_pads = 2;  // pads each pogo end is paired with, nearest first
-constexpr double skip_cost = 1e4;    // mm-equivalent cost of leaving a pin without a cable
+constexpr double skip_cost = 1e4;    // mm-equivalent price of leaving a pin without a cable, beyond any routing
 constexpr int max_group = 3;         // tiles; more rows than larger groups are worth
 constexpr double unlimited = 1e30;
 
@@ -205,6 +205,7 @@ public:
                 if (on(z_[q][n])) s.pogo_use.push_back({static_cast<int>(q), static_cast<int>(n)});
         for (const auto& [pin, var] : skips_)
             if (on(var)) s.skipped.push_back(pin);
+        s.objective -= skip_cost * static_cast<double>(s.skipped.size());
         return s;
     }
 
@@ -276,11 +277,10 @@ private:
             return;
         }
         std::map<int, int> skip;  // pin -> variable, 1 when it is left out
-        if (options_.may_skip)
-            for (std::size_t i = 1; i < pins.size(); ++i) {
-                skip[pins[i]] = m_.add_var(skip_cost, 0, 1, true);
-                skips_.push_back({{n, pins[i]}, skip[pins[i]]});
-            }
+        for (std::size_t i = 1; i < pins.size(); ++i) {
+            skip[pins[i]] = m_.add_var(skip_cost, 0, 1, true);
+            skips_.push_back({{n, pins[i]}, skip[pins[i]]});
+        }
         add_flow(n, pins, skip);
         add_degrees(n, pins, skip);
         add_tree(n, pins, skip);
@@ -357,7 +357,10 @@ private:
                 if (!degree.count(v)) m_.upper[z_[q][n]] = 0;
         for (auto& [pin, r] : pin_degree) {
             if (std::find(pins.begin(), pins.end(), pin) == pins.end()) continue;
-            if (skip.count(pin)) r.push_back({skip.at(pin), 1});
+            // the first pin needs none only once every other is left out
+            for (const auto& [other, var] : skip)
+                if (pin == pins.front()) r.push_back({var, 1.0 / static_cast<double>(skip.size())});
+                else if (other == pin) r.push_back({var, 1});
             m_.add_row(r, 1, unlimited);
         }
     }

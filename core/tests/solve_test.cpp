@@ -105,19 +105,6 @@ TEST(Solve, BetterRoutingsAreCompleteAndGetCheaper)
     EXPECT_GE(costs.back(), last.stats.objective - 1e-6);
 }
 
-// Two cables cannot both leave a pad that takes one: the router keeps what fits and names what does not.
-TEST(Solve, CrowdedPadIsNamed)
-{
-    auto b = chitos::testing::design_board("three_net");
-    for (auto& n : b.graph.nodes)
-        if (n.kind == chitos::node_kind::pad) n.cable_limit = 1;
-    const auto s = chitos::solve(b);
-    EXPECT_FALSE(s.check.ok);
-    ASSERT_FALSE(s.check.messages.empty());
-    EXPECT_NE(s.check.messages[0].find("no room for a cable to"), std::string::npos) << s.check.messages[0];
-    EXPECT_FALSE(s.b.holes.empty());
-}
-
 TEST(Solve, VerifierCatchesBridgeBetweenNets)
 {
     auto s = solved("three_net");

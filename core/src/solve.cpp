@@ -10,6 +10,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -22,13 +23,6 @@ namespace {
 constexpr int offer_turns = 4;  // times more cables are offered while pins are left out
 
 bool found(const selection& s) { return s.status == milp_status::optimal || s.status == milp_status::feasible; }
-
-// The one that leaves fewer pins out, then the cheaper one.
-selection better_of(selection a, selection b)
-{
-    if (!found(b)) return a;
-    return std::pair{b.skipped.size(), b.objective} <= std::pair{a.skipped.size(), a.objective} ? b : a;
-}
 
 // Adds the cables that are not among those offered. Returns whether there were any.
 bool add_new(std::vector<offered_cable>& offered, std::vector<offered_cable> more)
@@ -51,18 +45,6 @@ public:
 private:
     std::chrono::steady_clock::time_point start_{std::chrono::steady_clock::now()};
 };
-
-solution routed(const board& b, const selection& sel, const stopwatch& clock)
-{
-    solution s{b, {}, {}, {}};
-    s.routes = apply_selection(s.b, sel);
-    s.check = check_routes(s.b, s.routes);
-    s.stats.seconds = clock.seconds();
-    if (found(sel)) s.stats.gap = sel.gap;
-    s.stats.objective = sel.objective;
-    s.stats.notes = b.notes;
-    return s;
-}
 
 // More nets than any connector has pins, or an empty string. All of them may have to go through one joint.
 std::string too_few_pins(const board& b)
@@ -87,7 +69,6 @@ std::vector<std::string> gaps_left(const board& b, const selection& sel)
     limit << " within " << b.params.milpTimeLimit << " s";
     if (!found(sel)) return {"no routing was found" + limit.str() + "; move parts apart or raise milpTimeLimit"};
     std::vector<std::string> out;
-    if (const std::string few = too_few_pins(b); !sel.skipped.empty() && !few.empty()) out.push_back(few);
     for (const net_pin& pin : sel.skipped) {
         const std::string who = pin_label(b, pin);
         out.push_back(b.terminals[pin.net].net + ": " +
@@ -97,6 +78,77 @@ std::vector<std::string> gaps_left(const board& b, const selection& sel)
     }
     return out;
 }
+
+// A board, the cables offered on it and the best choice of them so far.
+struct attempt {
+    board b;
+    std::vector<offered_cable> offered;
+    reach_report reach;
+    selection sel;
+
+    bool complete() const { return found(sel) && reach.lost.empty() && sel.skipped.empty(); }
+    std::pair<std::size_t, double> cost() const { return {reach.lost.size() + sel.skipped.size(), sel.objective}; }
+};
+
+class router {
+public:
+    router(double time_limit, std::function<void(const solution&)> on_better)
+        : time_limit_{time_limit}, on_better_{std::move(on_better)}
+    {
+    }
+
+    // Offers more cables, clear of those chosen, as long as pins are left out.
+    attempt route(board b) const
+    {
+        attempt a{std::move(b), {}, {}, {}};
+        a.offered = offer_cables(a.b);
+        a.reach = check_reach(a.b, a.offered);
+        improve(a, true);
+        for (int turn = 0; turn < offer_turns && !a.sel.skipped.empty() && time_left() > 0; ++turn) {
+            if (!add_new(a.offered, offer_cables(a.b, a.sel.cables))) break;
+            improve(a, true);
+        }
+        return a;
+    }
+
+    double time_left() const { return time_limit_ - clock_.seconds(); }
+
+    // Searches the cables on offer to the end.
+    void finish(attempt& a) const { improve(a, false); }
+
+    solution result(const board& b, const selection& sel) const
+    {
+        solution s{b, {}, {}, {}};
+        s.routes = apply_selection(s.b, sel);
+        s.check = check_routes(s.b, s.routes);
+        s.stats.seconds = clock_.seconds();
+        if (found(sel)) s.stats.gap = sel.gap;
+        s.stats.objective = sel.objective;
+        s.stats.notes = b.notes;
+        return s;
+    }
+
+private:
+    stopwatch clock_;
+    double time_limit_{};
+    std::function<void(const solution&)> on_better_;
+
+    void improve(attempt& a, bool settle) const
+    {
+        select_options o;
+        o.lost = a.reach.lost;
+        o.time_limit = time_left();
+        o.settle = settle;
+        if (on_better_)
+            o.on_better = [&](const selection& sel) {
+                const solution s = result(a.b, sel);
+                if (s.check.ok) on_better_(s);
+            };
+        selection sel = select_cables(a.b, a.offered, o);
+        const auto cost = [](const selection& x) { return std::pair{x.skipped.size(), x.objective}; };
+        if (!found(a.sel) || (found(sel) && cost(sel) <= cost(a.sel))) a.sel = std::move(sel);
+    }
+};
 
 }  // namespace
 
@@ -114,31 +166,24 @@ verification check_routes(const board& b, const std::vector<net_route>& routes)
 
 solution solve(const board& b, const std::function<void(const solution&)>& on_better)
 {
-    const stopwatch clock;
-    std::vector<offered_cable> offered = offer_cables(b);
-    const reach_report reach = check_reach(b, offered);
-    select_options o;
-    o.lost = reach.lost;
-    if (on_better)
-        o.on_better = [&](const selection& sel) {
-            const solution s = routed(b, sel, clock);
-            if (s.check.ok) on_better(s);
-        };
-    const auto select = [&](bool settle) {
-        o.settle = settle;
-        o.time_limit = b.params.milpTimeLimit - clock.seconds();
-        return select_cables(b, offered, o);
-    };
-    selection sel = select(true);
-    for (int turn = 0; turn < offer_turns && !sel.skipped.empty(); ++turn) {
-        if (!add_new(offered, offer_cables(b, sel.cables))) break;
-        sel = better_of(std::move(sel), select(true));
+    const router r{b.params.milpTimeLimit, on_better};
+    attempt best = r.route(b);
+    for (board tried = b; !best.complete() && r.time_left() > 0;) {
+        // shorter connectors leave more room
+        std::optional<board> smaller = with_fewer_pins(tried);
+        if (!smaller) break;
+        tried = std::move(*smaller);
+        attempt next = r.route(tried);
+        if (found(next.sel) && (!found(best.sel) || next.cost() < best.cost())) best = std::move(next);
     }
-    if (!sel.skipped.empty()) sel = better_of(std::move(sel), select(false));
+    if (!best.sel.skipped.empty() && r.time_left() > 0) r.finish(best);
 
-    solution s = routed(b, sel, clock);
-    std::vector<std::string> why = reach.messages;
-    for (std::string& m : gaps_left(b, sel)) why.push_back(std::move(m));
+    const selection& sel = best.sel;
+    solution s = r.result(best.b, sel);
+    std::vector<std::string> why = best.reach.messages;
+    // the pins the design asked for, not those of a smaller try
+    if (const std::string few = too_few_pins(b); !sel.skipped.empty() && !few.empty()) why.push_back(few);
+    for (std::string& m : gaps_left(best.b, sel)) why.push_back(std::move(m));
     // the reasons already name the pads, so the verifier's list of what follows from them goes
     const auto explained = [&](const std::string& m) {
         const bool follows = m.ends_with(" not reached") || m.find(": no connectors join tile ") != std::string::npos;

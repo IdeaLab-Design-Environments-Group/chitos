@@ -179,6 +179,39 @@ TEST(Board, HolderTabBlocksTheConnectorItPointsTo)
     }
 }
 
+TEST(Board, FewerPinsOnlyWhereTheDesignLeavesThemOpen)
+{
+    auto j = design_json("three_net");
+    j["jointPins"] = {nullptr, 5, 2};
+    const auto b = chitos::build_board(chitos::parse_design(j), fab_library());
+    ASSERT_EQ(b.params.pogoPins, (std::vector<int>{4, 5, 2, 4, 4, 4}));
+    const auto three = chitos::with_fewer_pins(b);
+    ASSERT_TRUE(three.has_value());
+    EXPECT_EQ(three->params.pogoPins, (std::vector<int>{3, 5, 2, 3, 3, 3}));
+    const auto two = chitos::with_fewer_pins(*three);
+    ASSERT_TRUE(two.has_value());
+    EXPECT_EQ(two->params.pogoPins, (std::vector<int>{2, 5, 2, 2, 2, 2}));
+    EXPECT_FALSE(chitos::with_fewer_pins(*two).has_value());
+}
+
+// The smaller board is the one the design would have given with these pins.
+TEST(Board, FewerPinsMakeTheSameBoardAsAskingForThem)
+{
+    auto j = design_json("three_net");
+    const auto smaller = chitos::with_fewer_pins(design_board("three_net"));
+    j["jointPins"] = std::vector<int>(6, 3);
+    const auto asked = chitos::build_board(chitos::parse_design(j), fab_library());
+    ASSERT_TRUE(smaller.has_value());
+    EXPECT_EQ(smaller->connectors.size(), asked.connectors.size());
+    EXPECT_EQ(smaller->connector_blocker, asked.connector_blocker);
+    ASSERT_EQ(smaller->graph.nodes.size(), asked.graph.nodes.size());
+    for (std::size_t i = 0; i < asked.graph.nodes.size(); ++i) {
+        EXPECT_EQ(smaller->graph.nodes[i].label, asked.graph.nodes[i].label);
+        EXPECT_EQ(smaller->graph.nodes[i].pos, asked.graph.nodes[i].pos);
+    }
+    for (std::size_t n = 0; n < asked.terminals.size(); ++n) EXPECT_EQ(smaller->terminals[n].nodes, asked.terminals[n].nodes);
+}
+
 // A pin's tail would come out under the part standing there.
 TEST(Board, PartOverAConnectorBlocksIt)
 {

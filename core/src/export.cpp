@@ -92,7 +92,7 @@ json joints_json(const net& n, const params& p)
                        {"hinge", j.hinge},
                        {"length", n.faces[j.face_a].side_length(j.side_a)},
                        {"dihedral", dihedral_angle(n, j)},
-                       {"maxPins", largest_fit(n, j, p)}});
+                       {"maxPins", max_pins(n, j, p)}});
     return out;
 }
 

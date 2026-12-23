@@ -53,6 +53,7 @@ struct board {
     chitos::params params;
     chitos::net net;
     std::vector<std::string> notes;  // from make_tiles
+    std::vector<char> pins_open;     // per joint, whether the design leaves its connector's pins to the router
     std::vector<pogo_connector> connectors;
     std::vector<int> connector_blocker;  // the part standing where each connector would go, -1 if none
     std::vector<pogo_pair> pogos;
@@ -68,6 +69,10 @@ struct board {
 // the part. Throws design_error if a part or pad cannot be where the design puts it.
 board build_board(const design& d, const footprint_texts& footprints);
 
+// The same board with one pin less in the connectors of every joint the design leaves open, down to 2. Nothing if
+// that changes no joint.
+std::optional<board> with_fewer_pins(const board& b);
+
 // The pad's outline on its face.
 polygon pad_outline(const part& pt, const part_pad& pad);
 
@@ -80,9 +85,6 @@ void place_contacts(board& b);
 
 // "hinge 2" or "seam 1": joints are numbered from 1 within their kind.
 std::string joint_label(const std::vector<joint>& joints, int j);
-
-// Stands in for max_pins of pogo.hpp until that is merged: the most pins of a connector that closes on this joint.
-int largest_fit(const net& n, const joint& j, const params& p);
 
 // Nets with pads on more than one tile, which connectors have to carry.
 int crossing_nets(const std::vector<part>& parts);

@@ -154,18 +154,18 @@ int add_node(board& b, node_kind kind, int face, layer_side side, const vec2& po
 }
 
 // Pins per joint: what the design asks for, or else enough for every net that crosses between tiles, if they fit.
-std::vector<int> connector_sizes(const board& b, const std::vector<std::optional<int>>& chosen)
+void size_connectors(board& b, const std::vector<std::optional<int>>& chosen)
 {
     const int nets = std::max(min_connector_pins, crossing_nets(b.parts));
-    std::vector<int> out;
+    b.params.pogoPins.clear();
     const std::vector<joint> joints = net_joints(b.net);
     for (std::size_t j = 0; j < joints.size(); ++j) {
-        const bool fixed = j < chosen.size() && chosen[j];
-        out.push_back(fixed ? *chosen[j] : std::clamp(largest_fit(b.net, joints[j], b.params), min_connector_pins, nets));
+        const bool open = j >= chosen.size() || !chosen[j];
+        b.pins_open.push_back(open ? 1 : 0);
+        b.params.pogoPins.push_back(open ? std::clamp(max_pins(b.net, joints[j], b.params), min_connector_pins, nets) : *chosen[j]);
     }
     // a surface of one tile has no joints, but the list may not be empty
-    if (out.empty()) out.push_back(min_connector_pins);
-    return out;
+    if (joints.empty()) b.params.pogoPins.push_back(min_connector_pins);
 }
 
 // Each pin and pad has a tail through the tile; its cable is soldered to the tail on top.
@@ -233,6 +233,17 @@ int blocker_of(const board& b, const pogo_connector& c)
     return -1;
 }
 
+// The candidate connectors of params::pogoPins, and the graph of their contacts and the parts' pads.
+void add_connectors(board& b)
+{
+    pogo_set pogo = pogo_candidates(b.net, b.params);
+    b.connectors = std::move(pogo.connectors);
+    b.pogos = std::move(pogo.pairs);
+    add_pogos(b);
+    add_pads(b);
+    for (const pogo_connector& c : b.connectors) b.connector_blocker.push_back(blocker_of(b, c));
+}
+
 }  // namespace
 
 polygon pad_outline(const part& pt, const part_pad& pad)
@@ -272,21 +283,6 @@ std::string joint_label(const std::vector<joint>& joints, int j)
     return (joints[j].hinge ? "hinge " : "seam ") + std::to_string(number);
 }
 
-int largest_fit(const net& n, const joint& j, const params& p)
-{
-    const double length = n.faces[j.face_a].side_length(j.side_a);
-    const auto spans = closing_intervals(n, j, p);
-    for (int pins = max_connector_pins; pins >= min_connector_pins; --pins) {
-        const double pin_span = (pins - 1) * p.pogoPitch;
-        const double housing = pogo_housing_length(pins, p);
-        for (const auto& [from, to] : spans)
-            if (std::max(from * length + pin_span / 2, p.pogoCornerInset + housing / 2) <=
-                std::min(to * length - pin_span / 2, length - p.pogoCornerInset - housing / 2))
-                return pins;
-    }
-    return 0;
-}
-
 int crossing_nets(const std::vector<part>& parts)
 {
     std::map<int, std::set<int>> tiles;
@@ -324,14 +320,26 @@ board build_board(const design& d, const footprint_texts& footprints)
     check_solder_room(b.parts, b.params);
     for (const std::string& name : d.nets) b.terminals.push_back({name, {}});
 
-    b.params.pogoPins = connector_sizes(b, d.joint_pins);
-    pogo_set pogo = pogo_candidates(b.net, b.params);
-    b.connectors = std::move(pogo.connectors);
-    b.pogos = std::move(pogo.pairs);
-    add_pogos(b);
-    add_pads(b);
-    for (const pogo_connector& c : b.connectors) b.connector_blocker.push_back(blocker_of(b, c));
+    size_connectors(b, d.joint_pins);
+    add_connectors(b);
     return b;
+}
+
+std::optional<board> with_fewer_pins(const board& b)
+{
+    board out;
+    out.params = b.params;
+    out.net = b.net;
+    out.notes = b.notes;
+    out.pins_open = b.pins_open;
+    out.parts = b.parts;
+    for (part& pt : out.parts) pt.pad_nodes.clear();
+    for (const terminal_set& t : b.terminals) out.terminals.push_back({t.net, {}});
+    for (std::size_t j = 0; j < out.pins_open.size(); ++j)
+        if (out.pins_open[j]) out.params.pogoPins[j] = std::max(min_connector_pins, out.params.pogoPins[j] - 1);
+    if (out.params.pogoPins == b.params.pogoPins) return std::nullopt;
+    add_connectors(out);
+    return out;
 }
 
 }  // namespace chitos

@@ -119,6 +119,22 @@ TEST(Solve, NetPassesThroughAnEmptyTile)
     EXPECT_EQ(chitos::connectors_used(s).size(), 2u);
 }
 
+// Four nets ask for 4 pins, but turned like this the resistor leaves no room beside connectors that long.
+TEST(Solve, OpenJointsTakeFewerPinsWhenPadsAreLeftOut)
+{
+    json j = design_json("three_net");
+    for (json& pt : j["parts"]) {
+        if (pt["id"] == "R1") pt.update({{"pos", {72.5, 35.8}}, {"rot", 135}});
+        if (pt["id"] == "D3") pt.update({{"pos", {24.1, 48.5}}, {"rot", 180}});
+    }
+    const auto b = built(j);
+    EXPECT_EQ(b.params.pogoPins, std::vector<int>(6, 4));
+    const auto s = chitos::solve(b);
+    EXPECT_TRUE(s.check.ok);
+    EXPECT_EQ(s.check.messages, std::vector<std::string>{});
+    EXPECT_EQ(s.b.params.pogoPins, std::vector<int>(6, 3));
+}
+
 // Costs proven best for milpGap 0 and 20 cableCandidates; losing good cables or ruling out good routings shows here.
 TEST(Solve, CostsStayNearTheBest)
 {

@@ -30,7 +30,8 @@ struct solution {
 };
 
 // Picks cables and connectors in one MILP, rebuilds the graph from them and verifies. If a net cannot be routed the
-// solution holds what could be, and check.messages says which pads are left and why.
+// solution holds what could be, and check.messages says which pads are left and why. As long as pads are left, it tries
+// again with one pin less at the joints whose pins the design leaves open.
 // on_better gets every better routing found on the way that passes the same checks.
 solution solve(const board& b, const std::function<void(const solution&)>& on_better = {});
 

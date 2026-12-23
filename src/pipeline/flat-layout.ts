@@ -59,7 +59,7 @@ export function unfoldPatch(cut: { mesh: TriMesh }, patchFaces: number[]): Vec2[
     flat[s2] = { x, y };
   }
 
-  const placeAcross = (a: number, b: number, c: number, oppositeTo: number): Vec2 => {
+  const placeAcross = (a: number, b: number, c: number): Vec2 => {
     const pa = flat[a]!;
     const pb = flat[b]!;
     const lab = Math.hypot(pb.x - pa.x, pb.y - pa.y);
@@ -69,11 +69,8 @@ export function unfoldPatch(cut: { mesh: TriMesh }, patchFaces: number[]): Vec2[
     const y = Math.sqrt(Math.max(0, lac * lac - x * x));
     const ux = (pb.x - pa.x) / lab;
     const uy = (pb.y - pa.y) / lab;
-    // n̂ = û rotated +90°, sign puts c opposite oppositeTo
-    const po = flat[oppositeTo]!;
-    const sideO = cross2(pb.x - pa.x, pb.y - pa.y, po.x - pa.x, po.y - pa.y);
-    const sign = sideO > 0 ? -1 : 1;
-    return { x: pa.x + x * ux + sign * y * -uy, y: pa.y + x * uy + sign * y * ux };
+    // Right of a to b, as faces run anticlockwise. The placed face may be a sliver, too thin to tell its side.
+    return { x: pa.x + x * ux + y * uy, y: pa.y + x * uy - y * ux };
   };
 
   const visited = new Set<number>([f0]);
@@ -81,11 +78,11 @@ export function unfoldPatch(cut: { mesh: TriMesh }, patchFaces: number[]): Vec2[
   while (queue.length > 0) {
     const f = queue.shift()!;
     const [i, j, k] = mesh.faces[f];
-    for (const [a, b, c] of [[i, j, k], [j, k, i], [k, i, j]] as [number, number, number][]) {
+    for (const [a, b] of [[i, j], [j, k], [k, i]] as [number, number][]) {
       for (const g of edgeFaces.get(edgeKey(a, b)) ?? []) {
         if (g === f || visited.has(g) || !inPatch.has(g)) continue;
         const gc = mesh.faces[g].find((v) => v !== a && v !== b)!;
-        const pos = placeAcross(a, b, gc, c);
+        const pos = placeAcross(a, b, gc);
         if (flat[gc] === null) {
           flat[gc] = pos;
         } else {

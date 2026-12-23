@@ -4,7 +4,7 @@
  */
 
 import { distance } from "../core/vec3.js";
-import { edgeKey, edgeLength, faceAngles, vertexWedges } from "./mesh.js";
+import { edgeKey, edgeLength, faceAngles, innerEdges, vertexWedges } from "./mesh.js";
 import { countFlatOverlaps, cross2, findSelfOverlap, unfoldPatch } from "./flat-layout.js";
 import { shortestPaths } from "./plan-cuts.js";
 import { cutKeepsOnePiece, labelComponents } from "./sheet-components.js";
@@ -59,6 +59,11 @@ const SNAP_ANG = 1e-7;
 
 /** Vent-carve length snap (mm): crossings closer than this to an endpoint reuse it. */
 const SNAP_LEN = 1e-6;
+
+export interface UnfoldOptions {
+  pruneRelief?: boolean;
+  tileOf?: readonly number[];
+}
 
 export interface CutMesh {
   mesh: TriMesh;
@@ -749,13 +754,16 @@ export function cutAlongEdges(
   return { mesh: { vertices: outVerts, faces: remappedFaces }, origVertex: outOrig, goalPos: outGoal, lips: outLips, vents: outVents };
 }
 
-/** Cut, vent, flatten, relief loop. Sheet must stay one piece, relief adds edges up to RELIEF_MAX. */
+/**
+ * Cut, vent, flatten, relief loop. Sheet must stay one piece, relief adds edges up to RELIEF_MAX.
+ * tileOf: rigid tile of each face. Relief goes through a tile only where nothing else helps.
+ */
 export function seamedUnfold(
   mesh: TriMesh,
   topo: MeshTopology,
   plan: CutPlan,
   defects: DefectReport,
-  opts: { pruneRelief?: boolean } = {},
+  opts: UnfoldOptions = {},
 ): UnfoldResult {
   reliefDeadline = Date.now() + RELIEF_SEARCH_BUDGET_MS; // one budget for the whole relief loop
   try {
@@ -770,9 +778,10 @@ function seamedUnfoldWithinBudget(
   topo: MeshTopology,
   plan: CutPlan,
   defects: DefectReport,
-  opts: { pruneRelief?: boolean },
+  opts: UnfoldOptions,
 ): UnfoldResult {
   const pruneRelief = opts.pruneRelief ?? false;
+  const inner = innerEdges(topo, opts.tileOf ?? mesh.faces.map((_, f) => f));
   const cutSet = new Set(plan.cutEdges);
   const reliefEdges: number[] = [];
 
@@ -852,8 +861,13 @@ function seamedUnfoldWithinBudget(
       );
     }
 
-    const added = addReliefCut(mesh, topo, cut, flat, overlap, cutSet, ventAngles);
-    reliefEdges.push(...added);
+    const relieve = (barred: ReadonlySet<number>): number[] => addReliefCut(mesh, topo, cut, flat, overlap, cutSet, ventAngles, barred);
+    try {
+      reliefEdges.push(...relieve(inner));
+    } catch (err) {
+      if (inner.size === 0 || err instanceof ReliefBudgetError || !(err instanceof PipelineError)) throw err;
+      reliefEdges.push(...relieve(new Set()));
+    }
   }
   /* istanbul ignore next */
   throw new PipelineError("unfold", "unreachable");
@@ -914,7 +928,10 @@ function pruneReliefEdges(
   return removed;
 }
 
-/** Cut the shortest interior path to a vertex of the later overlapping face, if the sheet stays one piece. */
+/**
+ * Cut the shortest interior path to a vertex of the later overlapping face, if the sheet stays one piece.
+ * Barred edges are not cut.
+ */
 function addReliefCut(
   mesh: TriMesh,
   topo: MeshTopology,
@@ -923,6 +940,7 @@ function addReliefCut(
   overlap: [number, number],
   cutSet: Set<number>,
   ventAngles: Map<number, number>,
+  barred: ReadonlySet<number>,
 ): number[] {
   const [, f2] = overlap; // later face in BFS order is the limb to free
   const tri = cut.mesh.faces[f2];
@@ -949,7 +967,7 @@ function addReliefCut(
   }
   for (const v of topo.boundaryVertices) sources.add(v);
 
-  const res = shortestPaths(mesh, topo, [...sources]);
+  const res = shortestPaths(mesh, topo, [...sources], topo.edges.map((_, e) => (barred.has(e) ? Infinity : edgeLength(mesh, topo, e))));
 
   // try f2's vertices nearest the overlap first, take the first safe non-empty path
   const candidates = [...tri]
@@ -978,7 +996,7 @@ function addReliefCut(
     const sb = cut.origVertex[b];
     if (sa < 0 || sb < 0) continue;
     const e = topo.edgeIndex.get(edgeKey(sa, sb));
-    if (e === undefined || cutSet.has(e) || topo.edges[e].faces.length !== 2) continue;
+    if (e === undefined || cutSet.has(e) || barred.has(e) || topo.edges[e].faces.length !== 2) continue;
     edgeCandidates.push({ e, l: edgeLength(mesh, topo, e) });
   }
   edgeCandidates.sort((p, q) => p.l - q.l);
@@ -1016,7 +1034,7 @@ function addReliefCut(
   let bestRemove = -1;
   // an overlap-free move can't be beaten, stop at the first
   for (let add = 0; add < topo.edges.length && best > 0 && work < SWAP_WORK_BUDGET; add++) {
-    if (cutSet.has(add) || topo.edges[add].faces.length !== 2) continue;
+    if (cutSet.has(add) || barred.has(add) || topo.edges[add].faces.length !== 2) continue;
     const withAdd = [...cutSet, add];
     const nAdd = overlapsFor(withAdd, best - 1);
     if (nAdd < best) {

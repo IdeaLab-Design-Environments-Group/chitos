@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { angleDefects } from "../../../src/pipeline/curvature.js";
-import { buildTopology } from "../../../src/pipeline/mesh.js";
+import { buildTopology, innerEdges } from "../../../src/pipeline/mesh.js";
 import { planCuts } from "../../../src/pipeline/plan-cuts.js";
+import { triangulate } from "../../../src/pipeline/triangulate.js";
 import {
   RELIEF_MAX,
   cutAlongEdges,
@@ -236,5 +237,50 @@ describe("seamedUnfold (relief pruning)", () => {
     expect(result.reliefPruned).toBe(0);
     expect(result.patchCount).toBe(1);
     expect(findSelfOverlap(result.flat, result.faces)).toBeNull();
+  });
+});
+
+describe("seamedUnfold with rigid tiles", () => {
+  it("relieves an overlap along the sides of tiles, not through them", () => {
+    // a low prism whose sides overlap when it is cut along the planned edges only
+    const ring = [[1, 0], [2.8, 8.6], [-2.4, 1.8], [-4, -2.9], [0.6, -1.9]] as const;
+    const n = ring.length;
+    const base = triangulate(ring);
+    const prism: TriMesh = {
+      vertices: [0, 2].flatMap((z) => ring.map(([x, y]) => ({ x, y, z }))),
+      faces: [
+        ...base.map(([a, b, c]): [number, number, number] => [a, c, b]),
+        ...base.map(([a, b, c]): [number, number, number] => [a + n, b + n, c + n]),
+        ...ring.flatMap((_, i): [number, number, number][] => {
+          const j = (i + 1) % n;
+          return [[i, j, j + n], [i, j + n, i + n]];
+        }),
+      ],
+    };
+    const tileOf = prism.faces.map((_, f) => (f < 2 * base.length ? Math.floor(f / base.length) : 2 + Math.floor((f - 2 * base.length) / 2)));
+    const topo = buildTopology(prism);
+    const inner = innerEdges(topo, tileOf);
+    const defects = angleDefects(prism, topo);
+    const plan = planCuts(prism, topo, defects, { lambda: 0, strategy: "dart", tileOf });
+    const throughTiles = (options: { tileOf?: number[] }) => {
+      const { reliefEdges, flat, faces } = seamedUnfold(prism, topo, plan, defects, options);
+      expect(reliefEdges.length).toBeGreaterThan(0);
+      expect(findSelfOverlap(flat, faces)).toBeNull();
+      return reliefEdges.filter((e) => inner.has(e)).length;
+    };
+    expect(throughTiles({})).toBe(1);
+    expect(throughTiles({ tileOf })).toBe(0);
+  });
+});
+
+describe("unfoldPatch across a sliver", () => {
+  it("does not turn over what lies behind a face without height", () => {
+    // the second face is a line, from corner 1 to 2 by way of 3
+    const patch: TriMesh = {
+      vertices: [{ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }, { x: 0, y: 10, z: 0 }, { x: 5, y: 5, z: 0 }, { x: 10, y: 10, z: 0 }],
+      faces: [[0, 1, 2], [2, 1, 3], [2, 3, 4], [3, 1, 4]],
+    };
+    const flat = unfoldPatch({ mesh: patch }, [0, 1, 2, 3]);
+    patch.vertices.forEach((v, i) => expect(Math.hypot(flat[i]!.x - v.x, flat[i]!.y - v.y), `corner ${i}`).toBeLessThan(1e-6));
   });
 });

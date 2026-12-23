@@ -3,7 +3,7 @@
  * Forest touches each boundary loop once, on open surfaces each δ<0 slit takes its own path out.
  */
 
-import { edgeLength } from "./mesh.js";
+import { edgeLength, innerEdges } from "./mesh.js";
 import { signedDihedral } from "./curvature.js";
 import { PipelineError, type CutPlan, type DefectReport, type MeshTopology, type TriMesh } from "./types.js";
 
@@ -20,6 +20,8 @@ export interface PlanOptions {
   leafPruneDeltaMax?: number;
   /** Extra terminals (Q vertex ids) for M5 refinement. */
   extraTerminals?: number[];
+  /** Rigid tile of each face. A tile is cut through only where no way along its sides is left. */
+  tileOf?: readonly number[];
 }
 
 export interface ShortestPathResult {
@@ -188,6 +190,9 @@ export function planCuts(
     const vis = 1 - dihedrals[e] / Math.PI;
     return edgeLength(mesh, topo, e) + lambda * vis;
   });
+  // more than any way round
+  const throughTile = weights.reduce((sum, w) => sum + w, 0);
+  for (const e of innerEdges(topo, opts.tileOf ?? mesh.faces.map((_, f) => f))) weights[e] += throughTile;
 
   // boundary shortest paths, used by hybrid mode and the MST
   const hasBoundary = topo.boundaryVertices.size > 0;

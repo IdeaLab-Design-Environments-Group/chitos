@@ -1,7 +1,7 @@
 /** Design files and the autosaved draft. Same rules as schema/design.schema.json, plus the references inside. */
 import { AppError } from "../core/errors.js";
 import { MAX_JOINT_PINS, MIN_JOINT_PINS } from "./design-commands.js";
-import type { Design, DesignNet, DesignPad, DesignPart, PolyMesh } from "./design.js";
+import type { Design, DesignNet, DesignPad, DesignPart, PatternTile, PolyMesh } from "./design.js";
 import { fabFootprint } from "./fab-library.js";
 import type { Vec2, Vec3 } from "./route-result.js";
 
@@ -51,7 +51,7 @@ export function clearDraft(storage: DraftStorage): void {
 }
 
 function readDesign(json: unknown): Design {
-  const d = fields(json, "", ["version", "name", "mesh", "longestEdge", "maxTiles", "parts", "nets", "pads", "jointPins"], ["params"]);
+  const d = fields(json, "", ["version", "name", "mesh", "longestEdge", "maxTiles", "parts", "nets", "pads", "jointPins"], ["pattern", "params"]);
   return {
     version: VERSION,
     name: text(d.name, "name"),
@@ -62,6 +62,7 @@ function readDesign(json: unknown): Design {
     nets: list(d.nets, "nets", readNet),
     pads: list(d.pads, "pads", readPad),
     jointPins: list(d.jointPins, "jointPins", (v, at) => (v === null ? null : whole(v, at, MIN_JOINT_PINS, MAX_JOINT_PINS))),
+    ...(d.pattern === undefined ? {} : { pattern: list(d.pattern, "pattern", readTile, 1) }),
     ...(d.params === undefined ? {} : { params: readParams(d.params) }),
   };
 }
@@ -71,6 +72,14 @@ function readMesh(json: unknown): PolyMesh {
   return {
     vertices: list(m.vertices, "mesh.vertices", (v, at) => numbers(v, at, 3) as unknown as Vec3, 3),
     faces: list(m.faces, "mesh.faces", (f, at) => list(f, at, (v, corner) => whole(v, corner, 0), 3), 1),
+  };
+}
+
+function readTile(json: unknown, at: string): PatternTile {
+  const t = fields(json, at, ["flat", "folded"]);
+  return {
+    flat: list(t.flat, `${at}.flat`, (p, corner) => numbers(p, corner, 2) as unknown as Vec2, 3),
+    folded: list(t.folded, `${at}.folded`, (p, corner) => numbers(p, corner, 3) as unknown as Vec3, 3),
   };
 }
 
@@ -100,10 +109,13 @@ function readParams(json: unknown): Record<string, number> {
   return Object.fromEntries(Object.entries(json).map(([key, v]) => [key, number(v, `params.${key}`)]));
 }
 
-function checkReferences({ mesh, parts, nets, pads }: Design): void {
+function checkReferences({ mesh, pattern = [], parts, nets, pads }: Design): void {
   mesh.faces.forEach((face, i) => {
     const outside = face.find((v) => v >= mesh.vertices.length);
     if (outside !== undefined) fail(`mesh.faces[${i}] uses vertex ${outside} but there are ${mesh.vertices.length}`);
+  });
+  pattern.forEach(({ flat, folded }, i) => {
+    if (flat.length !== folded.length) fail(`pattern[${i}] has ${flat.length} corners flat and ${folded.length} folded`);
   });
   checkUnique(parts.map((p) => p.id), "parts", "id");
   checkUnique(nets.map((n) => n.name), "nets", "name");

@@ -13,9 +13,13 @@ export interface RouterWorker {
   onerror: ((e: { message: string }) => void) | null;
 }
 
-export type TilesInput = Pick<Design, "mesh" | "longestEdge" | "maxTiles">;
+/** The pattern is joined as it is, without one new tiles are made */
+export type TilesInput = Pick<Design, "mesh" | "longestEdge" | "maxTiles" | "pattern"> & {
+  /** Tiles as designs without a pattern were made on: the core's unfolding, not cut again */
+  coreUnfolding?: boolean;
+};
 
-/** A job ended by cancel() or by a newer job */
+/** A job, tiles included, ended by cancel() or by a newer job */
 export class RouteStopped extends AppError {
   /** Last result passed to onSolution, null if there was none */
   readonly best: RouteResult | null;
@@ -28,6 +32,7 @@ export class RouteStopped extends AppError {
 }
 
 export interface RouterClient {
+  /** Ends every job before it */
   tiles(input: TilesInput): Promise<TileSet>;
   route(design: Design, options?: { onSolution?: (result: RouteResult) => void }): Promise<RouteResult>;
   /** Ends the running and waiting jobs, which reject with RouteStopped */
@@ -88,9 +93,9 @@ export function createRouterClient(deps: {
     worker.postMessage(job);
   };
 
-  /** Registers a job. A route still running is for an older design, so it makes way. */
+  /** Registers a job. Older tiles make way for new ones, and an older route for any job. */
   const begin = <T>(kind: Pending["kind"], send: (id: number) => void, onSolution?: Pending["onSolution"]): Promise<T> => {
-    if ([...pending.values()].some((job) => job.kind === "route")) cancel();
+    if (kind === "tiles" || [...pending.values()].some((job) => job.kind === "route")) cancel();
     const id = ++lastId;
     return new Promise<T>((resolve, reject) => {
       pending.set(id, { kind, best: null, onSolution, resolve: resolve as (result: unknown) => void, reject });
@@ -99,8 +104,8 @@ export function createRouterClient(deps: {
   };
 
   return {
-    tiles: ({ mesh, longestEdge, maxTiles }) =>
-      begin("tiles", (id) => post({ id, kind: "tiles", coreUrl, input: JSON.stringify({ mesh, longestEdge, maxTiles }) })),
+    tiles: ({ mesh, longestEdge, maxTiles, pattern, coreUnfolding }) =>
+      begin("tiles", (id) => post({ id, kind: "tiles", coreUrl, coreUnfolding, input: JSON.stringify(pattern ? { pattern } : { mesh, longestEdge, maxTiles }) })),
     route: (design, { onSolution } = {}) =>
       begin("route", (id) => {
         deps.loadFootprints(design.parts.map((p) => p.footprint)).then(

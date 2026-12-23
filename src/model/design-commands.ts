@@ -2,7 +2,7 @@
 import { AppError } from "../core/errors.js";
 import type { Design, DesignPart, PolyMesh } from "./design.js";
 import { GND_COLOUR, nextNetColour, PWR_COLOUR } from "./net-palette.js";
-import type { Tile, Vec2 } from "./route-result.js";
+import type { Tile, TileSet, Vec2 } from "./route-result.js";
 
 export const DEFAULT_LONGEST_EDGE = 70;
 export const DEFAULT_MAX_TILES = 12;
@@ -131,16 +131,25 @@ export function setJointPins(design: Design, joint: number, pins: number | null)
   return { ...design, jointPins };
 }
 
+/** Keeps the tiles as they are, so that part positions stay valid */
+export function withPattern(design: Design, tiles: TileSet): Design {
+  return { ...design, pattern: tiles.faces.map(({ flat, folded }) => ({ flat, folded })) };
+}
+
+function withoutPattern({ pattern: _, ...design }: Design): Design {
+  return design;
+}
+
 /** The tiles change with it: make them again, then call refitParts. */
 export function setLongestEdge(design: Design, longestEdge: number): Design {
   if (!(longestEdge > 0) || longestEdge === Infinity) throw new AppError("create", "the longest edge must be more than 0 mm");
-  return { ...design, longestEdge };
+  return { ...withoutPattern(design), longestEdge };
 }
 
 /** The tiles change with it: make them again, then call refitParts. */
 export function setMaxTiles(design: Design, maxTiles: number): Design {
   if (!Number.isInteger(maxTiles) || maxTiles < 1) throw new AppError("create", "the tile limit must be a whole number from 1");
-  return { ...design, maxTiles };
+  return { ...withoutPattern(design), maxTiles };
 }
 
 /**

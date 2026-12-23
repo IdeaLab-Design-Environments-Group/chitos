@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { angleDefects } from "../../../src/pipeline/curvature.js";
-import { buildTopology } from "../../../src/pipeline/mesh.js";
+import { buildTopology, innerEdges } from "../../../src/pipeline/mesh.js";
 import { planCuts, shortestPaths } from "../../../src/pipeline/plan-cuts.js";
 import { seamedUnfold } from "../../../src/pipeline/unfold.js";
 import type { MeshTopology, TriMesh } from "../../../src/pipeline/types.js";
@@ -396,5 +396,41 @@ describe("planCuts — leaf pruning", () => {
     });
     expect(plan.perVertexAction[0]).toBe("slit"); // must NOT be demoted to tuck
     expect(plan.cutEdges.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("planCuts with rigid tiles", () => {
+  /** A diamond prism. The short diagonal of its top and bottom is the nearest way across. */
+  const at = (x: number, y: number, z: number) => ({ x, y, z });
+  const ring = [[1, 0], [0, 5], [-1, 0], [0, -5]] as const;
+  const prism: TriMesh = {
+    vertices: [...ring.map(([x, y]) => at(x, y, 0)), ...ring.map(([x, y]) => at(x, y, 10))],
+    faces: [
+      [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+      ...[0, 1, 2, 3].flatMap((i): [number, number, number][] => {
+        const j = (i + 1) % 4;
+        return [[i, j, j + 4], [i, j + 4, i + 4]];
+      }),
+    ],
+  };
+  const tileOf = prism.faces.map((_, f) => Math.floor(f / 2));
+  const topo = buildTopology(prism);
+  const inner = innerEdges(topo, tileOf);
+  const cutsWith = (options: { tileOf?: number[] }) =>
+    planCuts(prism, topo, angleDefects(prism, topo), { lambda: 0, strategy: "dart", ...options }).cutEdges;
+
+  it("cuts along the sides of tiles, not through them", () => {
+    expect(inner.size).toBe(6);
+    expect(cutsWith({}).filter((e) => inner.has(e))).toHaveLength(2);
+    const cuts = cutsWith({ tileOf });
+    expect(cuts.filter((e) => inner.has(e))).toEqual([]);
+    expect(cuts).toHaveLength(7);
+    expect(isForest(topo, cuts)).toBe(true);
+  });
+
+  it("goes through a tile where no side leads to a corner", () => {
+    const cuts = cutsWith({ tileOf: prism.faces.map(() => 0) });
+    expect(new Set(cuts.flatMap((e) => [topo.edges[e].a, topo.edges[e].b])).size).toBe(8);
+    expect(isForest(topo, cuts)).toBe(true);
   });
 });

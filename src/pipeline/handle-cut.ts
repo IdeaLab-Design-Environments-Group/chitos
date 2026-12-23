@@ -1,5 +1,5 @@
 /** Cut handle loops (tree-cotree) so a genus-g mesh becomes genus 0 before unfolding. */
-import { buildTopology, countBoundaryLoops, eulerCharacteristic } from "./mesh.js";
+import { buildTopology, countBoundaryLoops, eulerCharacteristic, innerEdges } from "./mesh.js";
 import { cutAlongEdges } from "./unfold.js";
 import type { ConditionReport, TriMesh } from "./types.js";
 
@@ -13,59 +13,56 @@ function genusOf(mesh: TriMesh): number {
   return (2 - b - chi) / 2;
 }
 
+/** Depth-first spanning forest that takes other edges only where the `first` ones lead no further. */
+function spanningForest(
+  count: number,
+  edgesOf: readonly (readonly number[])[],
+  across: (e: number, from: number) => number | undefined,
+  first: (e: number) => boolean,
+): { used: Uint8Array; parentEdge: Int32Array; parent: Int32Array } {
+  const used = new Uint8Array(edgesOf.reduce((most, es) => es.reduce((m, e) => Math.max(m, e + 1), most), 0));
+  const parentEdge = new Int32Array(count).fill(-1);
+  const parent = new Int32Array(count).fill(-1);
+  const seen = new Uint8Array(count);
+  for (let root = 0; root < count; root++) {
+    if (seen[root]) continue;
+    seen[root] = 1;
+    const open = [root];
+    const later: number[] = [];
+    while (open.length + later.length > 0) {
+      const early = open.length > 0;
+      const from = (early ? open : later).pop()!;
+      if (early) later.push(from);
+      for (const e of edgesOf[from]) {
+        const to = first(e) === early ? across(e, from) : undefined;
+        if (to === undefined || seen[to]) continue;
+        seen[to] = 1;
+        used[e] = 1;
+        parentEdge[to] = e;
+        parent[to] = from;
+        open.push(to);
+      }
+    }
+  }
+  return { used, parentEdge, parent };
+}
+
 /** Tree-cotree generator loop edges as topo edge ids. Empty for genus 0. */
-function handleLoopEdges(mesh: TriMesh): number[] {
+function handleLoopEdges(mesh: TriMesh, tileOf: readonly number[]): number[] {
   const topo = buildTopology(mesh);
   const nE = topo.edges.length;
-  const nV = mesh.vertices.length;
-  const nF = mesh.faces.length;
+  const inner = innerEdges(topo, tileOf);
 
-  // --- primal spanning tree T over vertices (BFS via edges) -----------------
-  const inT = new Uint8Array(nE);
-  const parentEdge = new Int32Array(nV).fill(-1);
-  const parentVertex = new Int32Array(nV).fill(-1);
-  const seenV = new Uint8Array(nV);
-  for (let s = 0; s < nV; s++) {
-    if (seenV[s]) continue;
-    seenV[s] = 1;
-    const q = [s];
-    while (q.length) {
-      const v = q.pop()!;
-      for (const e of topo.vertexEdges[v]) {
-        const w = topo.edges[e].a === v ? topo.edges[e].b : topo.edges[e].a;
-        if (!seenV[w]) {
-          seenV[w] = 1;
-          inT[e] = 1;
-          parentEdge[w] = e;
-          parentVertex[w] = v;
-          q.push(w);
-        }
-      }
-    }
-  }
+  const other = (pair: readonly number[], x: number): number | undefined => (pair[0] === x ? pair[1] : pair[0]);
+  const { used: inT, parentEdge, parent: parentVertex } = spanningForest(
+    mesh.vertices.length, topo.vertexEdges, (e, v) => other([topo.edges[e].a, topo.edges[e].b], v), (e) => !inner.has(e));
 
   // dual spanning tree over faces, via interior edges not in T
-  const faceEdges: number[][] = Array.from({ length: nF }, () => []);
+  const faceEdges: number[][] = mesh.faces.map(() => []);
   for (let e = 0; e < nE; e++) for (const f of topo.edges[e].faces) faceEdges[f].push(e);
-  const inC = new Uint8Array(nE);
-  const seenF = new Uint8Array(nF);
-  for (let s = 0; s < nF; s++) {
-    if (seenF[s]) continue;
-    seenF[s] = 1;
-    const q = [s];
-    while (q.length) {
-      const f = q.pop()!;
-      for (const e of faceEdges[f]) {
-        if (inT[e] || topo.edges[e].faces.length !== 2) continue;
-        const g = topo.edges[e].faces[0] === f ? topo.edges[e].faces[1] : topo.edges[e].faces[0];
-        if (!seenF[g]) {
-          seenF[g] = 1;
-          inC[e] = 1;
-          q.push(g);
-        }
-      }
-    }
-  }
+  const { used: inC } = spanningForest(
+    mesh.faces.length, faceEdges, (e, f) => (inT[e] || topo.edges[e].faces.length !== 2 ? undefined : other(topo.edges[e].faces, f)),
+    (e) => inner.size === 0 || inner.has(e));
 
   // generators: interior edges in neither tree, cut each one's loop
   const rootPath = (v: number): Set<number> => {
@@ -89,14 +86,14 @@ function handleLoopEdges(mesh: TriMesh): number[] {
   return [...cut];
 }
 
-/** Slit handle loops until genus 0. No re-weld, which would undo the cut. */
-export function cutHandles(mesh: TriMesh): { mesh: TriMesh; report: ConditionReport } {
+/** Slit handle loops until genus 0. No re-weld, which would undo the cut. Rigid tiles, if given, are spared where possible. */
+export function cutHandles(mesh: TriMesh, tileOf: readonly number[] = mesh.faces.map((_, f) => f)): { mesh: TriMesh; report: ConditionReport } {
   let current = mesh;
   let handlesCut = 0;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     if (genusOf(current) <= 0) break;
     const topo = buildTopology(current);
-    const loops = handleLoopEdges(current);
+    const loops = handleLoopEdges(current, tileOf);
     if (loops.length === 0) break; // genus>0 but no generators, leave it to the gate
     const cut = cutAlongEdges(current, topo, loops, new Map());
     current = cut.mesh;

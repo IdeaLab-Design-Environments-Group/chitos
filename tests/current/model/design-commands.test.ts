@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { AppError } from "../../../src/core/errors.js";
 import {
   addNet, addPart, assignPad, clearPad, movePart, newDesign, nextPartId, recolourNet, refitParts, removeNet, removePart,
-  renameNet, rotatePart, setJointPins, setLongestEdge, setMaxTiles,
+  renameNet, rotatePart, setJointPins, setLongestEdge, setMaxTiles, withPattern,
 } from "../../../src/model/design-commands.js";
 import type { Design } from "../../../src/model/design.js";
-import type { Tile, Vec2 } from "../../../src/model/route-result.js";
+import type { Tile, TileSet, Vec2 } from "../../../src/model/route-result.js";
 
 const mesh = { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] as const, faces: [[0, 1, 2]] };
 
@@ -140,6 +140,15 @@ describe("joint pins, size and tiles", () => {
   it("sets size and tile limit", () => {
     expect(setLongestEdge(sample(), 90).longestEdge).toBe(90);
     expect(setMaxTiles(sample(), 20).maxTiles).toBe(20);
+  });
+
+  it("stores the pattern of its tiles, and drops it when size or tile limit change", () => {
+    const polygon = { flat: [[0, 0], [1, 0], [0, 1]], folded: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] } as const;
+    const tiles = { version: 1, faces: [{ ...polygon, id: 0, sheet: 0, parent: -1 }], joints: [], notes: [] } as unknown as TileSet;
+    const design = deepFreeze(withPattern(sample(), tiles));
+    expect(design).toEqual({ ...sample(), pattern: [polygon] });
+    expect(setLongestEdge(design, 90)).toEqual({ ...sample(), longestEdge: 90 });
+    expect("pattern" in setMaxTiles(design, 20)).toBe(false);
   });
 });
 

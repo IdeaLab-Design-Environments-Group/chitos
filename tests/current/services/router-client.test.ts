@@ -68,6 +68,21 @@ describe("router client", () => {
     expect(Object.keys(JSON.parse(workers[0]!.jobs[0]!.input))).toEqual(["mesh", "longestEdge", "maxTiles"]);
   });
 
+  it("sends the pattern alone when the design has one", () => {
+    const { client, workers } = harness();
+    const pattern = [{ flat: [[0, 0], [1, 0], [0, 1]], folded: mesh.vertices }] as const;
+    void client.tiles({ ...design, pattern });
+    expect(JSON.parse(workers[0]!.jobs[0]!.input)).toEqual({ pattern });
+  });
+
+  it("asks for the core's own unfolding without telling the core", () => {
+    const { client, workers } = harness();
+    void client.tiles({ ...design, coreUnfolding: true });
+    const [job] = workers[0]!.jobs;
+    expect(job).toMatchObject({ kind: "tiles", coreUnfolding: true });
+    expect(Object.keys(JSON.parse(job!.input))).toEqual(["mesh", "longestEdge", "maxTiles"]);
+  });
+
   it("routes with the footprints of the design and reports each better solution", async () => {
     const { client, workers } = harness();
     const onSolution = vi.fn();
@@ -108,22 +123,52 @@ describe("router client", () => {
     expect(workers).toHaveLength(0);
   });
 
-  it("lets a new job take over from a route, but queues behind tiles", async () => {
+  it("ends a running route for new tiles", async () => {
     const { client, workers } = harness();
-    const first = client.route(design);
-    first.catch(() => {});
+    const route = client.route(design);
+    route.catch(() => {});
     await settle();
     const retiled = client.tiles(design);
-    await expect(first).rejects.toBeInstanceOf(RouteStopped);
+    await expect(route).rejects.toBeInstanceOf(RouteStopped);
     expect(workers.map((w) => w.terminated)).toEqual([true, false]);
+    workers[1]!.send({ id: workers[1]!.jobs[0]!.id, kind: "done", json: JSON.stringify(tiles) });
+    expect(await retiled).toEqual(tiles);
+  });
 
-    const again = client.tiles(design);
-    expect(workers).toHaveLength(2);
-    const [a, b] = workers[1]!.jobs;
-    workers[1]!.send({ id: a!.id, kind: "done", json: JSON.stringify(tiles) });
-    workers[1]!.send({ id: b!.id, kind: "done", json: JSON.stringify({ ...tiles, notes: [] }) });
-    expect((await retiled).notes).toEqual(["welded"]);
-    expect((await again).notes).toEqual([]);
+  it("ends older tiles for newer ones, so only the last of three resolves", async () => {
+    const { client, workers } = harness();
+    const [first, second, third] = [client.tiles(design), client.tiles(design), client.tiles(design)];
+    await expect(first).rejects.toBeInstanceOf(RouteStopped);
+    await expect(second).rejects.toBeInstanceOf(RouteStopped);
+    expect(workers.map((w) => w.terminated)).toEqual([true, true, false]);
+    // an answer already on its way from an ended worker counts for nothing
+    workers[0]!.send({ id: workers[0]!.jobs[0]!.id, kind: "done", json: JSON.stringify({ ...tiles, notes: ["old"] }) });
+    workers[2]!.send({ id: workers[2]!.jobs[0]!.id, kind: "done", json: JSON.stringify(tiles) });
+    expect(await third).toEqual(tiles);
+
+    void client.tiles(design).catch(() => {});
+    expect(workers).toHaveLength(3);
+  });
+
+  it("ends tiles on cancel", async () => {
+    const { client, workers } = harness();
+    const pending = client.tiles(design);
+    client.cancel();
+    await expect(pending).rejects.toMatchObject({ name: "RouteStopped", best: null });
+    expect(workers[0]!.terminated).toBe(true);
+  });
+
+  it("routes after the tiles that are being made", async () => {
+    const { client, workers } = harness();
+    const making = client.tiles(design);
+    const routing = client.route(design);
+    await settle();
+    expect(workers).toHaveLength(1);
+    const [a, b] = workers[0]!.jobs;
+    workers[0]!.send({ id: a!.id, kind: "done", json: JSON.stringify(tiles) });
+    workers[0]!.send({ id: b!.id, kind: "done", json: JSON.stringify(result(6)) });
+    expect(await making).toEqual(tiles);
+    expect(await routing).toEqual(result(6));
   });
 
   it("rejects with the core's message and keeps the worker", async () => {
@@ -138,7 +183,8 @@ describe("router client", () => {
 
   it("rejects every waiting job when the worker breaks, then starts afresh", async () => {
     const { client, workers } = harness();
-    const jobs = [client.tiles(design), client.tiles(design)];
+    const jobs = [client.tiles(design), client.route(design)];
+    await settle();
     workers[0]!.onerror!({ message: "script failed" });
     for (const job of jobs) await expect(job).rejects.toThrow("script failed");
     void client.tiles(design);
@@ -163,7 +209,7 @@ describe("footprint files", () => {
 
 describe("router jobs", () => {
   const core = (over: Partial<CoreModule> = {}): CoreModule => ({
-    tiles: (input) => JSON.stringify({ got: JSON.parse(input) }),
+    tiles: () => '{"error":"not asked for"}',
     pattern: (input) => JSON.stringify({ joined: JSON.parse(input) }),
     route: (d, f, onSolution) => {
       onSolution('{"n":1}');
@@ -180,14 +226,24 @@ describe("router jobs", () => {
 
   it("runs jobs on one core and passes solutions on", async () => {
     const { run, replies, loader } = runner(async () => core());
-    await run({ id: 1, kind: "tiles", coreUrl: "u", input: '{"a":1}' });
+    await run({ id: 1, kind: "tiles", coreUrl: "u", input: '{"pattern":[1]}' });
     await run({ id: 2, kind: "route", coreUrl: "u", input: '{"b":2}', footprints: '{"L":"t"}' });
     expect(replies).toEqual([
-      { id: 1, kind: "done", json: '{"got":{"a":1}}' },
+      { id: 1, kind: "done", json: '{"joined":{"pattern":[1]}}' },
       { id: 2, kind: "solution", json: '{"n":1}' },
       { id: 2, kind: "done", json: '{"d":{"b":2},"f":{"L":"t"}}' },
     ]);
     expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the core's own unfolding uncut when asked for it, but joins a pattern all the same", async () => {
+    const { run, replies } = runner(async () => core({ tiles: () => JSON.stringify({ ...tiles, faces: "uncut" }) }));
+    await run({ id: 1, kind: "tiles", coreUrl: "u", input: "{}", coreUnfolding: true });
+    await run({ id: 2, kind: "tiles", coreUrl: "u", input: '{"pattern":[1]}', coreUnfolding: true });
+    expect(replies).toEqual([
+      { id: 1, kind: "done", json: JSON.stringify({ ...tiles, faces: "uncut" }) },
+      { id: 2, kind: "done", json: '{"joined":{"pattern":[1]}}' },
+    ]);
   });
 
   it("turns an {error} answer into an error", async () => {
@@ -204,23 +260,20 @@ describe("router jobs", () => {
     });
     await run({ id: 1, kind: "tiles", coreUrl: "http://app/core/chitos.mjs", input: "{}" });
     missing = false;
-    await run({ id: 2, kind: "tiles", coreUrl: "u", input: "{}" });
+    await run({ id: 2, kind: "tiles", coreUrl: "u", input: '{"pattern":[]}' });
     expect(replies[0]).toMatchObject({ id: 1, kind: "error" });
     expect((replies[0] as { message: string }).message).toMatch(/http:\/\/app\/core\/chitos\.mjs.*npm run wasm.*Failed to fetch/);
     expect(replies[1]).toMatchObject({ id: 2, kind: "done" });
   });
 
   it("loads a fresh core after a crash", async () => {
-    let crash = true;
     const { run, replies, loader } = runner(async () => core({
       tiles: () => {
-        if (crash) throw new WebAssembly.RuntimeError("memory access out of bounds");
-        return "{}";
+        throw new WebAssembly.RuntimeError("memory access out of bounds");
       },
     }));
     await run({ id: 1, kind: "tiles", coreUrl: "u", input: "{}" });
-    crash = false;
-    await run({ id: 2, kind: "tiles", coreUrl: "u", input: "{}" });
+    await run({ id: 2, kind: "tiles", coreUrl: "u", input: '{"pattern":[]}' });
     expect(replies[0]).toEqual({ id: 1, kind: "error", message: "the router stopped: memory access out of bounds" });
     expect(replies[1]).toMatchObject({ id: 2, kind: "done" });
     expect(loader).toHaveBeenCalledTimes(2);

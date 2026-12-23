@@ -106,6 +106,15 @@ export function buildTopology(mesh: TriMesh): MeshTopology {
   return { edges, edgeIndex, vertexFaces, vertexEdges, boundaryVertices };
 }
 
+/** Edges inside one rigid tile, given the tile of each face */
+export function innerEdges(topo: MeshTopology, tileOf: readonly number[]): Set<number> {
+  const inner = new Set<number>();
+  topo.edges.forEach(({ faces: [f, g] }, e) => {
+    if (g !== undefined && tileOf[f] === tileOf[g]) inner.add(e);
+  });
+  return inner;
+}
+
 /** Interior angles of face f at its three vertices, in face-vertex order (rad). */
 export function faceAngles(mesh: TriMesh, f: number): [number, number, number] {
   const [i, j, k] = mesh.faces[f];

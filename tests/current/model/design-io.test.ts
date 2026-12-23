@@ -11,7 +11,8 @@ const mesh = { vertices: [[0, 0, 0], [1.5, 0, 0], [0, 1, -2e-7]], faces: [[0, 1,
 function sample(): Design {
   const part = { footprint: "LED_1206", tile: 0, pos: [12.25, -3], rot: 90 } as const;
   const design = assignPad(addPart(newDesign("lamp", mesh), part), "D1", "2", "PWR");
-  return { ...setJointPins(design, 1, 3), params: { wHole: 9 } };
+  const pattern = [{ flat: [[0, 0], [1, 0], [0, 1]], folded: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] }] as const;
+  return { ...setJointPins(design, 1, 3), pattern, params: { wHole: 9 } };
 }
 
 type Json = Record<string, any>;
@@ -43,11 +44,16 @@ const SCHEMA_ERRORS: [string, (d: Json) => void, string][] = [
   ["null net", (d) => (d.nets[1] = null), "nets[1] must be an object"],
   ["six pins", (d) => (d.jointPins = [2, 6]), "jointPins[1] must be a whole number from 2 to 5"],
   ["zero pins", (d) => (d.jointPins = [null, 0]), "jointPins[1] must be a whole number from 2 to 5"],
+  ["empty pattern", (d) => (d.pattern = []), "pattern must have at least 1 entry"],
+  ["two-cornered tile", (d) => (d.pattern[0].flat = [[0, 0], [1, 0]]), "pattern[0].flat must have at least 3 entries"],
+  ["flat fold", (d) => (d.pattern[0].folded[2] = [0, 1]), "pattern[0].folded[2] must be 3 numbers"],
+  ["tile without fold", (d) => delete d.pattern[0].folded, "pattern[0].folded is missing"],
   ["text param", (d) => (d.params.wHole = "9"), "params.wHole must be a number"],
 ];
 
 const REFERENCE_ERRORS: [string, (d: Json) => void, string][] = [
   ["face index past the end", (d) => (d.mesh.faces[0] = [0, 1, 7]), "mesh.faces[0] uses vertex 7 but there are 3"],
+  ["tile with more corners flat than folded", (d) => d.pattern[0].flat.push([0, 0.5]), "pattern[0] has 4 corners flat and 3 folded"],
   ["repeated part id", (d) => d.parts.push(d.parts[0]), 'parts[1].id "D1" is used twice'],
   ["repeated net", (d) => d.nets.push(d.nets[0]), 'nets[2].name "PWR" is used twice'],
   ["unknown footprint", (d) => (d.parts[0].footprint = "LED_9999"), 'parts[0].footprint "LED_9999" is not in the fab library'],
@@ -65,7 +71,7 @@ describe("design files", () => {
   it("come back as they were saved and match the schema", () => {
     expect(parseDesign(serializeDesign(sample()))).toEqual(sample());
     expect(matchesSchema(JSON.parse(serializeDesign(sample())))).toBe(true);
-    const { params: _, ...plain } = sample();
+    const { params: _, pattern: _made, ...plain } = sample();
     expect(parseDesign(serializeDesign(plain))).toEqual(plain);
   });
 

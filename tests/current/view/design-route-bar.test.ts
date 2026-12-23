@@ -21,6 +21,11 @@ describe("routeReport", () => {
     expect(report({})).toMatchObject({ title: "Not routed yet", detail: "", action: "Route", blocked: false });
   });
 
+  it("waits for the tiles", () => {
+    expect(report({ busy: "Making the tiles" })).toMatchObject({ title: "Not routed yet", detail: "Making the tiles…", blocked: true });
+    expect(report({ busy: "Making the tiles", routed })).toMatchObject({ title: "Routed", detail: "Making the tiles…", blocked: true });
+  });
+
   it("shows the time and the best length so far while routing", () => {
     const routing = { ...filledDesign, startedAt: 0, best: null };
     expect(report({ routing })).toMatchObject({ title: "Routing, 1 min 5 s", detail: "Looking for a first solution", action: null });

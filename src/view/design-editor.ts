@@ -120,7 +120,7 @@ export class DesignEditor {
     this.stale.hidden = !stale;
     this.summarySection.classList.toggle("is-stale", stale);
     this.status.textContent = busy ? `${busy}…` : status.msg;
-    this.status.className = `el-status status ${busy ? "" : status.kind}`;
+    this.status.className = `el-status status ${busy ? "is-busy" : status.kind}`;
   }
 
   private known: { current: TiledDesign; problems: ReadonlyMap<string, string> } | null = null;

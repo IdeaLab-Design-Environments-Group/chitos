@@ -30,6 +30,8 @@ export interface DesignControllerDeps {
 export class DesignController {
   /** Newest opening or resizing; older ones that finish later are dropped */
   private latest = 0;
+  /** Sizes asked for since the tiles were last made, so that a newer one does not undo an older one still being made */
+  private resizes: readonly ((design: Design) => Design)[] = [];
   private keepBest = false;
   private unsaved: ReturnType<typeof setTimeout> | null = null;
   private saved: Design | null = null;
@@ -73,6 +75,7 @@ export class DesignController {
 
   private async open(read: () => Promise<Design>, filled = false): Promise<void> {
     const { store, client } = this.deps;
+    this.resizes = [];
     await this.work("Opening the model", async (isLatest) => {
       const design = await read();
       if (!isLatest()) return;
@@ -92,8 +95,11 @@ export class DesignController {
     await this.retile((design) => setMaxTiles(design, count));
   }
 
-  private async retile(change: (design: Design) => Design): Promise<void> {
+  private async retile(resize: (design: Design) => Design): Promise<void> {
     const { store, client } = this.deps;
+    const resizes = [...this.resizes, resize];
+    this.resizes = resizes;
+    const change = (design: Design): Design => resizes.reduce((d, next) => next(d), design);
     await this.work("Making the tiles", async (isLatest) => {
       const { current } = store.getState();
       if (!current) return;
@@ -133,7 +139,10 @@ export class DesignController {
     } catch (err) {
       if (isLatest()) store.setStatus(sentence(err), "bad");
     } finally {
-      if (isLatest()) store.update({ busy: null });
+      if (isLatest()) {
+        this.resizes = [];
+        store.update({ busy: null });
+      }
     }
   }
 
@@ -249,8 +258,8 @@ export class DesignController {
 
   async route(): Promise<void> {
     const { store, client, now } = this.deps;
-    const { current, routing } = store.getState();
-    if (!current || routing || routeBlocker(current.design, current.tiles.faces) !== null) return;
+    const { current, routing, busy } = store.getState();
+    if (!current || routing || busy !== null || routeBlocker(current.design, current.tiles.faces) !== null) return;
     const job: Routing = { ...current, startedAt: now(), best: null };
     this.keepBest = false;
     store.update({ routing: job, routeError: null });

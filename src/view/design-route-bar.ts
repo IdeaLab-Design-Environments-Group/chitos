@@ -22,6 +22,12 @@ export interface RouteReport {
 
 /** Where the routing stands, in words */
 export function routeReport(state: DesignState, now: number): RouteReport | null {
+  const report = settledReport(state, now);
+  if (!report || state.busy === null || state.routing) return report;
+  return { ...report, detail: `${state.busy}…`, problems: [], blocked: true };
+}
+
+function settledReport(state: DesignState, now: number): RouteReport | null {
   const { current, routing, routed, routeError } = state;
   if (!current) return null;
   const say = (title: string, detail: string, rest: Partial<RouteReport> = {}): RouteReport =>

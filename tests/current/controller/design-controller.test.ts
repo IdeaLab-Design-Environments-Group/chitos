@@ -218,6 +218,70 @@ describe("DesignController", () => {
     });
   });
 
+  describe("while tiles take long to make", () => {
+    /** As the real client: a newer request ends the older one */
+    const slow = async () => {
+      const h = harness();
+      await h.controller.start();
+      let waiting: { input: TilesInput; resolve(set: TileSet): void; reject(err: Error): void } | null = null;
+      h.client.tiles = (input) => {
+        waiting?.reject(new RouteStopped(null));
+        return new Promise((resolve, reject) => (waiting = { input, resolve, reject }));
+      };
+      const finish = async (): Promise<void> => {
+        const { input, resolve } = waiting!;
+        waiting = null;
+        resolve(scaled(tetra, input.longestEdge / 70));
+        await settle();
+      };
+      return { ...h, finish, asked: () => waiting?.input };
+    };
+
+    it("says nothing about a request that a newer one ended", async () => {
+      const { controller, store, finish, design } = await slow();
+      void controller.setLongestEdge(90);
+      void controller.setLongestEdge(100);
+      await settle();
+      expect(store.getState()).toMatchObject({ busy: "Making the tiles", status: { kind: "ok" } });
+      await finish();
+      expect(design().longestEdge).toBe(100);
+      expect(store.getState()).toMatchObject({ busy: null, status: { kind: "ok" } });
+    });
+
+    it("keeps a size asked for before the last one was made", async () => {
+      const { controller, finish, design } = await slow();
+      void controller.setLongestEdge(90);
+      void controller.setMaxTiles(20);
+      await finish();
+      expect(design()).toMatchObject({ longestEdge: 90, maxTiles: 20 });
+      void controller.setMaxTiles(30);
+      await finish();
+      expect(design()).toMatchObject({ longestEdge: 90, maxTiles: 30 });
+    });
+
+    it("forgets a size asked for when another model is opened", async () => {
+      const { controller, finish, design, asked } = await slow();
+      void controller.setLongestEdge(90);
+      void controller.openFile(file("late.obj", TETRA_OBJ));
+      await vi.waitFor(() => expect(asked()!.longestEdge).toBe(70));
+      await finish();
+      expect(design()).toMatchObject({ name: "late", longestEdge: 70 });
+      void controller.setMaxTiles(20);
+      await finish();
+      expect(design()).toMatchObject({ longestEdge: 70, maxTiles: 20 });
+    });
+
+    it("does not route the tiles that are about to go", async () => {
+      const { controller, client, finish } = await slow();
+      void controller.setLongestEdge(90);
+      void controller.route();
+      expect(client.running).toBeNull();
+      await finish();
+      void controller.route();
+      expect(client.running).not.toBeNull();
+    });
+  });
+
   describe("editing", () => {
     it("says what a refused edit was about and changes nothing", async () => {
       const { controller, store, design } = harness();

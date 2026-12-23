@@ -70,6 +70,7 @@ describe("ModelPanel", () => {
     expect(find(panel.element, ".model-about").hidden).toBe(true);
     expect(find(panel.element, ".status").textContent).toBe("Opening the model…");
     expect(textOf(panel.element)).toContain("STL, OBJ, or a saved design");
+    expect(find(panel.element, ".status").className).toContain("is-busy");
   });
 
   it("shows the size, the facts and what the tiler noted", () => {

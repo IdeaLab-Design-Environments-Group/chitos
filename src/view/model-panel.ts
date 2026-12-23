@@ -62,7 +62,7 @@ export class ModelPanel {
   update(state: DesignState): void {
     const { current, busy, status } = state;
     this.status.textContent = busy ? `${busy}…` : status.msg;
-    this.status.className = busy || !status.kind ? "status" : `status ${status.kind}`;
+    this.status.className = busy ? "status is-busy" : `status ${status.kind}`;
     this.history.update(state);
     this.about.hidden = !current;
     if (!current) return;

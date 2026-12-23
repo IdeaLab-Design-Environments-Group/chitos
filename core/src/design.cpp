@@ -94,12 +94,29 @@ tile_options parse_tile_options(const json& j)
     return o;
 }
 
+std::vector<pattern_tile> parse_pattern(const json& j)
+{
+    std::vector<pattern_tile> out;
+    const json& tiles = list(j, "pattern", "design");
+    for (std::size_t i = 0; i < tiles.size(); ++i) {
+        const std::string where = at("pattern", i);
+        const json& flat = list(tiles[i], "flat", where);
+        const json& folded = list(tiles[i], "folded", where);
+        pattern_tile& t = out.emplace_back();
+        for (std::size_t k = 0; k < flat.size(); ++k) t.flat.push_back(vector_of<vec2>(flat[k], where + "." + at("flat", k)));
+        for (std::size_t k = 0; k < folded.size(); ++k) t.folded.push_back(vector_of<vec3>(folded[k], where + "." + at("folded", k)));
+    }
+    if (out.empty()) throw design_error{"pattern has no tiles"};
+    return out;
+}
+
 design parse_design(const json& j)
 {
     if (whole(field(j, "version", "design"), "version") != 1) throw design_error{"only design version 1 can be read"};
     design d;
     d.mesh = parse_mesh(j);
     d.tiles = parse_tile_options(j);
+    if (j.contains("pattern")) d.pattern = parse_pattern(j);
 
     std::set<std::string> ids;
     const json& parts = list(j, "parts", "design");

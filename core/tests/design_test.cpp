@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <stdexcept>
 #include <string>
 
 #include "chitos/board.hpp"
 #include "chitos/design.hpp"
+#include "chitos/export.hpp"
 #include "designs.hpp"
 
 namespace {
@@ -49,6 +51,49 @@ TEST(Design, ReadsEveryField)
     EXPECT_EQ(d.parts.size(), 6u);
     EXPECT_EQ(d.nets, (std::vector<std::string>{"BAT", "SW", "LED", "GND"}));
     EXPECT_EQ(d.pads.size(), 12u);
+}
+
+// The tiles the core makes for a design, as the editor keeps them.
+json pattern_of(const json& design)
+{
+    json out = json::array();
+    const json tiles = chitos::tiles_json(chitos::make_tiles(chitos::parse_mesh(design), chitos::parse_tile_options(design)), {});
+    for (const json& f : tiles["faces"]) out.push_back({{"flat", f["flat"]}, {"folded", f["folded"]}});
+    return out;
+}
+
+TEST(Design, BuildsOnItsPatternInsteadOfTheMesh)
+{
+    json j = design_json("three_net");
+    j["pattern"] = pattern_of(j);
+    const auto unfolded = chitos::testing::design_board("three_net");
+    j["mesh"] = design_json("cube")["mesh"];
+    const auto d = chitos::parse_design(j);
+    ASSERT_EQ(d.pattern.size(), 4u);
+    const auto b = chitos::build_board(d, fab_library());
+    ASSERT_EQ(b.net.faces.size(), 4u);
+    for (std::size_t i = 0; i < 4; ++i) EXPECT_EQ(b.net.faces[i].flat, unfolded.net.faces[i].flat);
+    EXPECT_EQ(b.params.pogoPins, unfolded.params.pogoPins);
+    EXPECT_EQ(b.connectors.size(), unfolded.connectors.size());
+    EXPECT_TRUE(b.notes.empty());
+}
+
+TEST(Design, HasNoPatternUnlessItSaysSo) { EXPECT_TRUE(chitos::parse_design(design_json("three_net")).pattern.empty()); }
+
+TEST(Design, SaysWhatIsWrongWithAPattern)
+{
+    const auto with = [](const std::function<void(json&)>& change) {
+        return [change](json& j) {
+            j["pattern"] = pattern_of(j);
+            change(j["pattern"]);
+        };
+    };
+    expect_complaint([](json& j) { j["pattern"] = "tiles"; }, {"pattern", "list"});
+    expect_complaint([](json& j) { j["pattern"] = json::array(); }, {"pattern", "no tiles"});
+    expect_complaint(with([](json& p) { p[2].erase("folded"); }), {"pattern[2]", "folded"});
+    expect_complaint(with([](json& p) { p[1]["flat"][0] = {1}; }), {"pattern[1].flat[0]", "2 numbers"});
+    expect_complaint(with([](json& p) { p[1]["folded"][2][1] = "x"; }), {"pattern[1].folded[2]", "number"});
+    EXPECT_THROW(complaint(with([](json& p) { p[3]["folded"][0][2] = 500; })), std::runtime_error);
 }
 
 TEST(Design, OverridesParams)

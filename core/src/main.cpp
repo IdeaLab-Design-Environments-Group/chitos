@@ -19,6 +19,7 @@ enum exit_code { verified = 0, not_verified = 1, bad_input = 2 };
 int usage()
 {
     std::cerr << "usage: chitos tiles in.json out.json\n"
+                 "       chitos pattern in.json out.json\n"
                  "       chitos route design.json out.json [--footprints dir]\n";
     return bad_input;
 }
@@ -64,6 +65,13 @@ int make_tiles(const std::string& in, const std::string& out)
     return verified;
 }
 
+int join_pattern(const std::string& in, const std::string& out)
+{
+    const auto pattern = chitos::parse_pattern(nlohmann::json::parse(read_text(in)));
+    write_json(out, chitos::tiles_json({chitos::net_from_pattern(pattern), {}}, {}));
+    return verified;
+}
+
 int route(const std::string& in, const std::string& out, const std::string& footprints)
 {
     const chitos::design d = chitos::parse_design(nlohmann::json::parse(read_text(in)));
@@ -84,6 +92,7 @@ int main(int argc, char** argv)
     std::vector<std::string> args(argv + 1, argv + argc);
     try {
         if (args.size() == 3 && args[0] == "tiles") return make_tiles(args[1], args[2]);
+        if (args.size() == 3 && args[0] == "pattern") return join_pattern(args[1], args[2]);
         if (args.size() == 3 && args[0] == "route") return route(args[1], args[2], CHITOS_FOOTPRINT_DIR);
         if (args.size() == 5 && args[0] == "route" && args[3] == "--footprints") return route(args[1], args[2], args[4]);
     } catch (const std::exception& e) {

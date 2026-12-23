@@ -169,4 +169,13 @@ TEST(Solve, VerifierCatchesCutWire)
     EXPECT_LT(v.nets[0].reached, v.nets[0].terminals);
 }
 
+// three_net on a pattern of four tiles in a row, where the core's own has three round the middle one.
+TEST(Solve, RoutesOnAPatternCutElsewhere)
+{
+    const auto s = chitos::solve(chitos::testing::design_board("three_net_strip"));
+    EXPECT_EQ(s.b.net.faces[3].parent, 2);
+    EXPECT_TRUE(s.check.ok);
+    EXPECT_EQ(s.check.messages, std::vector<std::string>{});
+}
+
 }  // namespace

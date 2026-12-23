@@ -34,11 +34,11 @@ double cross2(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x
 
 vec3 lift(const vec2& p) { return {p.x(), p.y(), 0}; }
 
-double ring_area(const std::vector<vec2>& ring)
+double segment_distance(const vec2& p, const vec2& a, const vec2& b)
 {
-    double sum = 0;
-    for (std::size_t i = 0; i < ring.size(); ++i) sum += cross2(ring[i], ring[(i + 1) % ring.size()]) / 2;
-    return sum;
+    const vec2 d = b - a;
+    const double t = std::clamp((p - a).dot(d) / d.squaredNorm(), 0.0, 1.0);
+    return (p - a - t * d).norm();
 }
 
 struct bounds {
@@ -200,16 +200,7 @@ private:
     {
         const double slack = 1e-9 * longest_;
         if ((a.box.lo.array() > b.box.hi.array() - slack).any() || (b.box.lo.array() > a.box.hi.array() - slack).any()) return false;
-        const auto path = [this](const std::vector<vec2>& ring) {
-            Clipper2Lib::PathD out;
-            for (const vec2& p : ring) out.emplace_back(p.x() / longest_, p.y() / longest_);
-            return out;
-        };
-        const Clipper2Lib::PathsD shared =
-            Clipper2Lib::Intersect({path(a.flat)}, {path(b.flat)}, Clipper2Lib::FillRule::NonZero, clip_precision);
-        return std::any_of(shared.begin(), shared.end(), [](const Clipper2Lib::PathD& p) {
-            return 2 * std::abs(Clipper2Lib::Area(p)) > overlap_tolerance * Clipper2Lib::Length(p, true);
-        });
+        return rings_overlap(a.flat, b.flat, longest_, overlap_tolerance);
     }
 
     const tile_mesh& m_;
@@ -270,7 +261,6 @@ net assemble(const tile_mesh& m, const unfolder& u, std::vector<sheet> sheets)
 
     const plane_tile& base = u.tile(sheets[0][0].tile);
     net out;
-    std::vector<int> depth;
     double right = 0;
     double bottom = 0;
     for (int i = 0; i < static_cast<int>(sheets.size()); ++i) {
@@ -296,7 +286,6 @@ net assemble(const tile_mesh& m, const unfolder& u, std::vector<sheet> sheets)
                     f.rotation = base.axes.transpose() * own.axes;
                     f.offset = base.axes.transpose() * (own.origin - base.origin) - f.rotation * lift(shift);
                 }
-                depth.push_back(0);
             } else {
                 face& parent = out.faces[id_of[t.parent]];
                 f.parent = parent.id;
@@ -305,49 +294,18 @@ net assemble(const tile_mesh& m, const unfolder& u, std::vector<sheet> sheets)
                 parent.sides[t.parent_side].kind = side_kind::hinge;
                 f.fold_angle = fold_angle_of(m, u, t);
                 fold(f, parent);
-                out.hinges.push_back({parent.id, t.parent_side, f.id, t.hinge_side});
-                out.fold_order.push_back(f.id);
-                depth.push_back(depth[parent.id] + 1);
             }
             for (const vec2& p : f.flat) f.folded.push_back(f.to_folded(p));
             out.faces.push_back(std::move(f));
         }
     }
-    for (const face& f : out.faces)
-        for (int k = 0; k < f.corners(); ++k) {
-            const face_side& s = f.sides[k];
-            if (s.kind == side_kind::seam && std::pair{f.id, k} < std::pair{s.partner_face, s.partner_side})
-                out.seams.push_back({f.id, k, s.partner_face, s.partner_side});
-        }
-    std::stable_sort(out.fold_order.begin(), out.fold_order.end(), [&](int a, int b) { return depth[a] > depth[b]; });
+    list_joints(out);
     return out;
 }
 
 [[noreturn]] void reject(std::size_t face, const char* why)
 {
     throw std::runtime_error{"mesh: face " + std::to_string(face + 1) + " " + why};
-}
-
-double segment_distance(const vec2& p, const vec2& a, const vec2& b)
-{
-    const vec2 d = b - a;
-    const double t = std::clamp((p - a).dot(d) / d.squaredNorm(), 0.0, 1.0);
-    return (p - a - t * d).norm();
-}
-
-bool touches_itself(const std::vector<vec2>& ring, double tol)
-{
-    const std::size_t n = ring.size();
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) {
-            const vec2& a = ring[j];
-            const vec2& b = ring[(j + 1) % n];
-            if (i != j && i != (j + 1) % n && segment_distance(ring[i], a, b) <= tol) return true;
-            const vec2& c = ring[i];
-            const vec2& d = ring[(i + 1) % n];
-            if (cross2(b - a, c - a) * cross2(b - a, d - a) < 0 && cross2(d - c, a - c) * cross2(d - c, b - c) < 0) return true;
-        }
-    return false;
 }
 
 void check_faces(const mesh& m, double tol)
@@ -375,6 +333,58 @@ double signed_volume(const mesh& m)
 }
 
 }  // namespace
+
+double ring_area(const std::vector<vec2>& ring)
+{
+    double sum = 0;
+    for (std::size_t i = 0; i < ring.size(); ++i) sum += cross2(ring[i], ring[(i + 1) % ring.size()]) / 2;
+    return sum;
+}
+
+bool rings_overlap(const std::vector<vec2>& a, const std::vector<vec2>& b, double unit, double tol)
+{
+    const auto path = [unit](const std::vector<vec2>& ring) {
+        Clipper2Lib::PathD out;
+        for (const vec2& p : ring) out.emplace_back(p.x() / unit, p.y() / unit);
+        return out;
+    };
+    const Clipper2Lib::PathsD shared = Clipper2Lib::Intersect({path(a)}, {path(b)}, Clipper2Lib::FillRule::NonZero, clip_precision);
+    return std::any_of(shared.begin(), shared.end(), [tol](const Clipper2Lib::PathD& p) {
+        return 2 * std::abs(Clipper2Lib::Area(p)) > tol * Clipper2Lib::Length(p, true);
+    });
+}
+
+bool touches_itself(const std::vector<vec2>& ring, double tol)
+{
+    const std::size_t n = ring.size();
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j) {
+            const vec2& a = ring[j];
+            const vec2& b = ring[(j + 1) % n];
+            if (i != j && i != (j + 1) % n && segment_distance(ring[i], a, b) <= tol) return true;
+            const vec2& c = ring[i];
+            const vec2& d = ring[(i + 1) % n];
+            if (cross2(b - a, c - a) * cross2(b - a, d - a) < 0 && cross2(d - c, a - c) * cross2(d - c, b - c) < 0) return true;
+        }
+    return false;
+}
+
+void list_joints(net& n)
+{
+    std::vector<int> depth(n.faces.size(), 0);
+    for (const face& f : n.faces) {
+        for (int up = f.parent; up >= 0; up = n.faces[up].parent) ++depth[f.id];
+        for (int k = 0; k < f.corners(); ++k) {
+            const face_side& s = f.sides[k];
+            if (s.kind == side_kind::seam && std::pair{f.id, k} < std::pair{s.partner_face, s.partner_side})
+                n.seams.push_back({f.id, k, s.partner_face, s.partner_side});
+        }
+        if (!f.hinge_side) continue;
+        n.hinges.push_back({f.parent, f.sides[*f.hinge_side].partner_side, f.id, *f.hinge_side});
+        n.fold_order.push_back(f.id);
+    }
+    std::stable_sort(n.fold_order.begin(), n.fold_order.end(), [&](int a, int b) { return depth[a] > depth[b]; });
+}
 
 vec3 area_normal(const std::vector<vec3>& points, const std::vector<int>& ring)
 {

@@ -307,7 +307,7 @@ board build_board(const design& d, const footprint_texts& footprints)
 {
     board b;
     b.params = d.params;
-    tile_net tiles = make_tiles(d.mesh, d.tiles);
+    tile_net tiles = d.pattern.empty() ? make_tiles(d.mesh, d.tiles) : tile_net{net_from_pattern(d.pattern), {}};
     b.net = std::move(tiles.net);
     b.notes = std::move(tiles.notes);
 

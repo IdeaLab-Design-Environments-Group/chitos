@@ -154,7 +154,9 @@ endif()
 
 # mesh to tiles
 target_sources(chitos PRIVATE
-  src/mesh_clean.cpp src/mesh_merge.cpp src/mesh_simplify.cpp src/mesh_unfold.cpp src/mesh_tiles.cpp)
+  src/mesh_clean.cpp src/mesh_merge.cpp src/mesh_simplify.cpp src/mesh_unfold.cpp src/mesh_tiles.cpp
+  src/mesh_pattern.cpp)
 if(CHITOS_BUILD_TESTS)
-  target_sources(chitos_tests PRIVATE tests/mesh_fixtures.cpp tests/mesh_unfold_test.cpp tests/mesh_tiles_test.cpp)
+  target_sources(chitos_tests PRIVATE tests/mesh_fixtures.cpp tests/mesh_unfold_test.cpp tests/mesh_tiles_test.cpp
+    tests/mesh_pattern_test.cpp)
 endif()

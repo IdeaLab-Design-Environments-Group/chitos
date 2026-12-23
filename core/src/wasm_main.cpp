@@ -29,6 +29,11 @@ std::string tiles(const std::string& input)
     });
 }
 
+std::string pattern(const std::string& input)
+{
+    return answer([&] { return chitos::tiles_json({chitos::net_from_pattern(chitos::parse_pattern(json::parse(input))), {}}, {}); });
+}
+
 std::string route(const std::string& design, const std::string& footprints, const emscripten::val& on_solution)
 {
     return answer([&] {
@@ -45,5 +50,6 @@ std::string route(const std::string& design, const std::string& footprints, cons
 EMSCRIPTEN_BINDINGS(chitos)
 {
     emscripten::function("tiles", &tiles);
+    emscripten::function("pattern", &pattern);
     emscripten::function("route", &route);
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "mesh_steps.hpp"
 
@@ -75,7 +76,10 @@ tile_net make_tiles(const mesh& m, const tile_options& o)
     flatten(tiles.mesh);
     const double scale = o.longest_edge / longest_side(tiles.mesh);
     for (vec3& p : tiles.mesh.points) p *= scale;
-    out.net = lay_flat(tiles.mesh);
+    // joints are read off the result, so that it gives the same ones when it comes back as a pattern
+    std::vector<pattern_tile> laid;
+    for (const face& f : lay_flat(tiles.mesh).faces) laid.push_back({f.flat, f.folded});
+    out.net = join_tiles(std::move(laid));
     if (const int sheets = out.net.faces.back().sheet + 1; sheets > 1)
         out.notes.push_back("laid out as " + std::to_string(sheets) + " sheets");
     return out;

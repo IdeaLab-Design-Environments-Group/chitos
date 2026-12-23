@@ -42,6 +42,7 @@ struct design_pad {
 struct design {
     chitos::mesh mesh;
     tile_options tiles;
+    std::vector<pattern_tile> pattern;  // the finished tiles; empty if the mesh is still to be unfolded
     std::vector<design_part> parts;
     std::vector<std::string> nets;
     std::vector<design_pad> pads;
@@ -55,6 +56,9 @@ design parse_design(const nlohmann::json& j);
 // The mesh and tile options alone: {mesh, longestEdge, maxTiles}.
 mesh parse_mesh(const nlohmann::json& j);
 tile_options parse_tile_options(const nlohmann::json& j);
+
+// The pattern alone: {pattern}.
+std::vector<pattern_tile> parse_pattern(const nlohmann::json& j);
 
 }  // namespace chitos
 

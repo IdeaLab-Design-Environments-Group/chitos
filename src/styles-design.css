@@ -53,7 +53,7 @@ button.dropzone { width: 100%; padding: 1.3rem 1rem; font: inherit; color: inher
 .model-unit { color: var(--muted); }
 .model-facts dt { display: flex; align-items: center; gap: 0.45rem; }
 .model-facts .net-swatch { width: 18px; }
-.model-notes { margin: 0.6rem 0 0; padding-left: 1.1rem; font-size: 0.8rem; color: var(--muted); }
+.model-notes { margin: 0 0 0.6rem; padding-left: 1.1rem; font-size: 0.8rem; }
 .model-notes:empty { display: none; }
 
 .joints-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; font-variant-numeric: tabular-nums; }

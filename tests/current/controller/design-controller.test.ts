@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignController } from "../../../src/controller/design-controller.js";
 import { addNet, addPart, assignPad, newDesign, renameNet, setJointPins } from "../../../src/model/design-commands.js";
+import type { Design } from "../../../src/model/design.js";
 import { loadDraft, parseDesign, serializeDesign } from "../../../src/model/design-io.js";
 import { DesignStore, shownRoute } from "../../../src/model/design-store.js";
 import { EXAMPLE_MESHES } from "../../../src/model/example-meshes.js";
@@ -15,24 +16,32 @@ const result = JSON.parse(text("../fixtures/tetra-result.json")) as RouteResult;
 
 const scaled = (set: TileSet, k: number): TileSet => ({
   ...set,
-  faces: set.faces.map((f) => ({ ...f, flat: f.flat.map(([x, y]) => [x * k, y * k] as const) })),
+  faces: set.faces.map((f) => ({
+    ...f,
+    flat: f.flat.map(([x, y]) => [x * k, y * k] as const),
+    folded: f.folded.map(([x, y, z]) => [x * k, y * k, z * k] as const),
+    offset: [f.offset[0] * k, f.offset[1] * k, f.offset[2] * k] as const,
+  })),
   joints: set.joints.map((j) => ({ ...j, length: j.length * k, maxPins: k < 0.5 ? 3 : j.maxPins })),
 });
 
-/** Tiles come from the fixtures by face count; routes wait for the test */
+/** Tiles come from the fixtures by face count, or from the pattern; routes wait for the test */
 class FakeClient implements RouterClient {
   tilesError: Error | null = null;
   asked: TilesInput[] = [];
+  routed: Design | null = null;
   running: { resolve(r: RouteResult): void; reject(e: Error): void; onSolution?: (r: RouteResult) => void; best: RouteResult | null } | null = null;
 
   async tiles(input: TilesInput): Promise<TileSet> {
     this.cancel();
     this.asked.push(input);
     if (this.tilesError) throw this.tilesError;
-    return scaled(input.mesh.faces.length === 4 ? tetra : cube, input.longestEdge / 70);
+    const made = scaled(input.mesh.faces.length === 4 ? tetra : cube, input.longestEdge / 70);
+    return input.pattern ? { ...made, faces: made.faces.map((f, i) => ({ ...f, ...input.pattern![i]! })) } : made;
   }
 
-  route(_design: unknown, { onSolution }: { onSolution?: (r: RouteResult) => void } = {}): Promise<RouteResult> {
+  route(design: Design, { onSolution }: { onSolution?: (r: RouteResult) => void } = {}): Promise<RouteResult> {
+    this.routed = design;
     return new Promise((resolve, reject) => (this.running = { resolve, reject, onSolution, best: null }));
   }
 
@@ -145,6 +154,16 @@ describe("DesignController", () => {
       expect(store.getState()).toMatchObject({ busy: null, status: { kind: "bad", msg: expect.stringMatching(message) } });
     });
 
+    it("keeps the open design when the core refuses a saved one, and says why", async () => {
+      const { controller, client, store, design } = harness();
+      await controller.start();
+      const before = design();
+      client.tilesError = new Error("pattern: tiles 1 and 2 overlap when flat");
+      await controller.openFile(file("edited.json", serializeDesign(before)));
+      expect(design()).toBe(before);
+      expect(store.getState()).toMatchObject({ busy: null, status: { kind: "bad", msg: "Pattern: tiles 1 and 2 overlap when flat." } });
+    });
+
     it("shows why tiles could not be made and can try again", async () => {
       const { controller, store, client } = harness();
       client.tilesError = new Error("the router could not be loaded");
@@ -160,6 +179,68 @@ describe("DesignController", () => {
       await Promise.all([controller.openExample(EXAMPLE_MESHES[1]!), controller.openFile(file("late.obj", TETRA_OBJ))]);
       await settle();
       expect(design().name).toBe("late");
+    });
+  });
+
+  describe("keeping the pattern", () => {
+    const patternOf = ({ faces }: TileSet) => faces.map(({ flat, folded }) => ({ flat, folded }));
+    /** Laid out unlike the tiles made from the mesh */
+    const moved = patternOf(tetra).map(({ flat, folded }) => ({ flat: flat.map(([x, y]) => [x + 500, y] as const), folded }));
+
+    it("stores it with the design when tiles are made, as one step", async () => {
+      const { controller, store, client, design } = harness();
+      await controller.start();
+      expect(design().pattern).toEqual(patternOf(tetra));
+      expect(store.getState().canUndo).toBe(false);
+      void controller.route();
+      expect(client.routed!.pattern).toEqual(patternOf(tetra));
+    });
+
+    it("opens a saved design on the tiles it was saved with", async () => {
+      const { controller, client, store, design } = harness();
+      await controller.start();
+      const parts = design().parts.map((p) => ({ ...p, pos: [p.pos[0] + 500, p.pos[1]] as const }));
+      const saved = { ...design(), pattern: moved, parts };
+      await controller.openFile(file("saved.json", serializeDesign(saved)));
+      expect(client.asked.at(-1)!.pattern).toEqual(moved);
+      expect(patternOf(store.getState().current!.tiles)).toEqual(moved);
+      expect(design()).toEqual(saved);
+    });
+
+    it("asks for the unfolding an old design was made on, and only then", async () => {
+      const { controller, client, store, design } = harness();
+      await controller.start();
+      expect(client.asked.at(-1)!.coreUnfolding).toBeFalsy();
+      const { pattern: _, ...old } = design();
+      await controller.openFile(file("old.json", serializeDesign(old)));
+      expect(client.asked.at(-1)).toMatchObject({ coreUnfolding: true });
+      expect(client.asked.at(-1)!.pattern).toBeUndefined();
+      expect(design()).toEqual({ ...old, pattern: patternOf(store.getState().current!.tiles) });
+      expect("coreUnfolding" in design()).toBe(false);
+      await controller.setLongestEdge(90);
+      expect(client.asked.at(-1)!.coreUnfolding).toBeFalsy();
+      await controller.openFile(file("t.obj", TETRA_OBJ));
+      expect(client.asked.at(-1)!.coreUnfolding).toBeFalsy();
+    });
+
+    it("restores the draft on it", async () => {
+      const first = harness();
+      await first.controller.start();
+      first.controller.saveDraftNow();
+      const again = harness();
+      again.storage.items = first.storage.items;
+      await again.controller.start();
+      expect(again.client.asked[0]!.pattern).toEqual(patternOf(tetra));
+    });
+
+    it("makes a new one for another size and goes back to the old one on undo", async () => {
+      const { controller, client, design } = harness();
+      await controller.start();
+      await controller.setLongestEdge(140);
+      expect(client.asked.at(-1)!.pattern).toBeUndefined();
+      expect(design().pattern).toEqual(patternOf(scaled(tetra, 2)));
+      controller.undo();
+      expect(design().pattern).toEqual(patternOf(tetra));
     });
   });
 
@@ -183,10 +264,30 @@ describe("DesignController", () => {
       client.tiles = async () => ({ ...tetra, faces: tetra.faces.slice(0, 2), joints: [] });
       await controller.setMaxTiles(2);
       expect(design().parts.map((p) => p.id)).toEqual(["BT1", "D1", "D2", "D3", "D4", "D5", "D6"]);
-      expect(store.getState().status).toEqual({ kind: "bad", msg: "Removed 6 parts whose tile changed: D7, D8, D9, D10, D11 and D12." });
+      expect(store.getState().status).toEqual({ kind: "bad", msg: "Removed 6 parts whose place is gone: D7, D8, D9, D10, D11 and D12. Undo brings them back." });
       client.tiles = async () => scaled({ ...tetra, faces: tetra.faces.slice(0, 2) }, 0.5);
       await controller.setLongestEdge(35);
       expect(store.getState().status).toEqual({ kind: "bad", msg: "BT1, D1, D2 and D3 no longer fit: move or remove them in Electronics." });
+    });
+
+    it("names every removed part, however many", async () => {
+      const { controller, client, store, design } = harness();
+      await controller.start();
+      const before = design().parts.map((p) => p.id);
+      client.tiles = async () => ({ ...tetra, faces: tetra.faces.slice(1, 2), joints: [] });
+      await controller.setMaxTiles(1);
+      const removed = before.filter((id) => !design().parts.some((p) => p.id === id));
+      expect(removed).toHaveLength(9);
+      const { msg } = store.getState().status;
+      expect(removed.filter((id) => !new RegExp(`\\b${id}\\b`).test(msg))).toEqual([]);
+    });
+
+    it("says nothing when making tiles was stopped", async () => {
+      const { controller, client, store } = harness();
+      await controller.start();
+      client.tilesError = new RouteStopped(null);
+      await controller.setLongestEdge(90);
+      expect(store.getState()).toMatchObject({ busy: null, status: { kind: "ok" } });
     });
 
     it("lowers pin counts that no longer fit", async () => {
@@ -472,8 +573,9 @@ describe("DesignController", () => {
   it("removes a part with its pads", async () => {
     const { controller, design } = harness();
     await controller.openFile(file("t.obj", TETRA_OBJ));
+    const before = design();
     controller.edit((d) => assignPad(addPart(d, { footprint: "LED_1206", tile: 0, pos: [35, 20], rot: 0 }), "D1", "1", "GND"));
     controller.removePart("D1");
-    expect(design()).toEqual({ ...newDesign("t", design().mesh) });
+    expect(design()).toEqual(before);
   });
 });

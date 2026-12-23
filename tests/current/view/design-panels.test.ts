@@ -83,6 +83,14 @@ describe("ModelPanel", () => {
     expect(all(panel.element, "table")).toHaveLength(0);
   });
 
+  it("puts what was lost above the counts, so that a long message does not push it out of sight", () => {
+    const { panel } = setup();
+    panel.update(stateWith({ current: { ...filledDesign, tiles: { ...tiles, notes: ["vents removed 23%"] } } }));
+    const text = textOf(find(panel.element, ".model-about"));
+    expect(text.indexOf("Vents removed 23%")).toBeGreaterThan(text.indexOf("Maximum tiles"));
+    expect(text.indexOf("Vents removed 23%")).toBeLessThan(text.indexOf("Joints"));
+  });
+
   it("asks for another size, and puts a refused one back", () => {
     const { on, panel, edge } = setup();
     panel.update(stateWith());

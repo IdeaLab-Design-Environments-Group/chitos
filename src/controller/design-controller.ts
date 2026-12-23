@@ -1,6 +1,6 @@
 import { fitJointPins, partProblems, routeBlocker } from "../model/design-checks.js";
 import {
-  addNet, addPart, assignPad, clearPad, movePart, newDesign, refitParts, removePart, renameNet, rotatePart, setLongestEdge, setMaxTiles,
+  addNet, addPart, assignPad, clearPad, movePart, newDesign, refitParts, removePart, renameNet, rotatePart, setLongestEdge, setMaxTiles, withPattern,
 } from "../model/design-commands.js";
 import { quickFill } from "../model/design-fill.js";
 import { type DraftStorage, loadDraft, parseDesign, saveDraft, serializeDesign } from "../model/design-io.js";
@@ -54,7 +54,7 @@ export class DesignController {
     } catch {
       damaged = true;
     }
-    if (draft) await this.open(async () => draft);
+    if (draft) await this.open(async () => draft, { saved: true });
     else await this.openExample(FIRST_EXAMPLE);
     if (damaged && this.deps.store.getState().current) {
       this.deps.store.setStatus("The last draft could not be opened, so here is an example.");
@@ -62,26 +62,28 @@ export class DesignController {
   }
 
   async openExample({ title, file }: ExampleMesh): Promise<void> {
-    await this.open(async () => newDesign(title, await importMesh(file, await this.deps.fetchFile(`examples/${file}`))), true);
+    await this.open(async () => newDesign(title, await importMesh(file, await this.deps.fetchFile(`examples/${file}`))), { filled: true });
   }
 
   async openFile(file: File): Promise<void> {
+    const saved = /\.json$/i.test(file.name);
     await this.open(async () => {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (/\.json$/i.test(file.name)) return parseDesign(new TextDecoder().decode(bytes));
+      if (saved) return parseDesign(new TextDecoder().decode(bytes));
       return newDesign(file.name.replace(/\.[^.]+$/, ""), await importMesh(file.name, bytes));
-    });
+    }, { saved });
   }
 
-  private async open(read: () => Promise<Design>, filled = false): Promise<void> {
+  private async open(read: () => Promise<Design>, { filled = false, saved = false } = {}): Promise<void> {
     const { store, client } = this.deps;
     this.resizes = [];
     await this.work("Opening the model", async (isLatest) => {
       const design = await read();
       if (!isLatest()) return;
-      const tiles = await client.tiles(design);
+      // a saved design without a pattern has its parts on the core's own unfolding
+      const tiles = await client.tiles(saved ? { ...design, coreUnfolding: true } : design);
       if (!isLatest()) return;
-      const fitting = fitJointPins(design, tiles.joints);
+      const fitting = withPattern(fitJointPins(design, tiles.joints), tiles);
       store.open({ design: filled ? quickFill(fitting, tiles.faces).design : fitting, tiles });
       store.setStatus(`Opened ${design.name}.`, "ok");
     });
@@ -108,7 +110,7 @@ export class DesignController {
       // parts may have been edited while the tiles were being made
       const now = store.getState().current!;
       const moved = refitParts(change(now.design), now.tiles.faces, tiles.faces);
-      const next = { design: fitJointPins(moved, tiles.joints), tiles };
+      const next = { design: withPattern(fitJointPins(moved, tiles.joints), tiles), tiles };
       store.commit(next);
       this.reportRefit(now, next);
     });
@@ -121,7 +123,7 @@ export class DesignController {
     const unfit = [...partProblems(after.design, after.tiles.faces)].filter(([id]) => !wasBad.has(id));
     const count = `${removed.length} ${removed.length === 1 ? "part" : "parts"}`;
     const says = [
-      ...(removed.length > 0 ? [`Removed ${count} whose tile changed: ${listed(removed)}.`] : []),
+      ...(removed.length > 0 ? [`Removed ${count} whose place is gone: ${listed(removed)}. Undo brings them back.`] : []),
       ...(unfit.length > 0 ? [`${listed(unfit.map(([id]) => id))} no longer ${unfit.length === 1 ? "fits: move or remove it" : "fit: move or remove them"} in Electronics.`] : []),
     ];
     if (says.length > 0) this.deps.store.setStatus(says.join(" "), "bad");
@@ -137,7 +139,7 @@ export class DesignController {
     try {
       await job(isLatest);
     } catch (err) {
-      if (isLatest()) store.setStatus(sentence(err), "bad");
+      if (isLatest() && !(err instanceof RouteStopped)) store.setStatus(sentence(err), "bad");
     } finally {
       if (isLatest()) {
         this.resizes = [];
@@ -307,7 +309,7 @@ export class DesignController {
 function sentence(err: unknown): string {
   const text = (err instanceof Error ? err.message : String(err)).trim();
   // a file name or a part's id stays as it is
-  const start = /^[a-z]+[ ,]/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+  const start = /^[a-z]+[ ,:]/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
   return /[.!?)]$/.test(start) ? start : `${start}.`;
 }
 

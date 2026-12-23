@@ -52,7 +52,7 @@ export class ModelPanel {
     nameRow.append(this.name, button("de-button", "Save design", () => on.save()));
     const size = el("div", "model-size");
     size.append(this.field("Longest edge", this.longestEdge, "mm"), this.field("Maximum tiles", this.maxTiles));
-    this.about.append(nameRow, size, this.facts, this.notes);
+    this.about.append(nameRow, size, this.notes, this.facts);
 
     const panel = el("div", "panel");
     panel.append(head, this.dropzone, file, this.status, this.about);

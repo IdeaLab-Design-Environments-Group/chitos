@@ -44,6 +44,17 @@ describe("DesignCanvas", () => {
     expect(on.selectPart.mock.calls).toEqual([["D2"], [null]]);
   });
 
+  it("takes the focus from whatever had it, without showing the keyboard cursor", () => {
+    const { canvas, click, svg } = setup();
+    click(middleOf("D2"));
+    expect(document.activeElement).toBe(svg);
+    expect(all(canvas.element, ".canvas-cursor")).toHaveLength(0);
+    expect(canvas.element.classList.contains("is-pointed")).toBe(true);
+    svg.dispatch("keydown", event({ key: "ArrowUp" }));
+    expect(all(canvas.element, ".canvas-cursor").length).toBeGreaterThan(0);
+    expect(canvas.element.classList.contains("is-pointed")).toBe(false);
+  });
+
   it("drags a part, keeping it where it fits, and moves it on release", () => {
     const { on, canvas, svg, at, tip } = setup();
     svg.dispatch("pointerdown", at(middleOf("D10")));

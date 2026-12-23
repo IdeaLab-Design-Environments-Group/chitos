@@ -1,192 +1,95 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installDesignDom, find, textOf, tiles } from "./view/design-mock.js";
+import { MockElement } from "./view/mock-dom.js";
+import { button, descendants, uninstallNetDom } from "./view/net-dom.js";
 
-const state = {
-  appChildren: [] as any[],
-  headerChildren: [] as any[],
-  loadSampleCalls: [] as any[],
-  controllerArgs: [] as any[],
-  viewCalls: [] as string[],
-  statuses: [] as Array<{ msg: string; kind: string }>,
-  listeners: {} as Record<string, (e: any) => void>,
-};
+for (const name of ["styles", "styles-net", "styles-design"]) vi.doMock(`../../src/${name}.css`, () => ({}));
 
-const appRoot = {
-  append: (...nodes: any[]) => state.appChildren.push(...nodes),
-};
+vi.mock("../../src/view/layout.js", () => ({ installResizableLayout: vi.fn() }));
 
-const headerRoot = {
-  appendChild: (node: any) => state.headerChildren.push(node),
-};
+const client = { tiles: vi.fn(async () => tiles), route: vi.fn(), cancel: vi.fn() };
+vi.mock("../../src/services/router-client.js", async (original) => ({ ...(await original<object>()), browserRouterClient: () => client }));
 
-vi.mock("../../src/styles.css", () => ({}));
-vi.mock("../../src/styles-welcome.css", () => ({}));
-vi.mock("../../src/view/first-run.js", () => ({ installFirstRun: vi.fn() }));
-vi.mock("../../src/view/header-copy.js", () => ({ applyHeaderCopy: vi.fn() }));
-
-vi.mock("../../src/model/app-store.js", () => ({
-  AppStore: class AppStore {
-    subscribe(listener: (s: unknown) => void) {
-      listener({});
-    }
-    setStatus(msg: string, kind: string) {
-      state.statuses.push({ msg, kind });
-    }
-  },
-}));
-
-vi.mock("../../src/view/convert-panel.js", () => ({
-  ConvertPanel: class ConvertPanel {
-    element = { id: "convert" };
-  },
-}));
-
-vi.mock("../../src/view/viewer-frame.js", () => ({
-  ViewerFrame: class ViewerFrame {
-    element = { id: "viewer" };
-  },
-}));
-
-vi.mock("../../src/view/layout.js", () => ({
-  installResizableLayout: vi.fn(),
-}));
-
-vi.mock("../../src/view/sim-modal.js", () => ({
-  SimModal: class SimModal {
-    mountTrigger = vi.fn((container: { id: string }) => state.viewCalls.push("sim -> " + container.id));
-    setProvider = vi.fn();
-    setEnabled = vi.fn();
-  },
-}));
-
-vi.mock("../../src/view/export-modal.js", () => ({
-  ExportModal: class ExportModal {
-    mountTrigger = vi.fn((container: { id: string }) => state.viewCalls.push("export -> " + container.id));
-    setProvider = vi.fn();
-    setEnabled = vi.fn();
-    setTilePreview = vi.fn();
-  },
-}));
-
-vi.mock("../../src/view/pattern-editor-modal.js", () => ({
-  PatternEditorModal: class PatternEditorModal {
-    mountTrigger = vi.fn(() => state.viewCalls.push("patternEditor.mountTrigger"));
-    onUse = vi.fn();
-    setSerializer = vi.fn();
-  },
-}));
-
-vi.mock("../../src/view/electronics-modal.js", () => ({
-  ElectronicsModal: class ElectronicsModal {
-    mountTrigger = vi.fn((container: { id: string }) => state.viewCalls.push("electronics -> " + container.id));
-    onEdit = vi.fn();
-    setEnabled = vi.fn();
-    setPattern = vi.fn();
-    setPreview = vi.fn();
-  },
-}));
-
-vi.mock("../../src/view/examples-page.js", () => ({
-  ExamplesPage: class ExamplesPage {
-    mountTrigger = vi.fn((container: { id: string }) => state.viewCalls.push("examples -> " + container.id));
-    onPick = vi.fn();
-  },
-}));
-
-vi.mock("../../src/view/tutorials-page.js", () => ({
-  TutorialsPage: class TutorialsPage {
-    mountTrigger = vi.fn((container: { id: string }) => state.viewCalls.push("tutorials -> " + container.id));
-  },
-}));
-
-vi.mock("../../src/view/header-actions.js", () => ({
-  HeaderActions: class HeaderActions {
-    element = { id: "header-actions" };
-    workflow = { id: "header-workflow" };
-    library = { id: "header-library" };
-  },
-}));
-
-vi.mock("../../src/controller/app-controller.js", () => ({
-  AppController: class AppController {
-    constructor(...args: any[]) {
-      state.controllerArgs.push(args);
-    }
-    loadSample(announce: boolean) {
-      state.loadSampleCalls.push(announce);
-      return Promise.resolve();
-    }
-  },
-}));
+const TETRA = "solid t\n" + [[[0, 0, 0], [0, 1, 0], [1, 0, 0]], [[0, 0, 0], [1, 0, 0], [0, 0, 1]], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 0, 0], [0, 0, 1], [0, 1, 0]]]
+  .map((f) => `facet normal 0 0 0\nouter loop\n${f.map((v) => `vertex ${v.join(" ")}`).join("\n")}\nendloop\nendfacet`).join("\n") + "\nendsolid t\n";
 
 describe("main.ts", () => {
+  let page: Record<string, MockElement>;
+
   beforeEach(() => {
-    state.appChildren = [];
-    state.headerChildren = [];
-    state.loadSampleCalls = [];
-    state.controllerArgs = [];
-    state.viewCalls = [];
-    state.statuses = [];
-    state.listeners = {};
     vi.resetModules();
-    (globalThis as any).window = {
-      addEventListener: (type: string, fn: (e: any) => void) => {
-        state.listeners[type] = fn;
-      },
-    };
-    (globalThis as any).document = {
-      getElementById: vi.fn((id: string) => (id === "app" ? appRoot : null)),
-      querySelector: vi.fn((selector: string) => (selector === ".app-header" ? headerRoot : null)),
-    };
+    installDesignDom();
+    page = { app: new MockElement("main"), header: new MockElement("header"), legend: new MockElement("footer") };
+    const doc = document as any;
+    doc.body.append(...Object.values(page));
+    doc.getElementById = (id: string) => (id === "app" ? page.app : null);
+    doc.querySelector = (selector: string) => ({ ".app-header": page.header, ".app-legend": page.legend })[selector] ?? null;
+    const items = new Map<string, string>();
+    (window as any).localStorage = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => items.set(k, v), removeItem: (k: string) => items.delete(k) };
+    vi.stubGlobal("location", { hash: "#/" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(TETRA)));
   });
 
   afterEach(() => {
-    delete (globalThis as any).document;
-    delete (globalThis as any).window;
+    vi.unstubAllGlobals();
+    uninstallNetDom();
   });
 
-  it("reports uncaught errors and unhandled rejections on the status line", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const start = async (): Promise<void> => {
     await import("../../src/main.js");
-    state.listeners.error!({ error: new Error("kaboom"), message: "kaboom" });
-    state.listeners.unhandledrejection!({ reason: "nope" });
-    expect(state.statuses).toEqual([
-      { msg: "Unexpected error: kaboom", kind: "bad" },
-      { msg: "Unexpected error: nope", kind: "bad" },
-    ]);
-    spy.mockRestore();
+    await vi.waitFor(() => expect(textOf(find(page.app, ".status"))).not.toMatch(/…$/));
+  };
+
+  it("opens the first example filled and unrouted, with the header in working order", async () => {
+    await start();
+    expect(find(page.app, ".model-name").textContent).toBe("Tetrahedron");
+    expect(find(page.app, ".route-title").textContent).toBe("Not routed yet");
+    expect(client.route).not.toHaveBeenCalled();
+    const buttons = descendants(page.header).filter((n) => n.tagName === "button").map((n) => n.textContent);
+    expect(buttons).toEqual(["Simulate", "Electronics", "Examples"]);
+    expect(textOf(page.legend)).toContain("PWR");
   });
 
-  it("wires the composition root and loads the sample quietly", async () => {
-    await import("../../src/main.js");
+  it("undoes with the keyboard, but not while typing", async () => {
+    await start();
+    const press = (rest: object): void => (document as any).dispatch("keydown", { key: "z", metaKey: true, preventDefault: vi.fn(), target: page.app, ...rest });
+    const parts = (): string => find(document.body, ".part-list").children.length.toString();
+    const before = parts();
+    button(document.body, "Remove all parts").click();
+    expect(parts()).not.toBe(before);
+    press({ target: new MockElement("input") });
+    expect(parts()).not.toBe(before);
+    press({});
+    expect(parts()).toBe(before);
+    press({ shiftKey: true });
+    expect(parts()).not.toBe(before);
+  });
 
-    expect(state.appChildren.map((x) => x.id)).toEqual(["convert", "viewer"]);
-    expect(state.headerChildren.map((x) => x.id)).toEqual(["header-actions"]);
-    expect(state.controllerArgs).toHaveLength(1);
-    expect(state.controllerArgs[0]).toHaveLength(8);
-    expect(state.controllerArgs[0][7].foldedOverlay).toBeTypeOf("function"); // the folded copper's planner
-    expect(state.loadSampleCalls).toEqual([false]);
-    // Workflow order: Simulate, Electronics, Export; then the library: Examples, Tutorials.
-    expect(state.viewCalls).toEqual([
-      "sim -> header-workflow",
-      "electronics -> header-workflow",
-      "export -> header-workflow",
-      "examples -> header-library",
-      "tutorials -> header-library",
-    ]);
+  it("saves the draft when the page is left", async () => {
+    await start();
+    (window as any).dispatch("pagehide", {});
+    const { loadDraft } = await import("../../src/model/design-io.js");
+    expect(loadDraft((window as any).localStorage)?.name).toBe("Tetrahedron");
+  });
+
+  it("works without storage", async () => {
+    Object.defineProperty(window, "localStorage", { get: () => { throw new Error("denied"); } });
+    await start();
+    expect(find(page.app, ".model-name").textContent).toBe("Tetrahedron");
+  });
+
+  it("puts uncaught errors on the status line", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await start();
+    (window as any).dispatch("error", { error: new Error("kaboom") });
+    expect(find(page.app, ".status").textContent).toBe("Something went wrong: kaboom");
+    (window as any).dispatch("unhandledrejection", { reason: "nope" });
+    expect(find(page.app, ".status").textContent).toBe("Something went wrong: nope");
+    log.mockRestore();
   });
 
   it("throws when the #app root is missing", async () => {
-    (globalThis as any).document.getElementById = vi.fn(() => null);
+    (document as any).getElementById = () => null;
     await expect(import("../../src/main.js")).rejects.toThrow(/Missing #app root/);
-  });
-
-  it("tolerates a missing .app-header host", async () => {
-    (globalThis as any).document.querySelector = vi.fn(() => null);
-
-    await import("../../src/main.js");
-
-    expect(state.appChildren.map((x) => x.id)).toEqual(["convert", "viewer"]);
-    expect(state.headerChildren).toEqual([]);
-    expect(state.loadSampleCalls).toEqual([false]);
   });
 });

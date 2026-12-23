@@ -1,82 +1,129 @@
-/** Composition root: builds the store, views and controller and mounts them. */
 import "./styles.css";
-import "./styles-welcome.css";
-import { installFirstRun } from "./view/first-run.js";
-import { applyHeaderCopy } from "./view/header-copy.js";
-import { AppStore } from "./model/app-store.js";
-import { ConvertPanel } from "./view/convert-panel.js";
-import { ViewerFrame } from "./view/viewer-frame.js";
-import { installResizableLayout } from "./view/layout.js";
+import "./styles-net.css";
+import "./styles-design.css";
+import { DesignController } from "./controller/design-controller.js";
+import type { DraftStorage } from "./model/design-io.js";
+import { DesignStore, sceneOf, shownRoute, threadingScene } from "./model/design-store.js";
+import { recolourNet, removeNet, setJointPins } from "./model/design-commands.js";
+import { EXAMPLE_MESHES } from "./model/example-meshes.js";
+import { MESH_EXTENSIONS } from "./pipeline/mesh-import.js";
+import { browserRouterClient } from "./services/router-client.js";
+import { DesignEditor, isTyping } from "./view/design-editor.js";
+import { DesignExamples } from "./view/design-examples.js";
+import { SimulateDialog } from "./view/design-simulate.js";
+import { DesignWorkspace } from "./view/design-workspace.js";
+import { downloadBlob } from "./view/dom.js";
 import { HeaderActions } from "./view/header-actions.js";
-import { SimModal } from "./view/sim-modal.js";
-import { ExportModal } from "./view/export-modal.js";
-import { PatternEditorModal } from "./view/pattern-editor-modal.js";
-import { ElectronicsModal } from "./view/electronics-modal.js";
-import { ExamplesPage } from "./view/examples-page.js";
-import { TutorialsPage } from "./view/tutorials-page.js";
-import { AppController } from "./controller/app-controller.js";
-import { createElectronicsPlanning } from "./services/electronics-service.js";
-import { backgroundOverlayPlanner } from "./services/folded-overlay-worker.js";
+import { installResizableLayout } from "./view/layout.js";
+import { ModelPanel } from "./view/model-panel.js";
+import { NetLegend } from "./view/net-summary.js";
 
 const app = document.getElementById("app");
 if (!app) throw new Error("Missing #app root");
 
-// ---- Model ----------------------------------------------------------------
-const store = new AppStore();
+/** Storage is refused altogether in some private windows */
+function browserStorage(): DraftStorage {
+  try {
+    return window.localStorage;
+  } catch {
+    return { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  }
+}
 
-// ---- Views (two columns + header actions + sim modal) ---------------------
-const convert = new ConvertPanel();
-const viewer = new ViewerFrame();
-app.append(convert.element, viewer.element);
-installResizableLayout(app, convert.element, viewer.element);
+async function fetchFile(path: string): Promise<Uint8Array> {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`Could not load ${path}: ${response.status} ${response.statusText}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
 
-const simModal = new SimModal();
-const exportModal = new ExportModal();
-// tile preview pulls in three.js, so load it on first draw
-exportModal.setTilePreview(() => import("./view/stl-preview.js").then((m) => (mount: HTMLElement) => new m.StlPreview(mount)));
-const patternEditor = new PatternEditorModal();
-const electronics = new ElectronicsModal();
-const examples = new ExamplesPage();
-const tutorials = new TutorialsPage();
-const header = new HeaderActions();
-// The header is navigation, in two groups. What you do with a pattern, in the order you come to it: look at it
-// fold (Simulate), put a circuit on it (Electronics), send it to be made (Export). Then, apart and quieter, where
-// to find a model (Examples) and how to use the app (Tutorials). "Cut & fold" is not here: it acts on the loaded
-// model, so it is in the Model column beside the file.
-simModal.mountTrigger(header.workflow);
-electronics.mountTrigger(header.workflow); // LED copper-tape routing
-exportModal.mountTrigger(header.workflow);
-// Pattern editor trigger is left out of the header on request. The modal is still built and wired.
-examples.mountTrigger(header.library); // the bundled models; picks one to load
-tutorials.mountTrigger(header.library); // the screen recordings; reads no state
-document.querySelector(".app-header")?.appendChild(header.element);
-
-// ---- Global error reporting ------------------------------------------------
-// Anything that escapes a handler lands on the status line instead of vanishing into the console.
-const reportFailure = (what: string, reason: unknown): void => {
-  const detail = reason instanceof Error ? reason.message : String(reason);
-  console.error(what, reason);
-  store.setStatus(`Unexpected error: ${detail}`.slice(0, 300), "bad");
-};
-window.addEventListener("error", (e) => reportFailure("Uncaught error", e.error ?? e.message));
-window.addEventListener("unhandledrejection", (e) => reportFailure("Unhandled rejection", e.reason));
-
-// Controller
-// route the folded copper in a Web Worker when available, big boards take seconds (#21)
-const planning = createElectronicsPlanning(backgroundOverlayPlanner() ?? undefined);
-const controller = new AppController(store, convert, viewer, simModal, exportModal, patternEditor, electronics, planning);
-
-// load a picked example like the bundled sample
-examples.onPick((slug) => void controller.loadExample(slug));
-
-// load the bundled FKLD example on first paint (no-op under file://)
-void controller.loadSample(false);
-// First-run welcome card: it follows what is loaded, and offers Simulate once a pattern is open.
-installFirstRun(viewer.element, convert.element, controller, {
+const store = new DesignStore();
+const controller = new DesignController({
   store,
-  simulate: () => void simModal.open(),
-  canSimulate: () => simModal.isEnabled(),
+  client: browserRouterClient(),
+  storage: browserStorage(),
+  fetchFile,
+  saveFile: (name, content) => downloadBlob(name, new Blob([content], { type: "application/json" })),
+  now: () => Date.now(),
 });
-// One vocabulary: labels and tooltips for every header button; the "needs" part follows enablement.
-// Subscribed after the controller, so it runs once the buttons were enabled or disabled for this state.
-store.subscribe(() => applyHeaderCopy(header.element));
+
+const history = { undo: () => controller.undo(), redo: () => controller.redo() };
+const routing = { route: () => void controller.route(), stopRouting: (keepBest: boolean) => controller.stopRouting(keepBest) };
+
+const model = new ModelPanel({
+  ...history,
+  openFile: (file) => void controller.openFile(file),
+  save: () => controller.save(),
+  setLongestEdge: (mm) => void controller.setLongestEdge(mm),
+  setMaxTiles: (count) => void controller.setMaxTiles(count),
+  selectJoint: (joint) => store.update({ joint }),
+  setPins: (joint, pins) => controller.edit((d) => setJointPins(d, joint, pins)),
+}, MESH_EXTENSIONS);
+const workspace = new DesignWorkspace({ ...routing, retry: () => void controller.start(), openElectronics: () => editor.page.open() });
+app.append(model.element, workspace.element);
+installResizableLayout(app, model.element, workspace.element);
+
+const editor = new DesignEditor({
+  ...history,
+  ...routing,
+  selectPart: (part) => store.update({ part }),
+  setTool: (tool) => store.update({ tool }),
+  placePart: (part) => controller.placePart(part),
+  movePart: (part) => controller.movePart(part),
+  turnPart: (id, degrees) => controller.turnPart(id, degrees),
+  setTurn: (id, rot) => controller.setTurn(id, rot),
+  removePart: (id) => controller.removePart(id),
+  removeAllParts: () => controller.edit((d) => ({ ...d, parts: [], pads: [] })),
+  fill: () => controller.fill(),
+  togglePad: (part, pad, net) => controller.togglePad(part, pad, net),
+  setPad: (part, pad, net) => controller.setPad(part, pad, net),
+  addNet: () => controller.addNet(),
+  renameNet: (from, to) => controller.renameNet(from, to),
+  recolourNet: (name, color) => controller.edit((d) => recolourNet(d, name, color)),
+  removeNet: (name) => controller.edit((d) => removeNet(d, name)),
+});
+const simulate = new SimulateDialog();
+const examples = new DesignExamples(EXAMPLE_MESHES, (example) => void controller.openExample(example));
+
+const header = new HeaderActions();
+document.querySelector(".app-header")?.append(header.element);
+simulate.mountTrigger(header.workflow);
+editor.page.mount(header.workflow, app);
+// Export goes here: mount its button in header.workflow and give it the scene below
+examples.page.mount(header.library, app);
+
+const legend = new NetLegend();
+document.querySelector(".app-legend")?.append(legend.element);
+
+let drawn: readonly unknown[] = [];
+let scene: ReturnType<typeof sceneOf> = null;
+store.subscribe((state) => {
+  const parts = [state.current, state.routing?.best, state.routed];
+  if (parts.some((part, i) => part !== drawn[i]) || drawn.length === 0) {
+    drawn = parts;
+    scene = sceneOf(state);
+    legend.setScene(scene);
+    simulate.update({ folded: scene, threading: threadingScene(state), outOfDate: shownRoute(state)?.outOfDate ?? false });
+  }
+  model.update(state);
+  workspace.update(state, scene);
+  editor.update(state, scene);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || isTyping(e.target) || simulate.isOpen) return;
+  const key = e.key.toLowerCase();
+  if (key !== "z" && key !== "y") return;
+  e.preventDefault();
+  if (key === "y" || e.shiftKey) history.redo();
+  else history.undo();
+});
+window.addEventListener("pagehide", () => controller.saveDraftNow());
+
+function reportFailure(reason: unknown): void {
+  console.error(reason);
+  store.setStatus(`Something went wrong: ${reason instanceof Error ? reason.message : String(reason)}`.slice(0, 300), "bad");
+}
+window.addEventListener("error", (e) => reportFailure(e.error ?? e.message));
+window.addEventListener("unhandledrejection", (e) => reportFailure(e.reason));
+
+void controller.start();

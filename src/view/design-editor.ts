@@ -1,0 +1,164 @@
+import { partProblems } from "../model/design-checks.js";
+import { type DesignState, shownRoute, type TiledDesign, type Tool } from "../model/design-store.js";
+import type { NetScene } from "../model/net-scene.js";
+import { type CanvasHandlers, DesignCanvas } from "./design-canvas.js";
+import { button, text, whenChanged } from "./design-dom.js";
+import { HistoryButtons, type HistoryHandlers } from "./design-history.js";
+import { type NetHandlers, NetPanel } from "./design-nets.js";
+import { DesignPage } from "./design-page.js";
+import { RouteBar, type RouteHandlers } from "./design-route-bar.js";
+import { el } from "./dom.js";
+import { NetLegend, NetSummary } from "./net-summary.js";
+import { PartList } from "./part-list.js";
+import { PartMenu } from "./part-menu.js";
+import { type PartHandlers, PartPanel } from "./part-panel.js";
+
+export interface EditorHandlers extends CanvasHandlers, HistoryHandlers, RouteHandlers, PartHandlers, Omit<NetHandlers, "pickNet"> {
+  fill(): void;
+  removeAllParts(): void;
+}
+
+const QUARTER = 90;
+const SMALL_TURN = 15;
+const NO_PROBLEMS: ReadonlyMap<string, string> = new Map();
+
+/** The Electronics page: the library on top, nets and parts on the left, the flat net, the routing on the right */
+export class DesignEditor {
+  readonly page: DesignPage;
+  private readonly menu: PartMenu;
+  private readonly history: HistoryButtons;
+  private readonly clear: HTMLButtonElement;
+  private readonly nets: NetPanel;
+  private readonly parts: PartList;
+  private readonly part: PartPanel;
+  private readonly routeBar: RouteBar;
+  private readonly canvas: DesignCanvas;
+  private readonly summary = new NetSummary();
+  private readonly legend = new NetLegend();
+  private readonly summarySection: HTMLElement;
+  private readonly stale = text("p", "route-stale", "From before your last change");
+  private readonly status = text("p", "el-status status", "");
+  private readonly needDesign: readonly HTMLElement[];
+  private state: DesignState | null = null;
+
+  constructor(private readonly on: EditorHandlers) {
+    this.page = new DesignPage("electronics", "Electronics");
+    this.menu = new PartMenu((footprint) => {
+      on.setTool({ kind: "place", footprint, rot: 0 });
+      this.canvas.focus();
+    });
+    this.history = new HistoryButtons(on);
+    const fill = button("de-button", "Fill: LED at every corner + coin cell", () => on.fill());
+    fill.title = "Replaces all parts";
+    this.clear = button("de-button is-danger", "Remove all parts", () => on.removeAllParts());
+    const toolbar = el("div", "de-toolbar");
+    toolbar.append(this.menu.element, fill, this.history.element, this.clear);
+
+    this.nets = new NetPanel({ ...bindNets(on), pickNet: (net) => on.setTool(net === null ? null : { kind: "wire", net }) });
+    this.parts = new PartList((id) => on.selectPart(id));
+    this.part = new PartPanel(on);
+    const left = el("aside", "el-side");
+    left.setAttribute("aria-label", "Nets and parts");
+    left.append(this.nets.element, this.part.element, this.parts.element);
+
+    this.routeBar = new RouteBar(on, { checkListed: true });
+    this.canvas = new DesignCanvas(on);
+    const middle = el("div", "de-middle");
+    middle.append(this.routeBar.element, this.canvas.element);
+
+    this.summarySection = section("Routing", this.stale, this.summary.element);
+    const right = el("aside", "el-tools");
+    right.setAttribute("aria-label", "Routing and key");
+    right.append(this.summarySection, section("Key", this.legend.element));
+
+    const workspace = el("div", "el-workspace");
+    workspace.append(left, middle, right);
+    this.status.setAttribute("role", "status");
+    this.page.body.append(toolbar, workspace, this.status);
+    this.needDesign = [toolbar, workspace];
+    document.addEventListener("keydown", (e) => this.onKey(e));
+  }
+
+  update(state: DesignState, scene: NetScene | null): void {
+    this.state = state;
+    const { current, part, tool, busy, status } = state;
+    const problems = this.problemsOf(current);
+    const stale = shownRoute(state)?.outOfDate ?? false;
+    for (const node of this.needDesign) node.inert = !current;
+    this.menu.update(tool?.kind === "place" ? tool.footprint : null);
+    this.history.update(state);
+    this.clear.disabled = !current || current.design.parts.length === 0;
+    if (current) this.showDesign(current, part, tool?.kind === "wire" ? tool.net : null, problems);
+    this.routeBar.update(state);
+    this.canvas.update(state, scene, problems, stale);
+    this.showResult(scene);
+    this.stale.hidden = !stale;
+    this.summarySection.classList.toggle("is-stale", stale);
+    this.status.textContent = busy ? `${busy}…` : status.msg;
+    this.status.className = `el-status status ${busy ? "" : status.kind}`;
+  }
+
+  private known: { current: TiledDesign; problems: ReadonlyMap<string, string> } | null = null;
+
+  private problemsOf(current: TiledDesign | null): ReadonlyMap<string, string> {
+    if (!current) return NO_PROBLEMS;
+    if (this.known?.current !== current) this.known = { current, problems: partProblems(current.design, current.tiles.faces) };
+    return this.known.problems;
+  }
+
+  private readonly showDesign = whenChanged(({ design }: TiledDesign, part: string | null, net: string | null, problems: ReadonlyMap<string, string>) => {
+    this.nets.update(design, net);
+    this.parts.update(design, part, problems);
+    this.part.update(design, part, part === null ? undefined : problems.get(part));
+  });
+
+  private readonly showResult = whenChanged((scene: NetScene | null) => {
+    this.summary.setScene(scene);
+    this.legend.setScene(scene);
+    this.summarySection.hidden = !scene?.result;
+  });
+
+  private onKey(e: KeyboardEvent): void {
+    const { state } = this;
+    if (!this.page.isOpen || !state || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+    const { part, tool } = state;
+    if (e.key === "Escape") {
+      if (this.canvas.stopDrag()) return;
+      if (tool) this.on.setTool(null);
+      else this.on.selectPart(null);
+    } else if (e.key.toLowerCase() === "r") {
+      this.turn(e.shiftKey ? SMALL_TURN : QUARTER, part, tool);
+    } else if ((e.key === "Delete" || e.key === "Backspace") && part !== null) {
+      e.preventDefault();
+      this.on.removePart(part);
+    }
+  }
+
+  private turn(degrees: number, part: string | null, tool: Tool | null): void {
+    if (tool?.kind === "place" || tool?.kind === "move") this.on.setTool({ ...tool, rot: (tool.rot + degrees) % 360 });
+    else if (part !== null) this.on.turnPart(part, degrees);
+  }
+}
+
+function bindNets(on: EditorHandlers): Omit<NetHandlers, "pickNet"> {
+  return {
+    addNet: () => on.addNet(),
+    renameNet: (from, to) => on.renameNet(from, to),
+    recolourNet: (name, color) => on.recolourNet(name, color),
+    removeNet: (name) => on.removeNet(name),
+    setPad: (part, pad, net) => on.setPad(part, pad, net),
+  };
+}
+
+function section(title: string, ...content: HTMLElement[]): HTMLElement {
+  const node = el("section", "el-side-sect");
+  const head = el("div", "el-side-head");
+  head.append(text("h3", "el-side-title", title));
+  node.append(head, ...content);
+  return node;
+}
+
+export function isTyping(target: EventTarget | null): boolean {
+  const { tagName, type } = (target ?? {}) as Partial<HTMLInputElement>;
+  return /^(textarea|select)$/i.test(tagName ?? "") || (/^input$/i.test(tagName ?? "") && !/^(checkbox|range|color)$/.test(type ?? ""));
+}

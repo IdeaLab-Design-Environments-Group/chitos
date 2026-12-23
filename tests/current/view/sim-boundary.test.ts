@@ -55,9 +55,18 @@ describe("view/sim boundary", () => {
       .filter((f) => f !== "view/stl-preview.ts")
       .filter((f) => importsOf(f).some((i) => i.includes("stl-preview")));
     expect(statics, `these modules import the tile preview eagerly: ${statics.join(", ")}`).toEqual([]);
-    expect(readFileSync(SRC + "main.ts", "utf8")).toMatch(/[^.\w]import\(\s*[`"']\.\/view\/stl-preview/);
     // The dialog and its preview lifecycle hold only the interface.
     expect(importsOf("view/tile-preview.ts")).toEqual([]);
+  });
+
+  it("fetches the folded net and the threading only on demand", () => {
+    const statics = sources()
+      .filter((f) => !/^view\/(net-folded|threading)-view\.ts$/.test(f))
+      .filter((f) => importsOf(f).some((i) => /(net-folded|threading)-view/.test(i)));
+    expect(statics, `these modules import a 3D view eagerly: ${statics.join(", ")}`).toEqual([]);
+    for (const user of ["view/design-workspace.ts", "view/design-simulate.ts"]) {
+      expect(readFileSync(SRC + user, "utf8")).toMatch(/import\(["']\.\/net-folded-view/);
+    }
   });
 
   it("keeps the boundary itself free of 3D dependencies", () => {

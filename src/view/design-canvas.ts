@@ -99,6 +99,8 @@ export class DesignCanvas {
         x: e.clientX, y: e.clientY, moved: false, part,
         grab: middle && this.at ? [this.at[0] - middle[0], this.at[1] - middle[1]] : [0, 0],
       };
+      this.element.classList.add("is-pointed");
+      this.focus();
       // ours to drag; the view pans with the others
       if (part) e.preventDefault();
     });
@@ -155,6 +157,7 @@ export class DesignCanvas {
 
   private showCursor(): void {
     if (!this.scene) return;
+    this.element.classList.remove("is-pointed");
     this.at = this.cursor.show(this.scene.faces, this.flat.mmPerPixel());
     this.hover();
   }

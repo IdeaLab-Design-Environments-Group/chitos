@@ -7,8 +7,8 @@ describe("index.html", () => {
     expect(html).toMatch(/<link rel="icon" href="data:image\/svg\+xml,/);
   });
 
-  it("keeps the footer credit for the reused FKLD viewer", () => {
+  it("has the places main.ts fills", () => {
     const html = readFileSync("index.html", "utf8");
-    expect(html).toContain("viewer reused from <code>FKLD/examples/viewer</code>");
+    for (const place of ['class="app-header"', 'id="app"', 'class="app-legend"']) expect(html).toContain(place);
   });
 });

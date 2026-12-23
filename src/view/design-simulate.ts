@@ -1,0 +1,175 @@
+import type { NetScene } from "../model/net-scene.js";
+import { button, text } from "./design-dom.js";
+import { enterFocusScope } from "./dialog-focus.js";
+import { el } from "./dom.js";
+import { prefersReducedMotion } from "./net-controls.js";
+
+export interface SimulateScenes {
+  folded: NetScene | null;
+  /** The parts as they were routed */
+  threading: NetScene | null;
+  /** The design changed since it was routed */
+  outOfDate: boolean;
+}
+
+type Tab = "fold" | "threading";
+
+export interface StageView {
+  element: HTMLElement;
+  setScene(scene: NetScene | null): void;
+  dispose(): void;
+  /** Only a view that folds has it. 0 flat, 1 folded */
+  setFold?(t: number): void;
+}
+
+const LOADERS: Readonly<Record<Tab, () => Promise<StageView>>> = {
+  fold: async () => new (await import("./net-folded-view.js")).NetFoldedView(),
+  threading: async () => new (await import("./threading-view.js")).ThreadingView(),
+};
+
+const TITLES: Readonly<Record<Tab, string>> = { fold: "Fold", threading: "Threading" };
+/** How long the fold shown on opening takes, ms */
+const OPENING_FOLD = 1600;
+
+/** The Simulate dialog: the model folding, and how to thread its cables */
+export class SimulateDialog {
+  private readonly overlay = el("div", "sim-overlay");
+  private readonly dialog = el("div", "sim-modal simulate");
+  private readonly trigger: HTMLButtonElement;
+  private readonly tabs: Readonly<Record<Tab, HTMLButtonElement>>;
+  private readonly note = text("p", "simulate-note", "The design changed after this routing. Route again to thread the design you have now.");
+  private readonly stage = el("div", "simulate-stage");
+  private leaveFocus: (() => void) | null = null;
+  private scenes: SimulateScenes = { folded: null, threading: null, outOfDate: false };
+  private tab: Tab = "fold";
+  private view: StageView | null = null;
+  private shown: NetScene | null = null;
+
+  constructor(private readonly loaders = LOADERS) {
+    this.trigger = button("sim-trigger", "Simulate", () => this.open());
+    this.trigger.title = "Fold the model and see how to thread its cables";
+    this.trigger.disabled = true;
+    this.tabs = { fold: this.tabButton("fold"), threading: this.tabButton("threading") };
+    const tabs = el("div", "sim-tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.append(this.tabs.fold, this.tabs.threading);
+    tabs.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      this.pick(this.tab === "fold" ? "threading" : "fold");
+      this.tabs[this.tab].focus();
+    });
+    const header = el("header", "sim-modal-header");
+    const close = button("sim-modal-close", "×", () => this.close());
+    close.setAttribute("aria-label", "Close");
+    header.append(text("h2", "sim-modal-title", "Simulate"), close);
+    this.stage.setAttribute("role", "tabpanel");
+    this.dialog.setAttribute("role", "dialog");
+    this.dialog.setAttribute("aria-modal", "true");
+    this.dialog.setAttribute("aria-label", "Simulate");
+    this.dialog.append(header, tabs, this.note, this.stage);
+    this.overlay.append(this.dialog);
+    this.overlay.hidden = true;
+    this.overlay.addEventListener("pointerdown", (e) => {
+      if (e.target === this.overlay) this.close();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !this.overlay.hidden) this.close();
+    });
+    document.body.append(this.overlay);
+  }
+
+  mountTrigger(header: HTMLElement): void {
+    header.append(this.trigger);
+  }
+
+  get isOpen(): boolean {
+    return !this.overlay.hidden;
+  }
+
+  update(scenes: SimulateScenes): void {
+    this.scenes = scenes;
+    this.trigger.disabled = !scenes.folded;
+    this.showScene();
+  }
+
+  private open(): void {
+    this.overlay.hidden = false;
+    this.leaveFocus = enterFocusScope(this.dialog, this.trigger, { trap: true, initial: this.tabs[this.tab] });
+    this.pick(this.tab);
+  }
+
+  private close(): void {
+    this.overlay.hidden = true;
+    this.clearStage();
+    this.leaveFocus?.();
+    this.leaveFocus = null;
+  }
+
+  private tabButton(tab: Tab): HTMLButtonElement {
+    const node = button("sim-tab", TITLES[tab], () => this.pick(tab));
+    node.setAttribute("role", "tab");
+    return node;
+  }
+
+  private clearStage(): void {
+    this.view?.dispose();
+    this.view = null;
+    this.shown = null;
+    this.stage.replaceChildren();
+  }
+
+  private pick(tab: Tab): void {
+    this.tab = tab;
+    for (const [key, node] of Object.entries(this.tabs)) {
+      node.classList.toggle("is-active", key === tab);
+      node.setAttribute("aria-selected", String(key === tab));
+      node.tabIndex = key === tab ? 0 : -1;
+    }
+    this.clearStage();
+    this.showNote();
+    this.stage.append(text("p", "net-note", "Loading the 3D view…"));
+    this.loaders[tab]().then(
+      (view) => {
+        // closed or switched while it was loading
+        if (this.overlay.hidden || this.tab !== tab || this.view) {
+          view.dispose();
+          return;
+        }
+        this.view = view;
+        this.stage.replaceChildren(view.element);
+        this.showScene();
+        this.foldOnce(view);
+      },
+      () => this.stage.replaceChildren(text("p", "net-note", "The 3D view could not be loaded. Close this and try again.")),
+    );
+  }
+
+  private showScene(): void {
+    this.showNote();
+    const scene = this.tab === "fold" ? this.scenes.folded : this.scenes.threading;
+    if (!this.view || scene === this.shown) return;
+    this.shown = scene;
+    this.view.setScene(scene);
+  }
+
+  private showNote(): void {
+    this.note.hidden = this.tab !== "threading" || !this.scenes.outOfDate || !this.scenes.threading?.result;
+  }
+
+  /** Folds up from flat, until the user takes over */
+  private foldOnce(view: StageView): void {
+    if (!view.setFold || prefersReducedMotion()) return;
+    let taken = false;
+    for (const event of ["pointerdown", "keydown"]) view.element.addEventListener(event, () => (taken = true), { once: true });
+    let start: number | null = null;
+    const step = (now: number): void => {
+      if (taken || this.view !== view) return;
+      start ??= now;
+      const share = Math.min(1, (now - start) / OPENING_FOLD);
+      view.setFold?.(share * share * (3 - 2 * share));
+      if (share < 1) requestAnimationFrame(step);
+    };
+    view.setFold(0);
+    requestAnimationFrame(step);
+  }
+}

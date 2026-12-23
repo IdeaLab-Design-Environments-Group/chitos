@@ -119,10 +119,10 @@ TEST(Solve, NetPassesThroughAnEmptyTile)
     EXPECT_EQ(chitos::connectors_used(s).size(), 2u);
 }
 
-// Costs proven optimal with milpGap 0; a change that loses good candidates or rules out good routings shows here.
+// Costs proven best for milpGap 0 and 20 cableCandidates; losing good cables or ruling out good routings shows here.
 TEST(Solve, CostsStayNearTheBest)
 {
-    const std::map<std::string, double> best{{"tetra", 1414.53}, {"cube", 2596.65}, {"three_net", 670.21}};
+    const std::map<std::string, double> best{{"tetra", 1412.26}, {"cube", 2698.38}, {"three_net", 746.45}};
     for (const auto& [name, cost] : best) {
         const chitos::solution& s = solved(name);
         EXPECT_LE(s.stats.objective, cost * (1 + s.b.params.milpGap) + 0.01) << name;

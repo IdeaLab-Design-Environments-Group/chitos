@@ -344,7 +344,7 @@
             "$ref": "#/definitions/vec3"
           },
           "riser": {
-            "description": "Height above the pin tile, on its inner side, at which the solder tail leaves the back of the male housing, square above pin, mm",
+            "description": "Height above the pin tile, on its inner side, at which the solder tail leaves the back of the male housing, mm. Its hole, pin, lies square below, or further from the joint where the housing would cover it",
             "type": "number"
           },
           "axisAngle": {

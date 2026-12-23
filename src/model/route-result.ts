@@ -73,7 +73,7 @@ export interface PogoPair {
   joint: number;
   connector: number;
   index: number;
-  /** Hole for the male solder tail, square below where it leaves the back of the housing */
+  /** Hole for the male solder tail: below where it leaves the back of the housing, or beyond a housing that would cover it */
   pin: Anchor;
   pad: Anchor;
   pos3d: Vec3;

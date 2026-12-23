@@ -148,27 +148,24 @@ describe("connector seats", () => {
   });
 
   it("leaves each male tail a clear way from its hole to the housing", () => {
-    for (const degrees of [50, 70, 90]) {
+    for (const degrees of [50, 70, 90, 110, 135, 160]) {
       const scene = tailScene(degrees * RAD, 5);
       const [male] = tileSolids(scene);
       const exits = tailExits(scene);
       scene.result!.pogoPairs.forEach(({ pin: { pos: [x, y] } }, i) => {
-        for (let z = 1.49; z > exits[i]![2]; z -= 0.2) expect(contains(male!, [x, y, z]), `${degrees} degrees at ${z}`).toBe(false);
+        const [from, , top] = exits[i]!;
+        for (let z = 1.49; z > top; z -= 0.2) expect(contains(male!, [x, y, z]), `${degrees} degrees at ${z}`).toBe(false);
+        for (let u = from; u > x; u -= 0.2) expect(contains(male!, [u, y, top]), `${degrees} degrees, ${from - u} out`).toBe(false);
       });
     }
   });
 
-  // the hole is then under the housing, and the wire comes round its back edge
-  it("leaves the wires room along the side of a male housing that leans the other way", () => {
-    for (const degrees of [110, 135, 160]) {
-      const scene = tailScene(degrees * RAD, 5);
-      const c = scene.result!.pogoConnectors[0]!;
-      const [male] = tileSolids(scene);
-      for (const { pad: { pos: [x, y] } } of scene.result!.pogoPairs) for (let up = 0; up < 4; up += 0.4) {
-        const beside = applyPose(scene.faces[1]!, [x - c.width / 2 - 0.2, y], -c.standoff - c.maleHeight + up);
-        expect(contains(male!, beside), `${degrees} degrees, ${up} from the back`).toBe(false);
-      }
-    }
+  it("props the whole side of a housing whose tails come out beyond it", () => {
+    const scene = tailScene(135 * RAD, 2);
+    const c = scene.result!.pogoConnectors[0]!;
+    const [male] = tileSolids(scene);
+    const { pos: [x, y] } = c.female;
+    expect(contains(male!, applyPose(scene.faces[1]!, [x - c.width / 2 - 0.03, y], -c.standoff - c.maleHeight / 2))).toBe(true);
   });
 
   it("raises a female housing on a spacer with its tails free", () => {

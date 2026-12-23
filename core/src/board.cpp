@@ -252,7 +252,7 @@ vec3 pin_tip(const net& net, const pogo_pair& q, double reach)
     const vec2 in(-along.y(), along.x());
     // the riser tilts the pin towards the joint so that it stands square on the pad tile
     const double angle = dihedral_angle(net, j);
-    const vec2 foot = q.pin - in * (reach * std::sin(angle));
+    const vec2 foot = q.pin - in * (q.lead + reach * std::sin(angle));
     return f.rotation * vec3{foot.x(), foot.y(), -(q.riser + reach * std::cos(angle))} + f.offset;
 }
 

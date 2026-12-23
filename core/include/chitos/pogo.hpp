@@ -12,6 +12,8 @@
 // parallel to the female one when folded, so pins press straight down onto their pads.
 namespace chitos {
 
+inline constexpr double tail_hole = 0.8;  // mm across, for a male tail: EDAC's board layout for the MPM
+
 // Where two faces meet: the seams, then the hinges.
 struct joint {
     int face_a{};
@@ -32,9 +34,11 @@ struct joint_geometry {
     double pad_setback{};
     // from the joint along the pin tile, seen square on
     double pin_setback{};   // pins on the mating face
-    double tail_setback{};  // tails on the back of the male housing, and their holes
+    double tail_setback{};  // tails on the back of the male housing
+    double hole_setback{};  // their holes: straight below, or just clear of the housing where it would cover them
     double male_from{};     // nearest and furthest of the leaning housing and its tails
     double male_to{};
+    double housing_to{};    // furthest of the housing alone
 };
 
 joint_geometry pogo_geometry(double dihedral, const params& p);
@@ -47,12 +51,13 @@ struct pogo_pair {
     int connector{};
     int index{};              // pin position in its connector, along male_dir
     int pin_face{};
-    vec2 pin{vec2::Zero()};   // flat, on pin_face: hole for the tail, square below its exit from the housing's back
+    vec2 pin{vec2::Zero()};   // flat, on pin_face: hole for the tail, joint_geometry::hole_setback from the joint
     int pad_face{};
     vec2 pad{vec2::Zero()};   // flat, on pad_face, the joint's pad_setback from the seam
     vec3 meet{vec3::Zero()};  // pin tip on pad, folded
     vec3 base{vec3::Zero()};  // pin root on the male housing face, folded; standoff above the pad
     double riser{};           // height of the tail's exit above pin_face, on its inner side
+    double lead{};            // from straight below the exit out to the hole
     double axis_angle{};      // closing motion off the pin axis
 };
 
@@ -62,11 +67,13 @@ struct pogo_connector {
     int pin_face{};  // male housing
     int pad_face{};  // female housing
     vec2 male_centre{vec2::Zero()};  // of what the leaning housing and its tails cover, not of the pin row
+    vec2 male_holes{vec2::Zero()};   // middle of the tails' holes
     vec2 male_dir{vec2::UnitX()};  // unit, along the pin row
     vec2 female_centre{vec2::Zero()};
     vec2 female_dir{vec2::UnitX()};
     double length{};         // male housing
     double male_width{};     // across the pin row, of what the leaning male housing and its tails cover
+    double male_housing{};   // of that width, the housing alone, from the side next to the joint
     double female_length{};
     double standoff{};
     std::vector<int> pairs;  // into pogo_set::pairs, in pin order
@@ -81,7 +88,8 @@ double pogo_housing_length(int pins, const params& p);
 double pogo_female_length(int pins, const params& p);
 
 // Up to params::pogoCandidatesPerJoint housings of params::pogoPins pins per joint, every pin inside a
-// closing interval, spaced by housing length plus params::pogoConnectorGap, both housings whole on their tiles.
+// closing interval, spaced by housing length plus params::pogoConnectorGap, both housings whole on their tiles and
+// the tails' holes as far from the tile's edge and each other as params ask of cable holes.
 // A joint closes in the last fold of net::fold_order on the tree path between its faces; one between two sheets
 // is closed by hand, straight along the pins. Pins run along the pad tile's normal.
 pogo_set pogo_candidates(const net& net, const params& p);

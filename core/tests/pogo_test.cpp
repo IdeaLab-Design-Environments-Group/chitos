@@ -7,6 +7,7 @@
 #include <Eigen/Geometry>
 #include <nlohmann/json.hpp>
 
+#include "chitos/mesh.hpp"
 #include "chitos/pogo.hpp"
 #include "mesh_fixtures.hpp"
 
@@ -216,7 +217,7 @@ chitos::pogo_connector box_at(int face, const chitos::vec2& centre, const chitos
     c.female_centre = centre;
     c.female_dir = dir.normalized();
     c.length = 10;
-    c.male_width = 2;
+    c.male_width = c.male_housing = 2;
     return c;
 }
 
@@ -704,45 +705,157 @@ TEST(PogoJoints, JointsBetweenSheetsCloseStraight)
 
 namespace {
 
-// Two squares on one hinge, folded to an inside angle.
-chitos::net hinged(double dihedral, double side)
+// Two tiles on one hinge, folded to an inside angle.
+chitos::net hinged(double dihedral, double length, double depth)
 {
-    const double x = side * std::cos(dihedral);
-    const double z = -side * std::sin(dihedral);
+    const double x = depth * std::cos(dihedral);
+    const double z = -depth * std::sin(dihedral);
     chitos::mesh m;
-    m.vertices = {{0, 0, 0}, {side, 0, 0}, {side, side, 0}, {0, side, 0}, {x, side, z}, {x, 0, z}};
+    m.vertices = {{0, 0, 0}, {depth, 0, 0}, {depth, length, 0}, {0, length, 0}, {x, length, z}, {x, 0, z}};
     m.faces = {{0, 1, 2, 3}, {0, 3, 4, 5}};
     return chitos::unfold(m);
 }
 
 constexpr double degree = M_PI / 180;
-constexpr double tail_hole = 0.8;  // EDAC's board layout for the MPM
+using chitos::tail_hole;
 
 std::vector<chitos::net> nets_of_every_angle()
 {
     std::vector<chitos::net> out{chitos::make_tet_net(70), cube()};
-    for (const double deg : {40, 55, 70, 80, 90, 100, 110, 125, 140, 160}) out.push_back(hinged(deg * degree, 90));
+    for (const double deg : {40, 55, 70, 80, 90, 100, 110, 125, 140, 160}) out.push_back(hinged(deg * degree, 90, 90));
     return out;
 }
 
 // Towards the back of the male housing.
 chitos::vec3 pin_axis(const chitos::pogo_pair& q) { return (q.base - q.meet).normalized(); }
 
-// The tails leave the back of the housing; each hole is straight below, seen along the pin tile's normal.
-TEST(PogoTails, HoleLiesUnderTheTailsExit)
+// Each hole is straight below the tail's exit from the back of the housing, seen along the pin tile's normal. Where
+// the housing would cover it there, it is further out from the joint, just clear.
+TEST(PogoTails, HoleLiesUnderTheTailsExitOrJustClearOfTheHousing)
 {
     const chitos::params p;
+    int moved = 0;
     for (const auto& net : nets_of_every_angle()) {
+        const auto joints = chitos::net_joints(net);
         const auto set = chitos::pogo_candidates(net, p);
         ASSERT_FALSE(set.pairs.empty());
         for (const auto& q : set.pairs) {
-            SCOPED_TRACE(chitos::dihedral_angle(net, chitos::net_joints(net)[q.seam]) / degree);
+            const auto& j = joints[q.seam];
+            const double angle = chitos::dihedral_angle(net, j);
+            SCOPED_TRACE(angle / degree);
             const auto& f = net.faces[q.pin_face];
-            const chitos::vec3 exit = q.base + p.pogoMaleHeight * pin_axis(q);
+            const vec2 along = f.flat[((j.face_a == q.pin_face ? j.side_a : j.side_b) + 1) % f.corners()] -
+                               f.flat[j.face_a == q.pin_face ? j.side_a : j.side_b];
+            const vec2 away = vec2{-along.y(), along.x()}.normalized();
+            const chitos::vec3 exit = f.rotation.transpose() * (q.base + p.pogoMaleHeight * pin_axis(q) - f.offset);
             EXPECT_GT(q.riser, 0);
-            EXPECT_NEAR((f.to_folded(q.pin) - q.riser * chitos::folded_normal(f) - exit).norm(), 0, 1e-9);
+            EXPECT_NEAR(exit.z(), -q.riser, 1e-9);
+            const double back_edge = -p.pogoHousingWidth / 2 * std::cos(angle);  // the one next to the tile
+            const bool covered = back_edge > -tail_hole / 2;
+            const double out = covered ? back_edge + p.pogoConnectorGap + tail_hole / 2 : 0;
+            EXPECT_NEAR((q.pin - exit.head<2>() - out * away).norm(), 0, 1e-9);
+            moved += covered ? 1 : 0;
         }
     }
+    EXPECT_GT(moved, 0);
+}
+
+TEST(PogoTails, HolesKeepOffTheTilesEdge)
+{
+    const chitos::params p;
+    const auto pins = [&](double depth) {
+        const auto net = hinged(90 * degree, 90, depth);
+        return chitos::max_pins(net, chitos::net_joints(net).front(), p);
+    };
+    const double hole = chitos::pogo_geometry(90 * degree, p).hole_setback;
+    EXPECT_EQ(pins(hole + p.holeEdgeClearance + 0.01), 5);
+    EXPECT_EQ(pins(hole + p.holeEdgeClearance - 0.01), 0);
+}
+
+// Tiles in a row, bent along a profile that has their inner side on its right; the first one listed is the root.
+chitos::net bent(const std::vector<vec2>& profile, int root, double length)
+{
+    std::vector<chitos::pattern_tile> tiles;
+    double from = 0;
+    for (std::size_t i = 0; i + 1 < profile.size(); ++i) {
+        const vec2& a = profile[i];
+        const vec2& b = profile[i + 1];
+        const double to = from + (b - a).norm();
+        chitos::pattern_tile& t = tiles.emplace_back();
+        t.flat = {{from, 0}, {to, 0}, {to, length}, {from, length}};
+        t.folded = {{a.x(), 0, a.y()}, {b.x(), 0, b.y()}, {b.x(), length, b.y()}, {a.x(), length, a.y()}};
+        from = to;
+    }
+    std::rotate(tiles.begin(), tiles.begin() + root, tiles.end());
+    return chitos::net_from_pattern(tiles);
+}
+
+chitos::net tube(double wide, double narrow, double length)
+{
+    return bent({{wide, -narrow}, {0, -narrow}, {0, 0}, {wide, 0}, {wide, -narrow}}, 2, length);
+}
+
+chitos::net channel(double depth, double width, double length)
+{
+    return bent({{0, -depth}, {0, 0}, {width, 0}, {width, -depth}}, 0, length);
+}
+
+// The tails of both long joints of a narrow side come through it, those of one row facing the other's.
+TEST(PogoTails, HolesOfTwoConnectorsKeepApart)
+{
+    const chitos::params p;
+    int close = 0;
+    for (double width = 24; width < 27; width += 0.05) {
+        SCOPED_TRACE(width);
+        const auto set = chitos::pogo_candidates(tube(120, width, 90), p);
+        for (const auto& a : set.pairs)
+            for (const auto& b : set.pairs)
+                if (a.seam < b.seam && a.pin_face == b.pin_face) {
+                    EXPECT_GE((a.pin - b.pin).norm(), tail_hole + p.holeWeb - 1e-9);
+                    close += (a.pin - b.pin).norm() < 3 ? 1 : 0;
+                }
+    }
+    EXPECT_GT(close, 0);
+}
+
+double gap_to_box(const vec2& centre, const vec2& dir, double length, double width, const vec2& q)
+{
+    const vec2 r = q - centre;
+    const double u = std::max(0.0, std::abs(r.dot(dir)) - length / 2);
+    const double v = std::max(0.0, std::abs(cross2(dir, r)) - width / 2);
+    return std::hypot(u, v);
+}
+
+TEST(PogoTails, HolesKeepClearOfOtherHousings)
+{
+    const chitos::params p;
+    double male = 100;
+    double female = 100;
+    for (double width = 18; width < 25; width += 0.05)
+        for (const auto& net : {tube(120, width, 90), channel(60, width, 90)}) {
+            const auto set = chitos::pogo_candidates(net, p);
+            for (const auto& q : set.pairs)
+                for (const auto& c : set.connectors) {
+                    if (&set.connectors[q.connector] == &c) continue;
+                    const vec2 away = (c.male_holes - c.male_centre).normalized();
+                    const vec2 housing = c.male_centre - away * ((c.male_width - c.male_housing) / 2);
+                    if (q.pin_face == c.pin_face)
+                        male = std::min(male, gap_to_box(housing, c.male_dir, c.length, c.male_housing, q.pin));
+                    if (q.pin_face == c.pad_face)
+                        female = std::min(female, gap_to_box(c.female_centre, c.female_dir, c.female_length, p.pogoFemaleWidth, q.pin));
+                }
+        }
+    for (const double gap : {male, female}) {
+        EXPECT_GE(gap, p.pogoConnectorGap + tail_hole / 2 - 1e-9);
+        EXPECT_LT(gap, 2);
+    }
+}
+
+// The holes beyond a housing are only as wide as its pins, so a neighbour's end may lie beside them.
+TEST(PogoTails, SmallCubeStillTakesAConnectorOnEveryJoint)
+{
+    const auto set = chitos::pogo_candidates(chitos::unfold(fx::box({0, 0, 0}, {42, 42, 42})), chitos::params{});
+    for (int s = 0; s < 12; ++s) EXPECT_GE(connectors_on(set, s), 1) << "joint " << s;
 }
 
 // Seen along the pin tile's normal, the housing's corners and the tail holes just fill what the connector covers.

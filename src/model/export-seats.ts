@@ -68,12 +68,9 @@ function connectorSeats({ faces }: NetScene, c: PogoConnector, pads: readonly Ve
     const facing = onMale(at(0, half), front)[2] > onMale(at(0, -half), front)[2] ? half : -half;
     const u = (c.length - c.width) / 2;
     const side = onMale(at(0, facing), front);
-    const below = (u: number): Vec2[] =>
-      [at(-u, facing), at(u, facing)].flatMap((p, i) => (i === 0 ? [front, back] : [back, front]).map((z) => flat(onMale(p, z))));
-    seats.push({
-      face: c.male.face, outline: below(u), gap: below(reach),
-      floor: plane(side, [side[0] - mouth[0], side[1] - mouth[1], side[2] - mouth[2]]),
-    });
+    const below = [at(-u, facing), at(u, facing)].flatMap((p, i) => (i === 0 ? [front, back] : [back, front]).map((z) => flat(onMale(p, z))));
+    // the tails come through the tile beyond the block
+    seats.push({ face: c.male.face, outline: below, gap: null, floor: plane(side, [side[0] - mouth[0], side[1] - mouth[1], side[2] - mouth[2]]) });
   }
   return seats;
 }

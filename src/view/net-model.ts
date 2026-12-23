@@ -99,6 +99,13 @@ function disc([x, y]: Vec2, radius: number, from: number, to: number): THREE.Buf
   return new THREE.CylinderGeometry(radius, radius, Math.abs(to - from), 32).rotateX(Math.PI / 2).translate(x, y, (from + to) / 2);
 }
 
+function rod(from: THREE.Vector3, to: THREE.Vector3, radius: number): THREE.BufferGeometry {
+  const along = to.clone().sub(from);
+  const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.clone().normalize());
+  const middle = from.clone().add(to).multiplyScalar(0.5);
+  return new THREE.CylinderGeometry(radius, radius, along.length(), 32).applyQuaternion(turn).translate(middle.x, middle.y, middle.z);
+}
+
 /** A scene as three.js objects: one group per tile, posed by setFold(). Build a new one when the scene changes. */
 export class NetModel {
   readonly group = new THREE.Group();
@@ -307,7 +314,12 @@ export class NetModel {
         this.put(c.male.face, "connectors", riser);
       }
       for (const { id, pin, pad, riser } of pairs) {
-        for (const [face, mesh] of [[c.male.face, tail(pin.pos, -riser)], [c.female.face, tail(pad.pos, seat)]] as const) {
+        const pinTail = tail(pin.pos, -riser);
+        const exit = new THREE.Vector3(pad.pos[0], pad.pos[1], back).applyMatrix4(toMale);
+        const bend = new THREE.Vector3(pin.pos[0], pin.pos[1], -riser);
+        // where the housing would cover the hole, it lies further out and the wire bends over to it
+        if (exit.distanceTo(bend) > TAIL_RADIUS) pinTail.add(new THREE.Mesh(rod(exit, bend, TAIL_RADIUS), this.materials.gold));
+        for (const [face, mesh] of [[c.male.face, pinTail], [c.female.face, tail(pad.pos, seat)]] as const) {
           mesh.name = `tail-${id}`;
           this.put(face, "connectors", mesh);
         }

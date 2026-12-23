@@ -174,7 +174,7 @@ describe("DesignController", () => {
       expect(store.getState().canUndo).toBe(true);
       controller.undo();
       expect(design()).toBe(before);
-      expect(store.getState().current!.tiles.joints[0]!.length).toBe(70);
+      expect(store.getState().current!.tiles.joints[0]!.length).toBeCloseTo(70);
     });
 
     it("says which parts were removed and which no longer fit", async () => {

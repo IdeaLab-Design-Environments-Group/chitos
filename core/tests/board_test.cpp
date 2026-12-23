@@ -163,10 +163,10 @@ TEST(Board, OnlyPadsWithSomewhereToGoAreWired)
     EXPECT_FALSE(pad_called(part_called(lone, "S1"), "3").wired);
 }
 
-// On a 70 mm triangle the holder's + tab reaches over the tails at the middle of the side it points to.
+// On a 70 mm triangle the holder reaches over the tails at the middle of the sides its tabs point to, more so with 4 pins.
 TEST(Board, HolderTabBlocksTheConnectorItPointsTo)
 {
-    const std::map<std::string, int> expected{{"tetra", 1}, {"three_net", 1}, {"cube", 0}};
+    const std::map<std::string, int> expected{{"tetra", 1}, {"three_net", 2}, {"cube", 0}};
     for (const auto& [name, count] : expected) {
         const auto b = design_board(name);
         int blocked = 0;

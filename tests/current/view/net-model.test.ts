@@ -114,10 +114,17 @@ describe("NetModel", () => {
       const scene = tailScene((degrees * Math.PI) / 180, 3);
       const model = new NetModel(scene);
       const tails = named(model, /^tail-/).filter((t) => t.parent === model.tile(0));
-      const ends = tails.map((t) => Math.min(...vertices(t, model.tile(0)).map((v) => v.z)));
-      const exits = tailExits(scene).map((p) => p[2]);
-      expect(ends).toHaveLength(3);
-      ends.forEach((z, i) => expect(z).toBeCloseTo(exits[i]!, 5));
+      const exits = tailExits(scene).map((p) => new THREE.Vector3(...p));
+      expect(tails).toHaveLength(3);
+      tails.forEach((tail, i) => {
+        const [x, y] = scene.result!.pogoPairs[i]!.pin.pos;
+        const wire = vertices(tail, model.tile(0));
+        const nearest = (p: THREE.Vector3): number => Math.min(...wire.map((v) => v.distanceTo(p)));
+        expect(nearest(exits[i]!), `${degrees} degrees`).toBeLessThan(0.5);
+        expect(nearest(new THREE.Vector3(x, y, exits[i]!.z))).toBeLessThan(0.5);
+        expect(Math.max(...wire.map((v) => v.z))).toBeGreaterThan(1.5);
+        expect(wire.every((v) => v.x < exits[i]!.x + 0.5 && v.x > x - 0.5)).toBe(true);
+      });
     }
   });
 

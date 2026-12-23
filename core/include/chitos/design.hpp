@@ -20,6 +20,9 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+constexpr int min_connector_pins = 2;
+constexpr int max_connector_pins = 5;
+
 struct design_part {
     std::string id;
     std::string footprint;
@@ -41,7 +44,7 @@ struct design {
     std::vector<design_part> parts;
     std::vector<std::string> nets;
     std::vector<design_pad> pads;
-    std::vector<int> joint_pins;  // joints past the end get 2
+    std::vector<int> joint_pins;  // joints past the end get enough for the nets that cross
     chitos::params params;
 };
 

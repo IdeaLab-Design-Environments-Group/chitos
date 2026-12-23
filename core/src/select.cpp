@@ -93,8 +93,8 @@ public:
     // The connector a point is a tail of, -1 for a pad.
     int connector(int i) const { return connector_[i]; }
 
-    // Index pairs i < j, by net: every two pads of its net, each point with its nearest pogo ends on other joints, and
-    // each pogo end with its nearest pads, so every pin has a way in.
+    // Index pairs i < j, by net: every two pads of its net, each tail with its nearest pads, so every pin has a way in,
+    // and each point with a tail per crossing net at every other joint, so that all of them can pass.
     std::set<std::pair<int, int>> pairs(int net) const
     {
         std::vector<int> pads;
@@ -108,13 +108,16 @@ public:
         for (const int i : pads)
             for (const int j : pads)
                 if (i < j && pin(i) != pin(j)) link(i, j);
+        const auto link_to_joints = [&](int i, std::size_t count) {
+            std::map<int, std::vector<int>> at_joint;
+            for (const int j : tails)
+                if (connector(i) < 0 || joint(i) != joint(j)) at_joint[joint(j)].push_back(j);
+            for (const auto& [_, others] : at_joint)
+                for (const int j : nearest(i, others, count)) link(i, j);
+        };
+        const int nets = std::clamp(crossing_nets(b_.parts), min_connector_pins, max_connector_pins);
         for (const auto* from : {&pads, &tails})
-            for (const int i : *from) {
-                std::vector<int> others;
-                for (const int j : tails)
-                    if (j != i && (connector(i) < 0 || joint(i) != joint(j))) others.push_back(j);
-                for (const int j : nearest(i, others, static_cast<std::size_t>(b_.params.cableNeighbours))) link(i, j);
-            }
+            for (const int i : *from) link_to_joints(i, static_cast<std::size_t>(nets));
         for (const int i : tails)
             for (const int j : nearest(i, pads, pin_pads)) link(i, j);
         return out;
@@ -179,6 +182,7 @@ public:
     {
         add_cables();
         add_connectors();
+        add_tile_tree();
         for (int n = 0; n < static_cast<int>(b_.terminals.size()); ++n) add_net(n);
         add_clashes();
     }
@@ -218,6 +222,7 @@ private:
     std::vector<int> x_;               // per offered cable
     std::vector<int> ends_;            // per offered cable, the same for cables of one net between the same two pins
     std::vector<int> y_;               // per connector
+    std::map<int, std::vector<int>> at_joint_;  // joint -> its connectors
     std::vector<std::vector<int>> z_;  // per pogo pair and net
     std::vector<std::pair<net_pin, int>> skips_;
     std::set<std::set<int>> tile_groups_;
@@ -237,12 +242,10 @@ private:
 
     void add_connectors()
     {
-        std::map<int, row> per_joint;
         for (std::size_t c = 0; c < b_.connectors.size(); ++c) {
             y_.push_back(m_.add_var(b_.params.wConnector, 0, b_.connector_blocker[c] < 0 ? 1 : 0, true));
-            per_joint[b_.connectors[c].seam].push_back({y_[c], 1});
+            at_joint_[b_.connectors[c].seam].push_back(static_cast<int>(c));
         }
-        for (const auto& [joint, terms] : per_joint) m_.add_row(terms, -unlimited, 1);  // one housing per joint
         for (const pogo_pair& q : b_.pogos) {
             row r;
             z_.emplace_back();
@@ -252,6 +255,52 @@ private:
             }
             r.push_back({y_[q.connector], -1});
             m_.add_row(r, -unlimited, 0);
+        }
+        // a net crosses each joint once at most
+        for (std::size_t c = 0; c < b_.connectors.size(); ++c)
+            for (std::size_t n = 0; n < b_.terminals.size(); ++n) {
+                row r{{y_[c], -1}};
+                for (const int q : b_.connectors[c].pairs) r.push_back({z_[q][n], 1});
+                m_.add_row(std::move(r), -unlimited, 0);
+            }
+    }
+
+    // The two tiles of a joint.
+    std::pair<int, int> tiles_at(int joint) const
+    {
+        const pogo_connector& c = b_.connectors[at_joint_.at(joint).front()];
+        return {c.pin_face, c.pad_face};
+    }
+
+    // The joints in use form trees: each tile has one parent at most and lies a level below it.
+    void add_tile_tree()
+    {
+        const double tiles = static_cast<double>(b_.net.faces.size());
+        std::vector<int> level;
+        for (std::size_t t = 0; t < b_.net.faces.size(); ++t) level.push_back(m_.add_var(0, 0, tiles - 1, false));
+        std::map<int, row> parents;
+        for (const auto& [joint, connectors] : at_joint_) {
+            row used;
+            for (const int c : connectors) used.push_back({y_[c], -1});
+            const auto [a, b] = tiles_at(joint);
+            for (const auto& [parent, child] : {std::pair{a, b}, std::pair{b, a}}) {
+                const int below = m_.add_var(0, 0, 1, true);
+                used.push_back({below, 1});
+                parents[child].push_back({below, 1});
+                m_.add_row({{level[child], 1}, {level[parent], -1}, {below, -tiles}}, 1 - tiles, unlimited);
+            }
+            m_.add_row(std::move(used), 0, 0);
+        }
+        for (auto& [tile, r] : parents) m_.add_row(std::move(r), -unlimited, 1);
+        // implied by the levels, but far closer to whole numbers
+        for (const std::set<int>& group : tile_groups_) {
+            row inside;
+            for (const auto& [joint, connectors] : at_joint_) {
+                const auto [a, b] = tiles_at(joint);
+                if (!group.count(a) || !group.count(b)) continue;
+                for (const int c : connectors) inside.push_back({y_[c], 1});
+            }
+            if (group.size() > 1) m_.add_row(std::move(inside), -unlimited, static_cast<double>(group.size()) - 1);
         }
     }
 
@@ -283,8 +332,8 @@ private:
         }
         add_flow(n, pins, skip);
         add_degrees(n, pins, skip);
-        add_tree(n, pins, skip);
-        add_tile_cuts(n, pins, skip);
+        add_tile_trees(n, pins, skip);
+        add_ways_out(n, pins, skip);
     }
 
     // One unit of flow from the first pin to each other pin, through chosen cables and contacts only.
@@ -365,21 +414,9 @@ private:
         }
     }
 
-    // edges = nodes - 1, each contact adding two nodes and one edge
-    void add_tree(int n, const std::vector<int>& pins, const std::map<int, int>& skip)
-    {
-        const double edges = static_cast<double>(pins.size()) - 1;
-        row tree;
-        for (std::size_t i = 0; i < offered_.size(); ++i)
-            if (offered_[i].net == n) tree.push_back({x_[i], 1});
-        for (const std::vector<int>& of_net : z_) tree.push_back({of_net[n], -1});
-        for (const auto& [pin, var] : skip) tree.push_back({var, 1});
-        m_.add_row(tree, edges, edges);
-    }
-
-    // Implied by the flow, but they bring the bound close to the best routing: enough contacts to leave every group of
-    // tiles and to join all of them, and a cable on a tile for each pin there, as each has to lead to a contact.
-    void add_tile_cuts(int n, const std::vector<int>& pins, const std::map<int, int>& skip)
+    // On each tile a net is a tree of its own that joins its pins and contacts there, one cable less than those. All
+    // implied by the flow and the tile tree, but these rows bring the bound close to the best routing.
+    void add_tile_trees(int n, const std::vector<int>& pins, const std::map<int, int>& skip)
     {
         std::map<int, std::vector<int>> on_tile;  // the net's pins
         for (const int v : b_.terminals[n].nodes) {
@@ -387,41 +424,62 @@ private:
             const bool kept = std::find(pins.begin(), pins.end(), metal(v)) != pins.end();
             if (kept && std::find(here.begin(), here.end(), metal(v)) == here.end()) here.push_back(metal(v));
         }
-        std::erase_if(on_tile, [](const auto& tile) { return tile.second.empty(); });
-        if (on_tile.size() < 2) return;
-        const auto has_source = [&](const std::vector<int>& here) { return here.front() == pins.front(); };
-        // a row holds only while the pins it counts on are not left out
-        const auto unless_skipped = [&](row& r, int pin) {
-            if (const auto it = skip.find(pin); it != skip.end()) r.push_back({it->second, 1});
-        };
-
-        row joined;
-        for (const std::vector<int>& of_net : z_) joined.push_back({of_net[n], 1});
-        for (const auto& [tile, here] : on_tile)
-            if (!has_source(here)) unless_skipped(joined, here.front());
-        m_.add_row(std::move(joined), static_cast<double>(on_tile.size()) - 1, unlimited);
-
-        for (const auto& [tile, here] : on_tile) {
-            row cables;
+        row all;  // one contact less than tiles
+        for (std::size_t q = 0; q < b_.pogos.size(); ++q) all.push_back({z_[q][n], 1});
+        for (const face& f : b_.net.faces) {
+            const std::vector<int>& here = on_tile[f.id];
+            const bool source = !here.empty() && here.front() == pins.front();
+            const int reached = m_.add_var(0, source ? 1 : 0, 1, false);
+            all.push_back({reached, -1});
+            row cables{{reached, 1}};
+            row contacts{{reached, -1}};
             for (std::size_t i = 0; i < offered_.size(); ++i)
-                if (offered_[i].net == n && offered_[i].cable.face == tile) cables.push_back({x_[i], 1});
-            for (const int pin : here) unless_skipped(cables, pin);
-            if (has_source(here)) unless_skipped(cables, (on_tile.begin()->first == tile ? std::next(on_tile.begin()) : on_tile.begin())->second.front());
-            m_.add_row(std::move(cables), static_cast<double>(here.size()), unlimited);
+                if (offered_[i].net == n && offered_[i].cable.face == f.id) cables.push_back({x_[i], 1});
+            for (const auto& [joint, connectors] : at_joint_) {
+                const auto [a, b] = tiles_at(joint);
+                if (a != f.id && b != f.id) continue;
+                row through{{reached, -1}};
+                for (const int c : connectors)
+                    for (const int q : b_.connectors[c].pairs) {
+                        cables.push_back({z_[q][n], -1});
+                        contacts.push_back({z_[q][n], 1});
+                        through.push_back({z_[q][n], 1});
+                    }
+                m_.add_row(std::move(through), -unlimited, 0);
+            }
+            if (!source) m_.add_row(std::move(contacts), 0, unlimited);
+            for (const int pin : here) {
+                const auto it = skip.find(pin);
+                if (it == skip.end()) continue;
+                cables.push_back({it->second, 1});
+                m_.add_row({{reached, 1}, {it->second, 1}}, 1, unlimited);
+            }
+            m_.add_row(std::move(cables), static_cast<double>(here.size()), static_cast<double>(here.size()));
         }
+        m_.add_row(std::move(all), -1, -1);
+    }
 
+    // Implied as well: a contact out of every small group of tiles that has some of the net's pins but not all.
+    void add_ways_out(int n, const std::vector<int>& pins, const std::map<int, int>& skip)
+    {
+        std::map<int, int> on_tile;  // a pin of the net, the source if it is there
+        for (const int v : b_.terminals[n].nodes) {
+            const int pin = metal(v);
+            if (std::find(pins.begin(), pins.end(), pin) == pins.end()) continue;
+            int& here = on_tile.try_emplace(b_.graph.nodes[v].face, pin).first->second;
+            if (pin == pins.front()) here = pin;
+        }
         for (const std::set<int>& group : tile_groups_) {
-            int inside = -1;  // a pin on each side of the cut, the source if it is there
+            int inside = -1;
             int outside = -1;
-            for (const auto& [tile, here] : on_tile) {
+            for (const auto& [tile, pin] : on_tile) {
                 int& side = group.count(tile) ? inside : outside;
-                if (side < 0 || has_source(here)) side = here.front();
+                if (side < 0 || pin == pins.front()) side = pin;
             }
             if (inside < 0 || outside < 0) continue;
-            row leaving;
+            row leaving{{skip.at(inside == pins.front() ? outside : inside), 1}};
             for (std::size_t q = 0; q < b_.pogos.size(); ++q)
                 if (group.count(b_.pogos[q].pin_face) != group.count(b_.pogos[q].pad_face)) leaving.push_back({z_[q][n], 1});
-            unless_skipped(leaving, inside == pins.front() ? outside : inside);
             m_.add_row(std::move(leaving), 1, unlimited);
         }
     }

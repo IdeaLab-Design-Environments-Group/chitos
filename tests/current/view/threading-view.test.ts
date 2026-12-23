@@ -89,7 +89,7 @@ describe("ThreadingView", () => {
     expect(text(by(view, "threading-caption"))[0]).toContain("Step 1 of 7");
     by(view, "threading-step")[2]!.click();
     dom.frame(0);
-    expect(text(by(view, "threading-caption"))[0]).toContain("Pull through hole 1 to the underside");
+    expect(text(by(view, "threading-caption"))[0]).toContain("Pull through hole 5 to the underside");
     expect(cables().filter((c) => c.visible)).toHaveLength(2);
   });
 

@@ -24,7 +24,6 @@ struct params {
     int holeSlots{3};         // hole slots along each corner's bisector
     int cableCandidates{3};   // candidate cables per solder pair, per graph
     int maxCableHoles{6};
-    int cableNeighbours{4};   // pogo ends each solder point is paired with, nearest first
     double milpTimeLimit{300.0};  // s, per solve
     double milpGap{0.01};        // relative optimality gap accepted
 

@@ -8,11 +8,16 @@
 
 #include "chitos/placement.hpp"
 #include "chitos/solve.hpp"
+#include "chitos/tile_tree.hpp"
 #include "designs.hpp"
 
 namespace {
 
+using chitos::testing::design_json;
 using chitos::testing::solved;
+using nlohmann::json;
+
+chitos::board built(const json& j) { return chitos::build_board(chitos::parse_design(j), chitos::testing::fab_library()); }
 
 const char* const designs[] = {"tetra", "tetra_five_pin", "cube", "three_net"};
 
@@ -61,11 +66,11 @@ TEST_P(SolvedDesign, FacesMeetOnlyThroughPogoPins)
     EXPECT_GT(contacts, 0);
 }
 
-TEST_P(SolvedDesign, OneHousingPerJoint)
+// All tiles of these designs have pads of a shared net, so a tree over them has one connector less than tiles.
+TEST_P(SolvedDesign, ConnectorsFormATreeOverTheTiles)
 {
-    std::set<int> joints;
-    for (const int c : chitos::connectors_used(s))
-        EXPECT_TRUE(joints.insert(s.b.connectors[c].seam).second) << "joint " << s.b.connectors[c].seam;
+    EXPECT_EQ(chitos::tile_tree_errors(s.b, s.routes), std::vector<std::string>{});
+    EXPECT_EQ(chitos::connectors_used(s).size(), s.b.net.faces.size() - 1);
 }
 
 TEST_P(SolvedDesign, PadsTakeNoMoreCablesThanFit)
@@ -80,10 +85,44 @@ TEST_P(SolvedDesign, PadsTakeNoMoreCablesThanFit)
             EXPECT_LE(count, s.b.graph.nodes[v].cable_limit) << s.b.graph.nodes[v].label;
 }
 
+TEST(Solve, GroupsOfNetsNeedNotMeet)
+{
+    json j = design_json("three_net");
+    j["pads"] = {{{"part", "BT1"}, {"pad", "1"}, {"net", "BAT"}}, {{"part", "S1"}, {"pad", "2"}, {"net", "BAT"}},
+                 {{"part", "R1"}, {"pad", "1"}, {"net", "SW"}}, {{"part", "D2"}, {"pad", "1"}, {"net", "SW"}}};
+    const auto s = chitos::solve(built(j));
+    EXPECT_TRUE(s.check.ok);
+    EXPECT_EQ(chitos::connectors_used(s).size(), 2u);
+}
+
+// Two resistors on opposite faces of the cube, with nothing on the tiles between.
+TEST(Solve, NetPassesThroughAnEmptyTile)
+{
+    json j = design_json("cube");
+    const auto net = chitos::testing::design_board("cube").net;
+    std::set<int> beside{0};
+    for (const chitos::joint& joint : chitos::net_joints(net))
+        if (joint.face_a == 0 || joint.face_b == 0) beside.insert({joint.face_a, joint.face_b});
+    int across = 0;
+    while (beside.count(across)) ++across;
+    j["parts"] = json::array();
+    j["pads"] = json::array();
+    for (const int f : {0, across}) {
+        const chitos::vec2 c = net.faces[f].centroid();
+        const std::string id = "R" + std::to_string(f);
+        j["parts"].push_back({{"id", id}, {"footprint", "R_1206"}, {"tile", f}, {"pos", {c.x(), c.y()}}, {"rot", 0}});
+        j["pads"].push_back({{"part", id}, {"pad", "1"}, {"net", "GND"}});
+    }
+    const auto s = chitos::solve(built(j));
+    EXPECT_TRUE(s.check.ok);
+    EXPECT_EQ(s.check.messages, std::vector<std::string>{});
+    EXPECT_EQ(chitos::connectors_used(s).size(), 2u);
+}
+
 // Costs proven optimal with milpGap 0; a change that loses good candidates or rules out good routings shows here.
 TEST(Solve, CostsStayNearTheBest)
 {
-    const std::map<std::string, double> best{{"tetra", 1414.71}, {"cube", 2596.65}, {"three_net", 769.45}};
+    const std::map<std::string, double> best{{"tetra", 1414.53}, {"cube", 2596.65}, {"three_net", 670.21}};
     for (const auto& [name, cost] : best) {
         const chitos::solution& s = solved(name);
         EXPECT_LE(s.stats.objective, cost * (1 + s.b.params.milpGap) + 0.01) << name;

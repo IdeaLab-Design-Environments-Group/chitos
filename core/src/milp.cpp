@@ -103,6 +103,8 @@ milp_result solve_milp(const milp_model& m, const milp_options& o)
     h.setOptionValue("time_limit", o.time_limit);
     h.setOptionValue("mip_heuristic_effort", 0.3);
     h.setOptionValue("mip_rel_gap", o.rel_gap);
+    // it takes longer than the search on models this tight
+    h.setOptionValue("presolve", "off");
     milp_result out;
     if (!load(h, m)) return out;
     if (o.on_better) {

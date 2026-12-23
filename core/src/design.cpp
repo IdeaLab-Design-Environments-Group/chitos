@@ -12,8 +12,6 @@ namespace {
 
 using nlohmann::json;
 
-constexpr int min_connector_pins = 2;
-constexpr int max_connector_pins = 5;
 
 const json& field(const json& j, const char* key, const std::string& where)
 {

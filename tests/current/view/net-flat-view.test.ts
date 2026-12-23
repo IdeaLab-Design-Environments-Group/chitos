@@ -54,8 +54,8 @@ describe("NetFlatView", () => {
     const view = new NetFlatView();
     view.setScene(routedScene("tetra"));
     const housings = (name: string): number => withAttribute(layer(view, name), "data-connector").length;
-    expect(housings("connectors")).toBe(4);
-    expect(housings("spares")).toBe(2);
+    expect(housings("connectors")).toBe(3);
+    expect(housings("spares")).toBe(3);
     expect(layer(view, "spares").getAttribute("display")).toBe("none");
     view.setLayers({ spares: true, cables: false });
     expect(layer(view, "spares").getAttribute("display")).toBe("inline");

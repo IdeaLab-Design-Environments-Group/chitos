@@ -78,6 +78,15 @@ vec3 pin_tip(const net& net, const pogo_pair& q, double standoff);
 // Sets the folded position of every pin tip and pad node, each from its own tile's pose.
 void place_contacts(board& b);
 
+// "hinge 2" or "seam 1": joints are numbered from 1 within their kind.
+std::string joint_label(const std::vector<joint>& joints, int j);
+
+// Stands in for max_pins of pogo.hpp until that is merged: the most pins of a connector that closes on this joint.
+int largest_fit(const net& n, const joint& j, const params& p);
+
+// Nets with pads on more than one tile, which connectors have to carry.
+int crossing_nets(const std::vector<part>& parts);
+
 // Distinct pins among a net's pads; a net with fewer than two needs no cable.
 int pin_count(const board& b, const terminal_set& t);
 

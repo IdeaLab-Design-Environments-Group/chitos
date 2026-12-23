@@ -60,10 +60,10 @@ describe("drillSvg", () => {
     expect(drilled).toBeGreaterThan(0);
     expect(cables).toHaveLength(drilled);
     expect(cables.every((c) => Number(c.r) === 0.885)).toBe(true);
+    const pins = scene.result!.pogoConnectors.filter((c) => c.used).reduce((n, c) => n + c.pins, 0);
     const tails = circles(layer(svg, "tail-holes"));
-    expect(tails).toHaveLength(2 * 2 * 4);
-    expect(tails.map((c) => Number(c.r)).sort()).toEqual([...Array(8).fill(0.4), ...Array(8).fill(0.5)]);
-    expect(drillings(scene)).toHaveLength(drilled + 16);
+    expect(tails.map((c) => Number(c.r)).sort()).toEqual([...Array(pins).fill(0.4), ...Array(pins).fill(0.5)]);
+    expect(drillings(scene)).toHaveLength(drilled + 2 * pins);
   });
 
   it("leaves out holes that no cable goes through", () => {

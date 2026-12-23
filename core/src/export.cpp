@@ -80,24 +80,6 @@ json faces_json(const net& n)
     return out;
 }
 
-// Stands in for max_pins of pogo.hpp until that is merged: the most pins of a connector that closes on this joint.
-int largest_fit(const net& n, const joint& j, const params& p)
-{
-    constexpr int fewest = 2;
-    constexpr int most = 5;
-    const double length = n.faces[j.face_a].side_length(j.side_a);
-    const auto spans = closing_intervals(n, j, p);
-    for (int pins = most; pins >= fewest; --pins) {
-        const double pin_span = (pins - 1) * p.pogoPitch;
-        const double housing = pogo_housing_length(pins, p);
-        for (const auto& [from, to] : spans)
-            if (std::max(from * length + pin_span / 2, p.pogoCornerInset + housing / 2) <=
-                std::min(to * length - pin_span / 2, length - p.pogoCornerInset - housing / 2))
-                return pins;
-    }
-    return 0;
-}
-
 json joints_json(const net& n, const params& p)
 {
     json out = json::array();

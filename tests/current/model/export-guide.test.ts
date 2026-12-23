@@ -45,16 +45,17 @@ describe("threadingGuideHtml", () => {
   });
 
   it("names the connector pin a cable ends on", () => {
-    const toPin = all(guide(routedScene("tetra")), "article").find((card) => / to hinge 3 pin \d \((fe)?male\)$/.test(words(all(card, "h3")[0]!).trim()))!;
-    const [pin] = /hinge 3 pin \d/.exec(words(all(toPin, "h3")[0]!))!;
+    const toPin = all(guide(routedScene("tetra")), "article").find((card) => / to (hinge|seam) \d pin \d \((fe)?male\)$/.test(words(all(card, "h3")[0]!).trim()))!;
+    const [pin] = /(hinge|seam) \d pin \d(?= \((fe)?male\)\s*$)/.exec(words(all(toPin, "h3")[0]!))!;
     expect(texts(toPin)).toContain(pin);
   });
 
   it("shows where a net's cables are on the whole net", () => {
-    const [section] = all(guide(routedScene("tetra")), "section");
+    const scene = routedScene("tetra");
+    const [section] = all(guide(scene), "section");
     const [overview] = all(section!, "svg", "overview");
     expect(all(overview!, "polygon", "tile")).toHaveLength(4);
-    expect(texts(overview!)).toEqual(Array.from({ length: 15 }, (_, i) => String(i + 1)));
+    expect(texts(overview!)).toEqual(scene.result!.threading[0]!.cables.map((_, i) => String(i + 1)));
   });
 
   it("is one file that needs nothing else and prints on paper", () => {

@@ -41,9 +41,12 @@ describe("partsListCsv", () => {
   });
 
   it("orders only the connectors in use", () => {
-    const rows = parts(routedScene("tetra")).filter((r) => r.Kind === "connector");
-    expect(rows.map((r) => r.Quantity)).toEqual(["4", "4"]);
-    expect(rows[0]!["Used for"]!.split(", ")).toHaveLength(4);
+    const scene = routedScene("tetra");
+    const used = scene.result!.pogoConnectors.filter((c) => c.used).length;
+    expect(used).toBeLessThan(scene.result!.pogoConnectors.length);
+    const rows = parts(scene).filter((r) => r.Kind === "connector");
+    expect(rows.map((r) => r.Quantity)).toEqual([String(used), String(used)]);
+    expect(rows[0]!["Used for"]!.split(", ")).toHaveLength(used);
   });
 
   it("adds up the cable each net needs, cut lengths included", () => {

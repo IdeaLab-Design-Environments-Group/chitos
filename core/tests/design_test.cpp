@@ -55,11 +55,29 @@ TEST(Design, OverridesParams)
 {
     json j = design_json("three_net");
     j["params"] = {{"wHole", 3}, {"milpTimeLimit", 20.5}};
-    j["jointPins"] = {4, 3};
     const auto b = chitos::build_board(chitos::parse_design(j), fab_library());
     EXPECT_NEAR(b.params.wHole, 3, 1e-12);
     EXPECT_NEAR(b.params.milpTimeLimit, 20.5, 1e-12);
-    EXPECT_EQ(b.params.pogoPins, (std::vector<int>{4, 3, 2, 2, 2, 2}));  // joints past the end get 2
+}
+
+TEST(Design, JointsPastTheEndGetAPinPerNetThatCrosses)
+{
+    json j = design_json("three_net");
+    j["jointPins"] = {2, 3};
+    const auto b = chitos::build_board(chitos::parse_design(j), fab_library());
+    EXPECT_EQ(chitos::crossing_nets(b.parts), 4);
+    EXPECT_EQ(b.params.pogoPins, (std::vector<int>{2, 3, 4, 4, 4, 4}));
+    EXPECT_EQ(chitos::testing::design_board("tetra").params.pogoPins, std::vector<int>(6, 2));
+}
+
+TEST(Design, ConnectorsAreNoLongerThanTheirJoints)
+{
+    json j = design_json("three_net");
+    const chitos::params p;
+    const double edge = 70;
+    j["params"] = {{"pogoCornerInset", (edge - chitos::pogo_housing_length(3, p)) / 2 - 0.1}};
+    const auto b = chitos::build_board(chitos::parse_design(j), fab_library());
+    EXPECT_EQ(b.params.pogoPins, std::vector<int>(6, 3));
 }
 
 TEST(Design, UnchangedDesignIsAccepted) { EXPECT_EQ(complaint([](json&) {}), ""); }

@@ -153,12 +153,18 @@ int add_node(board& b, node_kind kind, int face, layer_side side, const vec2& po
     return static_cast<int>(b.graph.nodes.size()) - 1;
 }
 
-// Joints are numbered from 1 within their kind.
-std::string joint_label(const std::vector<joint>& joints, int j)
+// Pins per joint: what the design asks for, or else enough for every net that crosses between tiles, if they fit.
+std::vector<int> connector_sizes(const board& b, const std::vector<int>& chosen)
 {
-    int number = 0;
-    for (int i = 0; i <= j; ++i) number += joints[i].hinge == joints[j].hinge ? 1 : 0;
-    return (joints[j].hinge ? "hinge " : "seam ") + std::to_string(number);
+    const int nets = std::max(min_connector_pins, crossing_nets(b.parts));
+    std::vector<int> out = chosen;
+    const std::vector<joint> joints = net_joints(b.net);
+    for (std::size_t j = chosen.size(); j < joints.size(); ++j)
+        out.push_back(std::clamp(largest_fit(b.net, joints[j], b.params), min_connector_pins, nets));
+    out.resize(joints.size());
+    // a surface of one tile has no joints, but the list may not be empty
+    if (out.empty()) out.push_back(min_connector_pins);
+    return out;
 }
 
 // Each pin and pad has a tail through the tile; its cable is soldered to the tail on top.
@@ -258,6 +264,37 @@ void place_contacts(board& b)
     }
 }
 
+std::string joint_label(const std::vector<joint>& joints, int j)
+{
+    int number = 0;
+    for (int i = 0; i <= j; ++i) number += joints[i].hinge == joints[j].hinge ? 1 : 0;
+    return (joints[j].hinge ? "hinge " : "seam ") + std::to_string(number);
+}
+
+int largest_fit(const net& n, const joint& j, const params& p)
+{
+    const double length = n.faces[j.face_a].side_length(j.side_a);
+    const auto spans = closing_intervals(n, j, p);
+    for (int pins = max_connector_pins; pins >= min_connector_pins; --pins) {
+        const double pin_span = (pins - 1) * p.pogoPitch;
+        const double housing = pogo_housing_length(pins, p);
+        for (const auto& [from, to] : spans)
+            if (std::max(from * length + pin_span / 2, p.pogoCornerInset + housing / 2) <=
+                std::min(to * length - pin_span / 2, length - p.pogoCornerInset - housing / 2))
+                return pins;
+    }
+    return 0;
+}
+
+int crossing_nets(const std::vector<part>& parts)
+{
+    std::map<int, std::set<int>> tiles;
+    for (const part& pt : parts)
+        for (const part_pad& pad : pt.pads)
+            if (pad.net >= 0) tiles[pad.net].insert(pt.face);
+    return static_cast<int>(std::count_if(tiles.begin(), tiles.end(), [](const auto& t) { return t.second.size() > 1; }));
+}
+
 int pin_count(const board& b, const terminal_set& t)
 {
     std::set<int> pins;
@@ -272,10 +309,6 @@ board build_board(const design& d, const footprint_texts& footprints)
     tile_net tiles = make_tiles(d.mesh, d.tiles);
     b.net = std::move(tiles.net);
     b.notes = std::move(tiles.notes);
-    b.params.pogoPins = d.joint_pins;
-    b.params.pogoPins.resize(net_joints(b.net).size(), 2);
-    // a surface of one tile has no joints, but the list may not be empty
-    if (b.params.pogoPins.empty()) b.params.pogoPins = {2};
 
     std::map<std::string, footprint_info> parsed;
     for (const design_part& in : d.parts) {
@@ -290,6 +323,7 @@ board build_board(const design& d, const footprint_texts& footprints)
     check_solder_room(b.parts, b.params);
     for (const std::string& name : d.nets) b.terminals.push_back({name, {}});
 
+    b.params.pogoPins = connector_sizes(b, d.joint_pins);
     pogo_set pogo = pogo_candidates(b.net, b.params);
     b.connectors = std::move(pogo.connectors);
     b.pogos = std::move(pogo.pairs);

@@ -3,9 +3,12 @@
 #include "chitos/placement.hpp"
 #include "chitos/reach.hpp"
 #include "chitos/select.hpp"
+#include "chitos/tile_tree.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -35,6 +38,22 @@ solution routed(const board& b, const selection& sel, const stopwatch& clock)
     return s;
 }
 
+// More nets than any connector has pins, or an empty string. All of them may have to go through one joint.
+std::string too_few_pins(const board& b)
+{
+    std::map<std::size_t, std::set<int>, std::greater<>> joints;  // by pins of their connectors
+    for (const pogo_connector& c : b.connectors) joints[c.pairs.size()].insert(c.seam);
+    const int nets = crossing_nets(b.parts);
+    if (joints.empty() || nets <= static_cast<int>(joints.begin()->first)) return "";
+    const std::vector<joint> all = net_joints(b.net);
+    std::string sizes;
+    for (const auto& [pins, at] : joints) {
+        sizes += (sizes.empty() ? "" : "; ") + std::to_string(pins) + " at ";
+        for (const int j : at) sizes += (j == *at.begin() ? "" : ", ") + joint_label(all, j);
+    }
+    return std::to_string(nets) + " nets join parts on different tiles, more than a connector has pins: " + sizes;
+}
+
 // Why the search left pins out, or found nothing at all.
 std::vector<std::string> gaps_left(const board& b, const selection& sel)
 {
@@ -42,6 +61,7 @@ std::vector<std::string> gaps_left(const board& b, const selection& sel)
     limit << " within " << b.params.milpTimeLimit << " s";
     if (!found(sel)) return {"no routing was found" + limit.str() + "; move parts apart or raise milpTimeLimit"};
     std::vector<std::string> out;
+    if (const std::string few = too_few_pins(b); !sel.skipped.empty() && !few.empty()) out.push_back(few);
     for (const net_pin& pin : sel.skipped) {
         const std::string who = pin_label(b, pin);
         out.push_back(b.terminals[pin.net].net + ": " +
@@ -59,9 +79,10 @@ verification check_routes(const board& b, const std::vector<net_route>& routes)
     board posed = b;
     place_contacts(posed);
     verification v = verify(posed.graph, posed.terminals, routes, pogo_close_tol, posed.params);
-    const std::vector<std::string> misplaced = placement_errors(posed, routes);
-    v.messages.insert(v.messages.end(), misplaced.begin(), misplaced.end());
-    v.ok = v.ok && misplaced.empty();
+    for (const auto& errors : {placement_errors(posed, routes), tile_tree_errors(posed, routes)}) {
+        v.messages.insert(v.messages.end(), errors.begin(), errors.end());
+        v.ok = v.ok && errors.empty();
+    }
     return v;
 }
 
@@ -85,7 +106,8 @@ solution solve(const board& b, const std::function<void(const solution&)>& on_be
     for (std::string& m : gaps_left(b, sel)) why.push_back(std::move(m));
     // the reasons already name the pads, so the verifier's list of what follows from them goes
     const auto explained = [&](const std::string& m) {
-        return m.ends_with(" not reached") && std::any_of(why.begin(), why.end(), [&](const std::string& reason) {
+        const bool follows = m.ends_with(" not reached") || m.find(": no connectors join tile ") != std::string::npos;
+        return follows && std::any_of(why.begin(), why.end(), [&](const std::string& reason) {
             return reason.compare(0, reason.find(": ") + 2, m, 0, m.find(": ") + 2) == 0;
         });
     };

@@ -71,6 +71,7 @@ add_library(chitos
   src/select.cpp
   src/placement.cpp
   src/reach.cpp
+  src/tile_tree.cpp
   src/design.cpp
 )
 target_include_directories(chitos PUBLIC include)
@@ -126,6 +127,7 @@ if(CHITOS_BUILD_TESTS)
     tests/design_test.cpp
     tests/placement_test.cpp
     tests/reach_test.cpp
+    tests/tile_tree_test.cpp
     tests/designs.cpp
   )
   target_link_libraries(chitos_tests PRIVATE chitos GTest::gtest_main)

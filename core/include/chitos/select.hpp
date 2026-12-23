@@ -17,7 +17,7 @@ struct offered_cable {
     int net{};
 };
 
-// Per face and net, candidate cables between each solder point and its params::cableNeighbours nearest.
+// Per face and net, candidate cables between pads, and between them and the nearest pogo ends at each joint.
 std::vector<offered_cable> offer_cables(const board& b);
 
 // A part's pin on a net, by the resource of its graph nodes.
@@ -45,7 +45,7 @@ struct select_options {
 };
 
 // Binaries for cables, housings and pin contacts, a single-commodity flow per net from its first pin through
-// cables and closed pogo contacts, pad and pin cable limits, and conflicts: two nets' cables sharing a strip or
+// cables and closed pogo contacts, joints in use that form trees over the tiles, pad and pin cable limits, and conflicts: two nets' cables sharing a strip or
 // holes too close, any two cables sharing a hole, and a cable crossing a housing. A pin may be left out at a price
 // above any routing, so there is always an answer. Cost wLen per mm, wHole per hole,
 // wCross per crossing of two nets on one side, wConnector per housing, wPogo per contact.

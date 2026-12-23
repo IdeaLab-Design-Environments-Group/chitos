@@ -1,4 +1,4 @@
-/** A mesh in public/examples. Its picture is previews/<slug>.svg, drawn by scripts/gen-mesh-previews.ts. */
+/** A mesh in public/examples. Its picture is pictures/<slug>.svg, drawn by scripts/gen-mesh-pictures.ts. */
 export interface ExampleMesh {
   slug: string;
   title: string;

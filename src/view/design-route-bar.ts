@@ -1,0 +1,128 @@
+import { cableLength, resultProblems, routeBlocker } from "../model/design-checks.js";
+import { type DesignState, shownRoute } from "../model/design-store.js";
+import { button, capitalised, lengthText, text } from "./design-dom.js";
+import { el } from "./dom.js";
+
+export interface RouteHandlers {
+  route(): void;
+  /** Ends the routing, keeping the best result so far or going back to the last one */
+  stopRouting(keepBest: boolean): void;
+}
+
+export interface RouteReport {
+  tone: "" | "ok" | "warn" | "bad";
+  title: string;
+  detail: string;
+  /** What is wrong, one line each */
+  problems: readonly string[];
+  /** Text of the Route button, null while routing */
+  action: string | null;
+  blocked: boolean;
+}
+
+export interface RouteBarOptions {
+  /** Leads to where a design that cannot be routed yet is changed */
+  fix?: { name: string; open: () => void };
+  /** What the check found is listed beside it, so the bar only says that it failed */
+  checkListed?: boolean;
+  now?: () => number;
+}
+
+/** Where the routing stands, in words */
+export function routeReport(state: DesignState, now: number): RouteReport | null {
+  const { current, routing, routed, routeError } = state;
+  if (!current) return null;
+  const say = (title: string, detail: string, rest: Partial<RouteReport> = {}): RouteReport =>
+    ({ tone: "", title, detail, problems: [], action: "Route", blocked: false, ...rest });
+
+  if (routing) {
+    const best = routing.best ? `Best so far: ${lengthText(cableLength(routing.best))} of cable` : "Looking for a first solution";
+    return say(`Routing, ${elapsedText(now - routing.startedAt)}`, best, { action: null });
+  }
+  const blocker = routeBlocker(current.design, current.tiles.faces);
+  const shown = shownRoute(state);
+  if (blocker) {
+    return shown
+      ? say("Out of date", blocker, { tone: "warn", action: "Route again", blocked: true })
+      : say("Not routed yet", blocker, { blocked: true });
+  }
+  if (routeError) return say("Routing failed", "", { tone: "bad", problems: [routeError], action: "Try again" });
+  if (!shown) return say("Not routed yet", "");
+  if (shown.outOfDate) return say("Out of date", "The design changed after this routing.", { tone: "warn", action: "Route again" });
+
+  const length = `${lengthText(cableLength(shown.result))} of cable`;
+  const detail = routed?.stoppedEarly ? `${length}, stopped early` : length;
+  if (shown.result.verification.ok) return say("Routed", detail, { tone: "ok", action: "Route again" });
+  return say("Routed, but the check failed", detail, { tone: "bad", problems: resultProblems(shown.result), action: "Route again" });
+}
+
+function elapsedText(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** One line on the routing with the buttons to start and stop it */
+export class RouteBar {
+  readonly element = el("div", "route-bar");
+  private readonly title = el("strong", "route-title");
+  private readonly detail = el("span", "route-detail");
+  private readonly problems = el("ul", "route-problems");
+  private readonly start: HTMLButtonElement;
+  private readonly keep: HTMLButtonElement;
+  private readonly cancel: HTMLButtonElement;
+  private readonly fix: HTMLButtonElement | null;
+  private readonly checkListed: boolean;
+  private readonly now: () => number;
+  private state: DesignState | null = null;
+  private clock: ReturnType<typeof setInterval> | null = null;
+
+  constructor(on: RouteHandlers, { fix, checkListed = false, now = Date.now }: RouteBarOptions = {}) {
+    this.fix = fix ? button("de-button", fix.name, fix.open) : null;
+    this.checkListed = checkListed;
+    this.now = now;
+    this.start = button("route-start", "Route", () => on.route());
+    this.keep = button("de-button", "Stop and use best so far", () => on.stopRouting(true));
+    this.cancel = button("de-button", "Cancel", () => on.stopRouting(false));
+    const words = el("div", "route-words");
+    words.append(this.title, this.detail);
+    // the clock ticks in the title, so only the detail is read out
+    this.detail.setAttribute("role", "status");
+    const line = el("div", "route-line");
+    line.append(words, ...(this.fix ? [this.fix] : []), this.keep, this.cancel, this.start);
+    this.element.append(line, this.problems);
+    this.element.hidden = true;
+  }
+
+  update(state: DesignState): void {
+    this.state = state;
+    if (state.routing && this.clock === null) this.clock = setInterval(() => this.show(), 1000);
+    if (!state.routing && this.clock !== null) {
+      clearInterval(this.clock);
+      this.clock = null;
+    }
+    this.show();
+  }
+
+  private show(): void {
+    const report = this.state && routeReport(this.state, this.now());
+    this.element.hidden = !report;
+    if (!report) return;
+    const running = report.action === null;
+    const focused = [this.start, this.keep, this.cancel].find((node) => node === document.activeElement);
+    this.element.className = `route-bar${report.tone ? ` is-${report.tone}` : ""}${running ? " is-running" : ""}`;
+    this.title.textContent = report.title;
+    if (this.detail.textContent !== report.detail) this.detail.textContent = report.detail;
+    const problems = this.checkListed && !this.state?.routeError ? [] : report.problems;
+    this.problems.replaceChildren(...problems.map((problem) => text("li", "", capitalised(problem))));
+    this.problems.hidden = problems.length === 0;
+    this.start.hidden = running;
+    this.start.textContent = report.action ?? "";
+    this.start.disabled = report.blocked;
+    this.start.classList.toggle("is-quiet", report.tone === "ok");
+    this.keep.hidden = !running;
+    this.keep.disabled = !this.state?.routing?.best;
+    this.cancel.hidden = !running;
+    if (this.fix) this.fix.hidden = !report.blocked;
+    if (focused?.hidden) (running ? this.cancel : this.start).focus();
+  }
+}

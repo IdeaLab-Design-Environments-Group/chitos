@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+<path d="M143.5 216.0L215.1 169.4L215.1 100.6Z" fill="rgb(169,181,202)" stroke="rgb(169,181,202)" stroke-width=".6"/>
+<path d="M143.5 216.0L215.1 169.4M215.1 169.4L215.1 100.6" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M57.2 70.6L182.8 37.7L128.8 24.0Z" fill="rgb(213,221,237)" stroke="rgb(213,221,237)" stroke-width=".6"/>
+<path d="M182.8 37.7L128.8 24.0M128.8 24.0L57.2 70.6" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M111.2 84.3L215.1 100.6L182.8 37.7Z" fill="rgb(209,217,234)" stroke="rgb(209,217,234)" stroke-width=".6"/>
+<path d="M215.1 100.6L182.8 37.7M182.8 37.7L111.2 84.3" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M24.9 117.1L24.9 185.8L143.5 216.0Z" fill="rgb(127,142,168)" stroke="rgb(127,142,168)" stroke-width=".6"/>
+<path d="M24.9 117.1L24.9 185.8M24.9 185.8L143.5 216.0" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M143.5 216.0L215.1 100.6L143.5 147.2Z" fill="rgb(169,181,202)" stroke="rgb(169,181,202)" stroke-width=".6"/>
+<path d="M215.1 100.6L143.5 147.2M143.5 147.2L143.5 216.0" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M57.2 70.6L111.2 84.3L182.8 37.7Z" fill="rgb(213,221,237)" stroke="rgb(213,221,237)" stroke-width=".6"/>
+<path d="M57.2 70.6L111.2 84.3M111.2 84.3L182.8 37.7" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M111.2 84.3L143.5 147.2L215.1 100.6Z" fill="rgb(209,217,234)" stroke="rgb(209,217,234)" stroke-width=".6"/>
+<path d="M111.2 84.3L143.5 147.2M143.5 147.2L215.1 100.6" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M24.9 117.1L143.5 216.0L143.5 147.2Z" fill="rgb(127,142,168)" stroke="rgb(127,142,168)" stroke-width=".6"/>
+<path d="M143.5 216.0L143.5 147.2" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M111.2 84.3L57.2 70.6L24.9 117.1Z" fill="rgb(127,142,168)" stroke="rgb(127,142,168)" stroke-width=".6"/>
+<path d="M111.2 84.3L57.2 70.6M57.2 70.6L24.9 117.1" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M24.9 117.1L143.5 147.2L111.2 84.3Z" fill="rgb(127,142,168)" stroke="rgb(127,142,168)" stroke-width=".6"/>
+<path d="M143.5 147.2L111.2 84.3" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

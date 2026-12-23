@@ -234,25 +234,26 @@ describe("DesignController", () => {
       const { controller, store, design } = harness();
       await controller.openFile(file("t.obj", TETRA_OBJ));
       store.update({ tool: { kind: "place", footprint: "LED_1206", rot: 30 } });
-      controller.placePart({ id: "", footprint: "LED_1206", tile: 0, pos: [70, 40], rot: 30 });
-      expect(design().parts).toEqual([{ id: "D1", footprint: "LED_1206", tile: 0, pos: [70, 40], rot: 30 }]);
+      controller.placePart({ id: "", footprint: "LED_1206", tile: 0, pos: [35, 20], rot: 30 });
+      expect(design().parts).toEqual([{ id: "D1", footprint: "LED_1206", tile: 0, pos: [35, 20], rot: 30 }]);
       expect(store.getState()).toMatchObject({ part: "D1", tool: { kind: "place" } });
     });
 
     it("moves a part in one step", async () => {
       const { controller, design } = harness();
       await controller.openFile(file("t.obj", TETRA_OBJ));
-      controller.placePart({ id: "", footprint: "LED_1206", tile: 0, pos: [70, 40], rot: 0 });
+      controller.placePart({ id: "", footprint: "LED_1206", tile: 0, pos: [35, 20], rot: 0 });
       controller.movePart({ id: "D1", footprint: "LED_1206", tile: 0, pos: [70, 30], rot: 90 });
       expect(design().parts[0]).toMatchObject({ pos: [70, 30], rot: 90 });
       controller.undo();
-      expect(design().parts[0]).toMatchObject({ pos: [70, 40], rot: 0 });
+      expect(design().parts[0]).toMatchObject({ pos: [35, 20], rot: 0 });
     });
 
     it("turns a part to where it fits, or says why it cannot", async () => {
       const { controller, store, design } = harness();
       await controller.openFile(file("t.obj", TETRA_OBJ));
-      controller.placePart({ id: "", footprint: "LED_1206", tile: 0, pos: [70, 59], rot: 0 });
+      // along the first tile's lower edge, 1.6 mm inside it
+      controller.placePart({ id: "", footprint: "LED_1206", tile: 0, pos: [35, 1.6], rot: 0 });
       controller.setTurn("D1", 45);
       expect(store.getState().status).toEqual({ kind: "bad", msg: "D1 cannot be turned that way here: off the tile." });
       expect(design().parts[0]!.rot).toBe(0);
@@ -265,7 +266,7 @@ describe("DesignController", () => {
     it("puts a pad on a net, and off it the second time", async () => {
       const { controller, design } = harness();
       await controller.openFile(file("t.obj", TETRA_OBJ));
-      controller.placePart({ id: "", footprint: "LED_1206", tile: 0, pos: [70, 40], rot: 0 });
+      controller.placePart({ id: "", footprint: "LED_1206", tile: 0, pos: [35, 20], rot: 0 });
       controller.togglePad("D1", "1", "GND");
       controller.togglePad("D1", "1", "PWR");
       expect(design().pads).toEqual([{ part: "D1", pad: "1", net: "PWR" }]);
@@ -407,7 +408,7 @@ describe("DesignController", () => {
   it("removes a part with its pads", async () => {
     const { controller, design } = harness();
     await controller.openFile(file("t.obj", TETRA_OBJ));
-    controller.edit((d) => assignPad(addPart(d, { footprint: "LED_1206", tile: 0, pos: [70, 40], rot: 0 }), "D1", "1", "GND"));
+    controller.edit((d) => assignPad(addPart(d, { footprint: "LED_1206", tile: 0, pos: [35, 20], rot: 0 }), "D1", "1", "GND"));
     controller.removePart("D1");
     expect(design()).toEqual({ ...newDesign("t", design().mesh) });
   });

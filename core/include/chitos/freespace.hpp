@@ -2,6 +2,7 @@
 #define CHITOS_FREESPACE_HPP
 
 #include <array>
+#include <utility>
 #include <vector>
 
 #include "chitos/net.hpp"
@@ -44,6 +45,9 @@ bool contains(const region& r, const vec2& p);
 
 // Inside a counter-clockwise ring or on it.
 bool contains(const polygon& ring, const vec2& p);
+
+// The parts of a-b in r, as distances from a, in order; the boundary counts as inside.
+std::vector<std::pair<double, double>> free_stretches(const region& r, const vec2& a, const vec2& b);
 
 // Whether the whole segment lies in r.
 bool segment_inside(const region& r, const vec2& a, const vec2& b);

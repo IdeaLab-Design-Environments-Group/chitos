@@ -1,6 +1,7 @@
 #ifndef CHITOS_CABLES_HPP
 #define CHITOS_CABLES_HPP
 
+#include <utility>
 #include <vector>
 
 #include "chitos/board.hpp"
@@ -83,6 +84,7 @@ struct cable_graph {
     std::vector<layer_side> side;   // side a cable is on when it leaves this node (out) or arrives (in)
     std::vector<char> is_hole;      // slot nodes (a bend there is a hole)
     std::vector<std::vector<arc>> out;
+    std::vector<std::vector<std::pair<int, int>>> in;  // per node, the (node, index in its out) of arcs to it
     std::vector<int> start_of;      // per solder point: node a cable starts from
     std::vector<int> end_of;        // per solder point: node a cable ends at
     std::vector<int> solder_node;   // per solder point: board graph node

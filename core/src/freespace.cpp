@@ -94,27 +94,30 @@ bool on_segment(const vec2& p, const vec2& a, const vec2& b)
     return t >= -eps / len && t <= 1 + eps / len;
 }
 
+template <typename Visit>
+void each_side(const polygon& ring, Visit visit)
+{
+    for (std::size_t i = 0, last = ring.size() - 1; i < ring.size(); last = i++) visit(ring[last], ring[i]);
+}
+
 // Winding number of ring around p; CCW counts +1.
 int winding(const polygon& ring, const vec2& p)
 {
     int w = 0;
-    for (std::size_t i = 0; i < ring.size(); ++i) {
-        const vec2& a = ring[i];
-        const vec2& b = ring[(i + 1) % ring.size()];
-        if (a.y() <= p.y()) {
-            if (b.y() > p.y() && cross(b - a, p - a) > 0) ++w;
-        } else if (b.y() <= p.y() && cross(b - a, p - a) < 0) {
-            --w;
-        }
-    }
+    each_side(ring, [&](const vec2& a, const vec2& b) {
+        if ((a.y() <= p.y()) == (b.y() <= p.y())) return;
+        const double side = cross(b - a, p - a);
+        if (a.y() <= p.y()) w += side > 0 ? 1 : 0;
+        else w -= side < 0 ? 1 : 0;
+    });
     return w;
 }
 
 bool on_ring(const polygon& ring, const vec2& p)
 {
-    for (std::size_t i = 0; i < ring.size(); ++i)
-        if (on_segment(p, ring[i], ring[(i + 1) % ring.size()])) return true;
-    return false;
+    bool on = false;
+    each_side(ring, [&](const vec2& a, const vec2& b) { on = on || on_segment(p, a, b); });
+    return on;
 }
 
 // Parameters along a->b where it meets the ring edge c->d.
@@ -233,32 +236,45 @@ bool contains(const polygon& ring, const vec2& p) { return winding(ring, p) > 0 
 
 bool contains(const region& r, const vec2& p)
 {
-    int w = 0;
-    bool edge = false;
-    each_ring(r, [&](const polygon& ring) {
-        edge = edge || on_ring(ring, p);
-        w += winding(ring, p);
-    });
     // winding rather than outer/hole tests, so islands inside holes work
-    return edge || w > 0;
+    int w = 0;
+    each_ring(r, [&](const polygon& ring) { w += winding(ring, p); });
+    if (w > 0) return true;
+    bool edge = false;
+    each_ring(r, [&](const polygon& ring) { edge = edge || on_ring(ring, p); });
+    return edge;
+}
+
+std::vector<std::pair<double, double>> free_stretches(const region& r, const vec2& a, const vec2& b)
+{
+    std::vector<std::pair<double, double>> out;
+    const double length = (b - a).norm();
+    if (length < eps) {
+        if (contains(r, a)) out.push_back({0, length});
+        return out;
+    }
+    std::vector<double> ts{0, 1};
+    each_ring(r, [&](const polygon& ring) {
+        each_side(ring, [&](const vec2& c, const vec2& d) { add_crossings(a, b, c, d, ts); });
+    });
+    for (double& t : ts) t = std::clamp(t, 0.0, 1.0);
+    std::sort(ts.begin(), ts.end());
+    bool open = false;
+    for (std::size_t i = 0; i + 1 < ts.size(); ++i) {
+        if (ts[i + 1] - ts[i] < eps) continue;
+        const bool inside = contains(r, a + (b - a) * ((ts[i] + ts[i + 1]) / 2));
+        if (inside && open) out.back().second = ts[i + 1] * length;
+        if (inside && !open) out.push_back({ts[i] * length, ts[i + 1] * length});
+        open = inside;
+    }
+    return out;
 }
 
 bool segment_inside(const region& r, const vec2& a, const vec2& b)
 {
-    if (!contains(r, a) || !contains(r, b)) return false;
-    if ((b - a).norm() < eps) return true;
-    std::vector<double> ts{0, 1};
-    each_ring(r, [&](const polygon& ring) {
-        for (std::size_t i = 0; i < ring.size(); ++i) add_crossings(a, b, ring[i], ring[(i + 1) % ring.size()], ts);
-    });
-    std::sort(ts.begin(), ts.end());
-    for (std::size_t i = 0; i + 1 < ts.size(); ++i) {
-        const double t0 = std::clamp(ts[i], 0.0, 1.0);
-        const double t1 = std::clamp(ts[i + 1], 0.0, 1.0);
-        if (t1 - t0 < eps) continue;
-        if (!contains(r, a + (b - a) * ((t0 + t1) / 2))) return false;
-    }
-    return true;
+    const auto free = free_stretches(r, a, b);
+    const double length = (b - a).norm();
+    return free.size() == 1 && free.front().second - free.front().first >= length * (1 - 4 * eps);
 }
 
 std::vector<corner> free_corners(const region& r)

@@ -67,6 +67,25 @@ TEST(FreeSpace, SegmentInside)
     EXPECT_FALSE(chitos::segment_inside(r, {0.2, 2}, {2, 2}));   // starts outside the tile inset
 }
 
+TEST(FreeSpace, FreeStretchesOfALine)
+{
+    const region r = centred_obstacle();  // free from 0.5 to 9.5, less 3.5 to 6.5
+    const auto stretches = [&](const vec2& a, const vec2& b) { return chitos::free_stretches(r, a, b); };
+    const auto across = stretches({0, 5}, {8, 5});
+    ASSERT_EQ(across.size(), 2u);
+    EXPECT_NEAR(across[0].first, 0.5, tol);
+    EXPECT_NEAR(across[0].second, 3.5, tol);
+    EXPECT_NEAR(across[1].first, 6.5, tol);
+    EXPECT_NEAR(across[1].second, 8, tol);
+    // touching the obstacle's edge does not split a stretch
+    const auto along = stretches({3.5, 2}, {3.5, 8});
+    ASSERT_EQ(along.size(), 1u);
+    EXPECT_NEAR(along[0].second - along[0].first, 6, tol);
+    EXPECT_TRUE(stretches({4, 5}, {6, 5}).empty());
+    EXPECT_EQ(stretches({2, 2}, {2, 2}).size(), 1u);
+    EXPECT_TRUE(stretches({5, 5}, {5, 5}).empty());
+}
+
 TEST(FreeSpace, ObstacleTouchingTileEdge)
 {
     const auto r = chitos::free_region(square(0, 0, 10, 10), {{square(4, 0, 6, 2), {}}}, 0.5);

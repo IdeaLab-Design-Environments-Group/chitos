@@ -1,7 +1,7 @@
 import { add, cross, dot, length, normalize, scale, sub, type Vec3 as Point } from "../core/vec3.js";
-import type { PatternTile } from "../model/design.js";
+import type { PatternTile, PolyMesh } from "../model/design.js";
 import type { Vec2, Vec3 } from "../model/route-result.js";
-import { assertGenusZero, condition, weldVertices } from "./conditioning.js";
+import { assertGenusZero, condition, dropDegenerates, weldVertices } from "./conditioning.js";
 import { angleDefects } from "./curvature.js";
 import { cutHandles } from "./handle-cut.js";
 import { buildTopology } from "./mesh.js";
@@ -24,6 +24,12 @@ const ROUNDING = 1e-6;
 const PLANS = 16;
 /** ms for the plans after the first */
 const PLANNING_TIME = 3000;
+/** mm round the sheet, as kirigamize leaves */
+const MARGIN = 5;
+/** Share of a mesh's extent by which the corners of a flat face may be off its plane, as in the core */
+const OFF_PLANE = 1e-4;
+/** Share of the surface by which one tile may differ between a mesh and the tiles made of it */
+const SAME_AREA = 1e-3;
 
 type Triangle = [number, number, number];
 
@@ -31,6 +37,8 @@ type Triangle = [number, number, number];
 interface TiledMesh {
   mesh: TriMesh;
   tileOf: number[];
+  /** mm for one unit of the mesh */
+  scale: number;
 }
 
 /** A corner in both poses */
@@ -63,12 +71,14 @@ export class CutAndFoldError extends Error {}
 /**
  * Cuts a surface of flat polygons and lays it out by the stages of kirigamize.
  * Polygons stay whole, as one rigid tile each, unless cutting through them loses less of the surface to vents.
+ * Give the mesh the surface was made of to get the very sheet of kirigamize: the order and size of its triangles
+ * decide between equal cuts and how the sheet lies. It is left aside if its flat faces are not the polygons.
  * Throws CutAndFoldError if a piece cannot be laid flat in one sheet, or little of the surface would be left.
  */
-export function cutAndFold(surface: readonly PatternTile[]): { pattern: PatternTile[]; notes: string[] } {
+export function cutAndFold(surface: readonly PatternTile[], source?: PolyMesh): { pattern: PatternTile[]; notes: string[] } {
   let layouts: Layout[];
   try {
-    layouts = piecesOf(trianglesOf(surface)).map(layFlat);
+    layouts = piecesOf((source && tilesOf(source, surface)) ?? trianglesOf(surface)).map(layFlat);
   } catch (err) {
     throw err instanceof PipelineError ? new CutAndFoldError(reasonOf(err), { cause: err }) : err;
   }
@@ -113,32 +123,78 @@ function trianglesOf(surface: readonly PatternTile[]): TiledMesh {
       tileOf.push(tile);
     }
   });
-  return { mesh: weldVertices({ vertices, faces }).mesh, tileOf };
+  return { mesh: weldVertices({ vertices, faces }).mesh, tileOf, scale: 1 };
 }
 
-function piecesOf({ mesh, tileOf }: TiledMesh): TiledMesh[] {
+/** The triangles of a mesh as its file has them, grouped into the tiles of a surface, or null if they are other tiles */
+function tilesOf({ vertices, faces }: PolyMesh, surface: readonly PatternTile[]): TiledMesh | null {
+  const soup = { vertices: vertices.map(pointOf), faces: faces.flatMap(([a, ...rest]) => rest.slice(1).map((c, i): Triangle => [a!, rest[i]!, c])) };
+  const { mesh } = dropDegenerates(weldVertices(soup).mesh);
+  const tileOf = flatFaces(mesh);
+  const scale = Math.sqrt(totalArea(surface) / meshArea(mesh));
+  const sizes = [...new Set(tileOf)].map((tile) => scale ** 2 * meshArea({ vertices: mesh.vertices, faces: mesh.faces.filter((_, f) => tileOf[f] === tile) }));
+  sizes.sort((a, b) => a - b);
+  const wanted = surface.map((t) => area(t.flat)).sort((a, b) => a - b);
+  const same = sizes.length === wanted.length && sizes.every((size, i) => Math.abs(size - wanted[i]!) < SAME_AREA * totalArea(surface));
+  return same ? { mesh, tileOf, scale } : null;
+}
+
+/** Numbers the flat faces of a mesh: triangles that join and lie in the plane of the largest of them */
+function flatFaces({ vertices, faces }: TriMesh): number[] {
+  const planes = faces.map((face) => {
+    const [a, b, c] = face.map((v) => vertices[v]!) as [Point, Point, Point];
+    const normal = cross(sub(b, a), sub(c, a));
+    return { a, size: length(normal), normal: normalize(normal) };
+  });
+  const spans = (["x", "y", "z"] as const).map((k) => vertices.reduce(([low, high], v) => [Math.min(low!, v[k]), Math.max(high!, v[k])], [Infinity, -Infinity]));
+  const off = OFF_PLANE * Math.hypot(...spans.map(([low, high]) => high! - low!));
+  const neighbours = neighboursOf(faces);
+  const tileOf = faces.map(() => -1);
+  let count = 0;
+  for (const seed of [...faces.keys()].sort((f, g) => planes[g]!.size - planes[f]!.size)) {
+    if (tileOf[seed] !== -1) continue;
+    const { a, normal } = planes[seed]!;
+    const inPlane = (f: number): boolean =>
+      dot(normal, planes[f]!.normal) > 0 && faces[f]!.every((v) => Math.abs(dot(normal, sub(vertices[v]!, a))) <= off);
+    const group = [seed];
+    tileOf[seed] = count;
+    for (const f of group) for (const g of neighbours[f]!) {
+      if (tileOf[g] !== -1 || !inPlane(g)) continue;
+      tileOf[g] = count;
+      group.push(g);
+    }
+    count++;
+  }
+  return tileOf;
+}
+
+function piecesOf({ mesh, tileOf, scale }: TiledMesh): TiledMesh[] {
   const { count, label } = labelComponents(mesh);
   return Array.from({ length: count }, (_, piece) => ({
     mesh: { vertices: mesh.vertices, faces: mesh.faces.filter((_f, i) => label[i] === piece) },
     tileOf: tileOf.filter((_t, i) => label[i] === piece),
+    scale,
   }));
 }
 
-/** Keeps tiles whole unless kirigamize, which cuts through them, saves more of the surface. */
+/**
+ * Takes the plan of kirigamize if that needs no vents and leaves every tile whole.
+ * Else keeps tiles whole unless cutting through them saves more of the surface.
+ */
 function layFlat(piece: TiledMesh): Layout {
+  const kiri = attempt(piece, { wholeTiles: false });
+  if (!(kiri instanceof PipelineError) && kiri.vents === 0 && kiri.parts.length === new Set(piece.tileOf).size) return kiri;
   const first = attempt(piece, { wholeTiles: true });
   if (first instanceof ReliefBudgetError) throw first;
   const whole = bestPlan(piece, first, { wholeTiles: true, deadline: Date.now() + PLANNING_TIME });
   const fair = !(whole instanceof PipelineError) && whole.left >= 1 - MOST_LOST;
   if (fair && whole.vents === 0) return whole;
-  const cutting = { wholeTiles: false, deadline: Date.now() + PLANNING_TIME };
-  const split = attempt(piece, cutting);
-  const best = better(whole, fair ? split : bestPlan(piece, split, cutting));
+  const best = better(whole, fair ? kiri : bestPlan(piece, kiri, { wholeTiles: false, deadline: Date.now() + PLANNING_TIME }));
   if (best instanceof PipelineError) throw best;
   return best;
 }
 
-/** Tries other plans than the first, which is the one of kirigamize, until one needs no vents. */
+/** Tries other plans than the first until one needs no vents. */
 function bestPlan(piece: TiledMesh, first: Layout | PipelineError, how: Attempt & { deadline: number }): Layout | PipelineError {
   let best = first;
   for (let variant = 1; variant < PLANS && Date.now() < how.deadline; variant++) {
@@ -162,8 +218,8 @@ function attempt(piece: TiledMesh, how: Attempt): Layout | PipelineError {
   }
 }
 
-/** The stages of kirigamize up to the placed sheet, with its defaults */
-function cutPiece({ mesh: piece, tileOf }: TiledMesh, { wholeTiles, variant, deadline }: Attempt): Layout {
+/** The stages of kirigamize up to the placed sheet, with its defaults, then the sheet in mm */
+function cutPiece({ mesh: piece, tileOf, scale: mm }: TiledMesh, { wholeTiles, variant, deadline }: Attempt): Layout {
   const conditioned = condition(piece).mesh;
   if (conditioned.faces.length !== piece.faces.length) throw new PipelineError("conditioning", "a tile is too narrow to unfold");
   const spared = wholeTiles ? tileOf : undefined;
@@ -172,19 +228,21 @@ function cutPiece({ mesh: piece, tileOf }: TiledMesh, { wholeTiles, variant, dea
   assertGenusZero(mesh, topo);
   const defects = angleDefects(mesh, topo);
   const plan = planCuts(mesh, topo, defects, { lambda: 0, strategy: "dart", tileOf: spared, variant });
-  const sheet = placeSheet(seamedUnfold(mesh, topo, plan, defects, { tileOf: spared, deadline }), { mesh, topo, defects });
-  const parts = matchCorners(rigidParts(sheet, { mesh, tileOf }));
+  const sheet = placeSheet(seamedUnfold(mesh, topo, plan, defects, { tileOf: spared, deadline }), { mesh, topo, defects }, MARGIN / mm);
+  const parts = matchCorners(rigidParts(sheet, { mesh, tileOf, scale: mm }));
   if (parts.some((p) => hangsByThread(p.ring))) throw new PipelineError("unfold", "a cut would leave a tile hanging by a thread");
-  const left = parts.reduce((sum, { ring }) => sum + area(ring.map((c) => c.flat)), 0) / meshArea(piece);
-  return { parts, vents: sheet.vents.length, left, width: sheet.sheetRect.widthMm };
+  const left = parts.reduce((sum, { ring }) => sum + area(ring.map((c) => c.flat)), 0) / (meshArea(piece) * mm ** 2);
+  return { parts, vents: sheet.vents.length, left, width: sheet.sheetRect.widthMm * mm };
 }
 
-/** Outlines of the sheet's rigid parts, each after one it hangs from */
-function rigidParts({ vertices, faces, goalPos }: Sheet, source: TiledMesh): Layout["parts"] {
+/** Outlines of the sheet's rigid parts in mm, each after one it hangs from */
+function rigidParts({ vertices, faces, goalPos, origVertex }: Sheet, source: TiledMesh): Layout["parts"] {
+  const { scale: mm } = source;
+  const cornersOf = (face: readonly number[]): string => [...face].sort((a, b) => a - b).join(" ");
+  const uncut = new Map(source.mesh.faces.map((face, f) => [cornersOf(face), source.tileOf[f]!]));
   const tileAt = tileFinder(source);
-  const tiles = faces.map((face) => tileAt(face.map((v) => goalPos[v]!)));
-  const across = new Map(faces.flatMap((face, f) => sidesOf(face).map(([a, b]) => [`${a} ${b}`, f] as const)));
-  const neighbours = faces.map((face) => sidesOf(face).flatMap(([a, b]) => across.get(`${b} ${a}`) ?? []));
+  const tiles = faces.map((face) => uncut.get(cornersOf(face.map((v) => origVertex[v]!))) ?? tileAt(face.map((v) => goalPos[v]!)));
+  const neighbours = neighboursOf(faces);
 
   const parts = grow(faces.length, (f) => neighbours[f]!.filter((g) => tiles[g] === tiles[f]));
   const partOf = new Map(parts.flatMap((part, i) => part.map((f) => [f, i] as const)));
@@ -193,7 +251,7 @@ function rigidParts({ vertices, faces, goalPos }: Sheet, source: TiledMesh): Lay
     tile: tiles[parts[i]![0]!]!,
     ring: outlineOf(parts[i]!.map((f) => faces[f]!)).map((v): Corner => {
       const [flat, folded] = [vertices[v]!, goalPos[v]!];
-      return { flat: [flat.x, flat.y], folded: [folded.x, folded.y, folded.z] };
+      return { flat: [flat.x * mm, flat.y * mm], folded: [folded.x * mm, folded.y * mm, folded.z * mm] };
     }),
   }));
 }
@@ -207,12 +265,18 @@ function tileFinder({ mesh, tileOf }: TiledMesh): (triangle: readonly Point[]) =
   });
   return ([a, b, c]) => {
     const middle = scale(add(add(a!, b!), c!), 1 / 3);
-    const depths = planes.map((p) => Math.min(...p.sides.map((s) => dot(s.inward, sub(middle, s.from)))) - Math.abs(dot(p.normal, sub(middle, p.a))));
+    const depths = planes.map((p) => Math.min(0, ...p.sides.map((s) => dot(s.inward, sub(middle, s.from)))) - Math.abs(dot(p.normal, sub(middle, p.a))));
     return tileOf[depths.indexOf(Math.max(...depths))]!;
   };
 }
 
 const pointOf = ([x, y, z]: Vec3): Point => ({ x, y, z });
+
+/** For each face, those that share a side with it */
+function neighboursOf(faces: readonly Triangle[]): number[][] {
+  const across = new Map(faces.flatMap((face, f) => sidesOf(face).map(([a, b]) => [`${a} ${b}`, f] as const)));
+  return faces.map((face) => sidesOf(face).flatMap(([a, b]) => across.get(`${b} ${a}`) ?? []));
+}
 
 /** Connected groups of the first `count` numbers, breadth first */
 function grow(count: number, next: (item: number) => readonly number[]): number[][] {

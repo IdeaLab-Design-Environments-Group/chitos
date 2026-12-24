@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PatternTile } from "../../../src/model/design.js";
+import type { PatternTile, PolyMesh } from "../../../src/model/design.js";
 import { area, convexOverlap } from "../../../src/model/polygon.js";
 import type { Vec2, Vec3 } from "../../../src/model/route-result.js";
 import { cutAndFold, CutAndFoldError } from "../../../src/pipeline/cut-and-fold.js";
@@ -86,17 +86,60 @@ function expectSound(tiles: readonly PatternTile[]): void {
 
 const CONVEX = ["cube", "pyramid", "hex-pyramid", "house", "church"];
 
+/** Whether the pattern is cut along the outline kirigamize gives the mesh, at so many mm per unit of it */
+function expectKirisSheet(pattern: readonly PatternTile[], mesh: TriMesh, scale = 1): void {
+  const { sheet } = kirigamize(mesh, { verify: false });
+  const at = (v: number): Vec2 => [5 + (sheet.vertices[v]!.x - 5) * scale, 5 + (sheet.vertices[v]!.y - 5) * scale];
+  const want = sheet.edges.filter((e) => e.faces.length === 1).map((e): [Vec2, Vec2] => [at(e.a), at(e.b)]);
+  const sides = pattern.flatMap((t) => sidesOf<Vec2>(t.flat));
+  const cut = sides.filter((_, i) => matches(pattern, "flat")[i]!.partners.length === 0);
+  expect(cut).toHaveLength(want.length);
+  for (const [a, b] of want) {
+    expect(cut.some(([p, q]) => (apart(p, a) + apart(q, b) < 1e-5) || (apart(p, b) + apart(q, a) < 1e-5)), `${a} to ${b}`).toBe(true);
+  }
+}
+
+/** The mesh a surface may have come from: its triangles in another order, in inches and turned over */
+function fileOf(name: string): { mesh: TriMesh; file: PolyMesh } {
+  const { vertices, faces } = trianglesOf(SURFACES[name]!);
+  const mesh: TriMesh = { vertices: vertices.map(({ x, y, z }) => ({ x: y / 25.4, y: x / 25.4, z: -z / 25.4 })), faces: [...faces].reverse() };
+  return { mesh, file: { vertices: mesh.vertices.map(({ x, y, z }): Vec3 => [x, y, z]), faces: mesh.faces } };
+}
+
 describe("cutAndFold", () => {
   it.each(CONVEX)("cuts and lays out the %s as kirigamize does", (name) => {
-    const { sheet } = kirigamize(trianglesOf(SURFACES[name]!), { verify: false });
-    const want = sheet.edges.filter((e) => e.faces.length === 1).map((e) => [e.a, e.b].map((v) => [sheet.vertices[v]!.x, sheet.vertices[v]!.y]));
-    const { pattern } = cutAndFold(SURFACES[name]!);
-    const sides = pattern.flatMap((t) => sidesOf<Vec2>(t.flat));
-    const cut = sides.filter((_, i) => matches(pattern, "flat")[i]!.partners.length === 0);
-    expect(cut).toHaveLength(want.length);
-    for (const [a, b] of want) {
-      expect(cut.some(([p, q]) => (apart(p, a!) + apart(q, b!) < 1e-6) || (apart(p, b!) + apart(q, a!) < 1e-6)), `${a} to ${b}`).toBe(true);
+    expectKirisSheet(cutAndFold(SURFACES[name]!).pattern, trianglesOf(SURFACES[name]!));
+  });
+
+  it.each(CONVEX)("gives the file of the %s the sheet of kirigamize, in mm", (name) => {
+    const surface = SURFACES[name]!;
+    const { mesh, file } = fileOf(name);
+    const { pattern } = cutAndFold(surface, file);
+    expectSound(pattern);
+    expect(pattern).toHaveLength(surface.length);
+    expectKirisSheet(pattern, mesh, 25.4);
+    expect(volume(pattern) / volume(surface)).toBeCloseTo(1, 6);
+  });
+
+  it("makes one plain tile of a flat face that the file has in many triangles", () => {
+    const n = 5;
+    const file: { vertices: Vec3[]; faces: number[][] } = { vertices: [], faces: [] };
+    for (const { folded: [a, b, , d] } of SURFACES.cube!) for (let i = 0; i < n * n; i++) {
+      const at = (u: number, v: number): Vec3 => a!.map((x, k) => x + (u / n) * (b![k]! - x) + (v / n) * (d![k]! - x)) as unknown as Vec3;
+      const [u, v, first] = [i % n, Math.floor(i / n), file.vertices.length];
+      file.vertices.push(at(u, v), at(u + 1, v), at(u + 1, v + 1), at(u, v + 1));
+      file.faces.push([first, first + 1, first + 2], [first, first + 2, first + 3]);
     }
+    const { pattern, notes } = cutAndFold(SURFACES.cube!, file);
+    expectSound(pattern);
+    expect(pattern.map((t) => t.flat.length)).toEqual([4, 4, 4, 4, 4, 4]);
+    expect(notes).toEqual([]);
+  });
+
+  it("keeps to the surface where the mesh has other flat faces", () => {
+    const { pattern } = cutAndFold(SURFACES.house!);
+    expect(cutAndFold(SURFACES.house!, fileOf("church").file).pattern).toEqual(pattern);
+    expect(cutAndFold(SURFACES.house!, { vertices: [], faces: [] }).pattern).toEqual(pattern);
   });
 
   it.each([...CONVEX, "church-tower", "bat-body"])("makes one sheet of whole tiles that folds into the %s", (name) => {
@@ -165,6 +208,27 @@ describe("cutAndFold", () => {
       if (Number.isNaN(onLine(line, p))) return;
       expect(pattern.some((t, j) => j !== i && t.folded.some((q) => apart(q, folded[k]!) < 1e-3)), `corner ${k} of tile ${i}`).toBe(true);
     }));
+  });
+
+  it("tells the two sides of a thin plate apart, also beside its vents", () => {
+    const [n, thick] = [7, 2];
+    const outline: Vec2[] = [[41, 8], [7, 35], [-11, 14], [-30, 4], [-14, -15], [-6, -27], [38, -23]];
+    const under = [...outline].reverse();
+    const plate: PatternTile[] = [
+      { flat: outline, folded: outline.map(([x, y]): Vec3 => [x, y, thick]) },
+      { flat: under.map(([x, y]): Vec2 => [-x, y]), folded: under.map(([x, y]): Vec3 => [x, y, 0]) },
+      ...sidesOf(outline).map(([a, b]): PatternTile => ({
+        flat: [[0, 0], [apart(a, b), 0], [apart(a, b), thick], [0, thick]], folded: [[...a, 0], [...b, 0], [...b, thick], [...a, thick]],
+      })),
+    ];
+    // a middle of a triangle on one side is often deeper inside one on the other side
+    const top = [[2, 3, 4], [5, 6, 0], [1, 2, 4], [1, 4, 5], [0, 1, 5]];
+    const bottom = [[0, 1, 2], [4, 5, 6], [4, 6, 0], [2, 3, 4], [0, 2, 4]].map(([a, b, c]) => [a! + n, c! + n, b! + n]);
+    const rim = outline.flatMap((_, i) => { const j = (i + 1) % n; return [[i + n, j + n, j], [i + n, j, i]]; });
+    const { pattern, notes } = cutAndFold(plate, { vertices: [thick, 0].flatMap((z) => outline.map(([x, y]): Vec3 => [x, y, z])), faces: [...top, ...bottom, ...rim] });
+    expectSound(pattern);
+    expect(pattern).toHaveLength(2 + n);
+    expect(notes).toEqual(["vents removed 0.9% of the surface"]);
   });
 
   it("says how many tiles the vents took away whole", () => {

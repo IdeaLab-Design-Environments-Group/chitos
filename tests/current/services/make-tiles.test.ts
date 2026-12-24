@@ -28,6 +28,18 @@ describe("makeTiles", () => {
     expect(tiles.notes).toEqual(["merged 4 faces", "from the pattern"]);
   });
 
+  it("cuts the mesh itself unless the core had to change it", () => {
+    const corners = SURFACES.cube!.flatMap((t) => t.folded);
+    const mesh = { vertices: corners, faces: SURFACES.cube!.map((_, i) => [0, 1, 2, 3].map((k) => 4 * i + k)).reverse() };
+    const input = JSON.stringify({ mesh, longestEdge: 70, maxTiles: 12 });
+    const asGiven = cutAndFold(SURFACES.cube!, mesh).pattern;
+    const changed = cutAndFold(SURFACES.cube!).pattern;
+    expect(asGiven).not.toEqual(changed);
+    expect(polygons(made(core(SURFACES.cube!), input))).toEqual(asGiven);
+    expect(polygons(made(core(SURFACES.cube!, ["laid out as 3 sheets"]), input))).toEqual(asGiven);
+    expect(polygons(made(core(SURFACES.cube!, ["closed small gaps at 2 vertices"]), input))).toEqual(changed);
+  });
+
   it("adds what the vents took to the notes", () => {
     const { notes } = made(core(SURFACES["saddle-roof"]!));
     expect(notes).toEqual([...cutAndFold(SURFACES["saddle-roof"]!).notes, "from the pattern"]);

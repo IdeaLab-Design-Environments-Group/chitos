@@ -48,10 +48,10 @@ tests/current/     vitest suite, mirroring src/
 
 ## Deployment
 
-`.github/workflows/pages.yml` builds on every push to `main` and publishes `dist/` to GitHub Pages.
+`.github/workflows/deploy.yml` runs on every push to `main`: it compiles the C++ core to WASM, builds the app and publishes `dist/` to <https://idealab-design-environments-group.github.io/chitos/>. The compiled core is cached, so it is only rebuilt when `core/` or `scripts/build-wasm.sh` changes.
 
 !!! note "Why the site is the build output, not the source tree"
-    From the workflow's own header: `index.html` requests `/src/main.ts`, which is TypeScript. A static host answers with its 404 page, the browser receives `text/html` where it expected a module, and `X-Content-Type-Options: nosniff` makes it refuse to run. So the site must be the built `dist/`. `vite.config.ts` sets `base: "./"`, so the bundle works under a project path such as `/Kiri/` without knowing the repo name. Override it with `VITE_BASE`.
+    `index.html` requests `/src/main.ts`, which is TypeScript. A static host answers with its 404 page, the browser receives `text/html` where it expected a module, and `X-Content-Type-Options: nosniff` makes it refuse to run. So the site must be the built `dist/`. `vite.config.ts` sets `base: "./"`, so the bundle works under a project path such as `/chitos/` without knowing the repo name. Override it with `VITE_BASE`.
 
 `dist/` and `node_modules/` are git-ignored. Both were tracked until commit `800107b`, which is how iCloud "`name 2.ext`" conflict copies got into the repository.
 

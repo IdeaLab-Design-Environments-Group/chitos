@@ -1,0 +1,56 @@
+name: Deploy chitos
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# cancelling a running deploy-pages can block the Pages queue
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  EMSCRIPTEN: 6.0.9
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - id: core
+        uses: actions/cache@v6
+        with:
+          path: public/core
+          key: core-${{ env.EMSCRIPTEN }}-${{ hashFiles('core/**', 'scripts/build-wasm.sh') }}
+      - if: steps.core.outputs.cache-hit != 'true'
+        uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: ${{ env.EMSCRIPTEN }}
+      - if: steps.core.outputs.cache-hit != 'true'
+        run: npm run wasm
+      - run: npm run build
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -13,6 +13,7 @@ namespace {
 
 constexpr int flap_count = 3;
 constexpr int hinge_side_of_flap = 1;
+constexpr double still = 1e-4;  // rad; a hinge between tiles in one plane turns by rounding only
 
 vec2 midpoint(const vec2& a, const vec2& b) { return (a + b) / 2; }
 
@@ -57,9 +58,10 @@ int net::closing_fold(int a, int b) const
 {
     if (faces[a].sheet != faces[b].sheet) return -1;
     // the path's folds are its faces below the common ancestor; fold_order says which comes last
+    const auto turns = [&](int f) { return std::abs(faces[f].fold_angle) > still; };
     int last = -1;
     for (const int f : fold_order)
-        if (in_subtree(a, f) != in_subtree(b, f)) last = f;
+        if (in_subtree(a, f) != in_subtree(b, f) && (last < 0 || turns(f) || !turns(last))) last = f;
     return last;
 }
 

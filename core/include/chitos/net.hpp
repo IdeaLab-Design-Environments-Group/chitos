@@ -69,7 +69,7 @@ struct net {
     bool in_subtree(int f, int top) const;
 
     // The face whose fold brings faces a and b to their folded places relative to each other: the last fold
-    // on the tree path between them. -1 if they lie on different sheets, which are joined by hand.
+    // on the tree path between them that turns at all. -1 if they lie on different sheets, which are joined by hand.
     int closing_fold(int a, int b) const;
 };
 

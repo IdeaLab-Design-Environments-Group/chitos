@@ -333,6 +333,21 @@ TEST(ObjNet, ClosingFoldIsTheLastFoldBetweenTwoFaces)
     for (const auto& h : net.hinges) EXPECT_EQ(net.closing_fold(h.parent, h.child), h.child);
 }
 
+TEST(Net, AHingeThatStaysFlatClosesNothing)
+{
+    chitos::net net;
+    net.faces.resize(3);
+    for (int f = 0; f < 3; ++f) {
+        net.faces[f].id = f;
+        net.faces[f].parent = f - 1;
+    }
+    net.faces[1].fold_angle = 1e-7;
+    net.faces[2].fold_angle = M_PI / 2;
+    net.fold_order = {2, 1};
+    EXPECT_EQ(net.closing_fold(0, 2), 2);
+    EXPECT_EQ(net.closing_fold(0, 1), 1);
+}
+
 TEST(ObjNet, ParsesNegativeIndicesAndSlashedTokens)
 {
     const std::string path = write_obj("tet_slashes.obj",

@@ -112,7 +112,7 @@ store.subscribe((state) => {
     scene = sceneOf(state);
     const threading = threadingScene(state);
     const outOfDate = shownRoute(state)?.outOfDate ?? false;
-    simulate.update({ folded: scene, threading, outOfDate });
+    simulate.update({ folded: scene, threading, outOfDate, mesh: state.current?.design.mesh ?? null });
     exporting.update(state.current && threading && { design: state.current.design, scene: threading, stale: outOfDate });
   }
   model.update(state);

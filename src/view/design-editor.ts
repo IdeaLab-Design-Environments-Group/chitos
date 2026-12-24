@@ -1,5 +1,6 @@
 import { partProblems } from "../model/design-checks.js";
 import { type DesignState, shownRoute, type TiledDesign, type Tool } from "../model/design-store.js";
+import type { PolyMesh } from "../model/design.js";
 import type { NetScene } from "../model/net-scene.js";
 import { type CanvasHandlers, DesignCanvas } from "./design-canvas.js";
 import { button, text, whenChanged } from "./design-dom.js";
@@ -54,7 +55,7 @@ export class DesignEditor {
 
   constructor(private readonly on: EditorHandlers, loadFolded?: FoldedLoader) {
     this.page = new DesignPage("electronics", "Electronics", (open) => {
-      if (open) this.showFolded(this.scene);
+      if (open) this.showFolded(this.scene, this.state?.current?.design.mesh ?? null);
       else on.closed();
     });
     this.menu = new PartMenu((footprint) => {
@@ -114,7 +115,7 @@ export class DesignEditor {
     }
     this.routeBar.update(state);
     this.canvas.update(state, scene, problems, stale);
-    if (this.page.isOpen) this.showFolded(scene);
+    if (this.page.isOpen) this.showFolded(scene, current?.design.mesh ?? null);
     this.showResult(scene);
     this.page.note.textContent = circuitNote(state);
     this.stale.hidden = !stale;
@@ -142,7 +143,7 @@ export class DesignEditor {
     this.jointsSection.hidden = current.tiles.joints.length === 0;
   });
 
-  private readonly showFolded = whenChanged((scene: NetScene | null) => this.folded.setScene(scene));
+  private readonly showFolded = whenChanged((scene: NetScene | null, mesh: PolyMesh | null) => this.folded.setScene(scene, mesh));
 
   private readonly showResult = whenChanged((scene: NetScene | null) => {
     this.summary.setScene(scene);

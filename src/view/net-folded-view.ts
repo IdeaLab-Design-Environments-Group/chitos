@@ -1,9 +1,11 @@
+import type { PolyMesh } from "../model/design.js";
 import type { NetScene } from "../model/net-scene.js";
 import { el } from "./dom.js";
 import { prefersReducedMotion, slider, textButton, toggle, type Toggle } from "./net-controls.js";
 import { NetModel, type ModelLayers } from "./net-model.js";
 import { NetStage } from "./net-stage.js";
 import { loadPartModels } from "./part-models.js";
+import { type Stance, stanceAt, stanceOf } from "./solid-stance.js";
 
 const LAYERS: readonly { key: keyof ModelLayers; text: string; routed: boolean }[] = [
   { key: "cables", text: "Cables", routed: true },
@@ -26,6 +28,7 @@ export class NetFoldedView {
   private layers: ModelLayers = { cables: true, connectors: true, parts: true };
   private scene: NetScene | null = null;
   private model: NetModel | null = null;
+  private stance: Stance | null = null;
   private current = 1;
   private target = 1;
   private foldCb: ((t: number) => void) | null = null;
@@ -57,8 +60,10 @@ export class NetFoldedView {
     this.foldCb = cb;
   }
 
-  setScene(scene: NetScene | null): void {
+  /** `mesh` is the file the tiles were made from, to show the solid the same way up */
+  setScene(scene: NetScene | null, mesh: PolyMesh | null = null): void {
     this.scene = scene;
+    this.stance = scene && mesh && stanceOf(scene.faces, mesh);
     for (const { item, routed } of this.toggles) item.hidden = routed && !scene?.result;
     this.rebuild();
     if (!scene) return;
@@ -120,6 +125,7 @@ export class NetFoldedView {
   private applyFold(): void {
     if (this.model) {
       this.model.setFold(this.current);
+      this.stage.pose(stanceAt(this.stance, this.current));
       this.stage.fit(this.model.corners(this.current));
     }
     this.stage.invalidate();

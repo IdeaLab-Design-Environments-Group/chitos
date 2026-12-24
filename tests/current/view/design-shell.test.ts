@@ -51,6 +51,7 @@ describe("DesignWorkspace", () => {
     await settled();
     expect(find(workspace.element, ".folded-pane").children).toEqual([view.element]);
     expect(view.setScene.mock.calls[0]![0]).toEqual({ faces: tiles.faces, joints: tiles.joints, components: [], result: null, colors: {} });
+    expect(view.setScene.mock.calls[0]![1]).toBe(filledDesign.design.mesh);
     expect(all(workspace.element, "[data-tile]")).toHaveLength(4);
     expect(all(workspace.element, "[data-part]")).toHaveLength(0);
     expect(all(workspace.element, "[data-connector]")).toHaveLength(0);
@@ -177,6 +178,7 @@ describe("DesignEditor", () => {
     editor.page.open();
     await settled();
     expect(folded.setScene.mock.calls[0]![0]).toMatchObject({ result, components: { length: 13 } });
+    expect(folded.setScene.mock.calls[0]![1]).toBe(filledDesign.design.mesh);
   });
 
   it("catches up with a routing that went on while it was closed", async () => {
@@ -274,7 +276,7 @@ describe("DesignExamples", () => {
 describe("SimulateDialog", () => {
   const scenes = () => {
     const folded = sceneOf(stateWith())!;
-    return { folded, threading: { ...folded, result }, outOfDate: false };
+    return { folded, threading: { ...folded, result }, outOfDate: false, mesh: filledDesign.design.mesh };
   };
   const setup = (reduced = true) => {
     (window as any).matchMedia = () => ({ matches: reduced });
@@ -300,11 +302,11 @@ describe("SimulateDialog", () => {
     dialog.update(both);
     open();
     await settled();
-    expect(fold.setScene).toHaveBeenCalledWith(both.folded);
+    expect(fold.setScene).toHaveBeenCalledWith(both.folded, both.mesh);
     button(overlay, "Threading").click();
     await settled();
     expect(fold.dispose).toHaveBeenCalledOnce();
-    expect(threading.setScene).toHaveBeenCalledWith(both.threading);
+    expect(threading.setScene).toHaveBeenCalledWith(both.threading, both.mesh);
     press("Escape");
     expect(dialog.isOpen).toBe(false);
     expect(threading.dispose).toHaveBeenCalledOnce();

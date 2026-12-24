@@ -1,4 +1,5 @@
 import { cableSizes } from "../model/cable-geometry.js";
+import type { PolyMesh } from "../model/design.js";
 import type { NetScene } from "../model/net-scene.js";
 import type { NetThreading, ThreadCable, Vec2 } from "../model/route-result.js";
 import { cableTitle, stepText } from "../model/threading-steps.js";
@@ -10,6 +11,7 @@ import { netColor } from "./net-shapes.js";
 import { NetStage } from "./net-stage.js";
 import { circle, line } from "./net-svg.js";
 import { loadPartModels } from "./part-models.js";
+import { type Stance, stanceAt, stanceOf } from "./solid-stance.js";
 import { ThreadAnimator, type ThreadPosition } from "./threading-anim.js";
 
 /** mm of cable per second */
@@ -35,6 +37,7 @@ export class ThreadingView {
   private readonly speed = el("select", "net-select") as HTMLSelectElement;
   private scene: NetScene | null = null;
   private model: NetModel | null = null;
+  private stance: Stance | null = null;
   private animator: ThreadAnimator | null = null;
   private net = "";
   private run = 0;
@@ -67,8 +70,10 @@ export class ThreadingView {
     this.setScene(null);
   }
 
-  setScene(scene: NetScene | null): void {
+  /** `mesh` is the file the tiles were made from, to show the solid the same way up */
+  setScene(scene: NetScene | null, mesh: PolyMesh | null = null): void {
     this.scene = scene;
+    this.stance = scene && mesh && stanceOf(scene.faces, mesh);
     this.flat.setScene(scene);
     const nets = this.threading();
     this.note.hidden = nets.length > 0;
@@ -109,6 +114,7 @@ export class ThreadingView {
     this.model = this.scene && this.threading().length > 0 ? new NetModel(this.scene, { cables: false }) : null;
     if (this.model) {
       this.stage.content.add(this.model.group);
+      this.stage.pose(stanceAt(this.stance, 1));
       this.stage.fit(this.model.corners(1));
     }
     this.showNet();

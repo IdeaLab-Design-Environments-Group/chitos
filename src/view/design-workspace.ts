@@ -1,3 +1,4 @@
+import type { PolyMesh } from "../model/design.js";
 import { type DesignState, shapeScene } from "../model/design-store.js";
 import type { TileSet } from "../model/route-result.js";
 import { button, text, whenChanged } from "./design-dom.js";
@@ -34,16 +35,16 @@ export class DesignWorkspace {
   }
 
   update({ current, busy, status }: DesignState): void {
-    this.showTiles(current?.tiles ?? null);
+    this.showTiles(current?.tiles ?? null, current?.design.mesh ?? null);
     this.panes.hidden = !current;
     this.cover.hidden = current !== null;
     this.coverText.textContent = busy ? `${busy}…` : status.msg;
     this.retry.hidden = busy !== null || status.kind !== "bad";
   }
 
-  private readonly showTiles = whenChanged((tiles: TileSet | null) => {
+  private readonly showTiles = whenChanged((tiles: TileSet | null, mesh: PolyMesh | null) => {
     const scene = tiles && shapeScene(tiles);
     this.flat.setScene(scene);
-    this.folded.setScene(scene);
+    this.folded.setScene(scene, mesh);
   });
 }

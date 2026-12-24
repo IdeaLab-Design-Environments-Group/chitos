@@ -1,10 +1,9 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { el } from "./dom.js";
+import { type Stance, stanceAt } from "./solid-stance.js";
 
 const BACKGROUND = 0xf4f4f6;
-/** From above and to the side, as the fold simulation first shows a model */
-const VIEW_DIRECTION = new THREE.Vector3(0.75, -1, 0.75).normalize();
 const FIELD_OF_VIEW = 35;
 const MARGIN = 0.12;
 /** A tab that was away must not jump ahead */
@@ -13,7 +12,7 @@ const LONGEST_STEP = 0.1;
 /** A three.js viewport that draws only while it is on screen and something changed */
 export class NetStage {
   readonly element = el("div", "net-stage");
-  /** Holds the model. Turned over, so that a net folding down from its first tile stands on that tile. */
+  /** Holds the model */
   readonly content = new THREE.Group();
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.5, 5000);
@@ -25,13 +24,14 @@ export class NetStage {
   private request: number | null = null;
   private last: number | null = null;
   private points: readonly THREE.Vector3[] = [];
+  private from = new THREE.Vector3();
   /** Off once the user has moved the camera, on again after a double click */
   private following = true;
 
   /** `onFrame` runs before each drawing with the seconds since the last one; true asks for another frame */
   constructor(private readonly onFrame: (seconds: number) => boolean) {
     this.scene.background = new THREE.Color(BACKGROUND);
-    this.content.rotation.x = Math.PI;
+    this.pose(stanceAt(null, 0));
     const key = new THREE.DirectionalLight(0xffffff, 1.6);
     key.position.set(1, -1, 2);
     const fill = new THREE.DirectionalLight(0xffffff, 0.7);
@@ -57,6 +57,12 @@ export class NetStage {
     if (this.request === null && this.shown && this.renderer) this.request = requestAnimationFrame(this.draw);
   }
 
+  /** How the content is turned and from where it is seen */
+  pose({ turn, from }: Stance): void {
+    this.content.quaternion.copy(turn);
+    this.from = from;
+  }
+
   /** Keep these points, in the content's coordinates, in view until the user takes the camera */
   fit(points: readonly THREE.Vector3[]): void {
     this.points = points;
@@ -77,12 +83,13 @@ export class NetStage {
 
   private aim(): void {
     if (this.points.length === 0) return;
+    const { from } = this;
     this.content.updateMatrixWorld();
-    const right = new THREE.Vector3().crossVectors(this.camera.up, VIEW_DIRECTION).normalize();
-    const up = new THREE.Vector3().crossVectors(VIEW_DIRECTION, right);
+    const right = new THREE.Vector3().crossVectors(this.camera.up, from).normalize();
+    const up = new THREE.Vector3().crossVectors(from, right);
     const tangent = Math.tan(THREE.MathUtils.degToRad(FIELD_OF_VIEW / 2)) / (1 + MARGIN);
     const seen = this.points.map((p) => p.clone().applyMatrix4(this.content.matrixWorld));
-    const nearness = seen.map((p) => p.dot(VIEW_DIRECTION));
+    const nearness = seen.map((p) => p.dot(from));
     // along one screen axis: the middle, and how near the camera may come before a point leaves the picture
     const frame = (axis: THREE.Vector3, slope: number): { middle: number; near: number } => {
       const high = Math.max(...seen.map((p, i) => p.dot(axis) + slope * nearness[i]!));
@@ -94,9 +101,9 @@ export class NetStage {
     const target = new THREE.Vector3()
       .addScaledVector(right, across.middle)
       .addScaledVector(up, upward.middle)
-      .addScaledVector(VIEW_DIRECTION, depth);
+      .addScaledVector(from, depth);
     this.controls.target.copy(target);
-    this.camera.position.copy(target).addScaledVector(VIEW_DIRECTION, Math.max(across.near, upward.near) - depth);
+    this.camera.position.copy(target).addScaledVector(from, Math.max(across.near, upward.near) - depth);
     this.controls.update();
     this.invalidate();
   }

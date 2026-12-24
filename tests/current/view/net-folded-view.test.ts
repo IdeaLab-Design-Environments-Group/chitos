@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NetFoldedView } from "../../../src/view/net-folded-view.js";
 import { applyPose, foldPoses } from "../../../src/model/fold-pose.js";
+import { importMesh } from "../../../src/pipeline/mesh-import.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import type { MockElement } from "./mock-dom.js";
-import { button, descendants, installNetDom, type NetDom, uninstallNetDom, withAttribute } from "./net-dom.js";
+import { button, descendants, installNetDom, type NetDom, tilesScene, uninstallNetDom, withAttribute } from "./net-dom.js";
 import { gpu, OrbitControls, resetGpu } from "./three-stub.js";
 
 vi.mock("three", async (original) => (await import("./three-stub.js")).threeStub(original as () => Promise<any>));
@@ -85,6 +87,52 @@ describe("NetFoldedView", () => {
     expect(height()).toBeCloseTo(1.5, 6);
     expect(heard.at(-1)).toBe(0);
     expect(view.fold).toBe(0);
+  });
+
+  it("shows the solid the way its file has it, and the sheet lying flat", async () => {
+    const mesh = await importMesh("t.stl", new Uint8Array(readFileSync(new URL("../../../public/examples/sample-tetrahedron.stl", import.meta.url))));
+    const view = open();
+    dom.resize(600, 400);
+    view.setScene(tilesScene("tetra"));
+    settle();
+    const onItsFace = height();
+    view.setScene(tilesScene("tetra"), mesh);
+    settle();
+    // the file has it on an edge, so it is lower: edge / sqrt(2) and not edge * sqrt(2/3)
+    expect(onItsFace).toBeGreaterThan(56);
+    expect(height()).toBeGreaterThan(48);
+    expect(height()).toBeLessThan(52);
+    view.setFold(0);
+    settle();
+    expect(height()).toBeCloseTo(1.5, 6);
+  });
+
+  it("shows the flat sheet the same with and without a file, and moves on from it without a jump", async () => {
+    const mesh = await importMesh("t.stl", new Uint8Array(readFileSync(new URL("../../../public/examples/sample-tetrahedron.stl", import.meta.url))));
+    const view = open();
+    dom.resize(600, 400);
+    const seen = (fold: number): THREE.Vector3[] => {
+      view.setFold(fold);
+      settle();
+      const { camera, target } = OrbitControls.last!;
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+      const points: THREE.Vector3[] = [];
+      (gpu.lastScene as THREE.Scene).traverse((o) => { if (o.name === "tile") points.push(new THREE.Vector3(5, 5, 0).applyMatrix4(o.matrixWorld).project(camera)); });
+      return points;
+    };
+    const apart = (a: THREE.Vector3[], b: THREE.Vector3[]): number => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i]!.x, p.y - b[i]!.y)));
+    view.setScene(tilesScene("tetra"));
+    const before = seen(0);
+    expect(before).toHaveLength(4);
+    view.setScene(tilesScene("tetra"), mesh);
+    expect(apart(seen(0), before)).toBeLessThan(1e-6);
+    let last = seen(0);
+    for (let fold = 1; fold <= 100; fold++) {
+      const now = seen(fold / 100);
+      expect(apart(now, last), `at ${fold} %`).toBeLessThan(0.08);
+      last = now;
+    }
   });
 
   it("eases between flat and folded with the button", () => {

@@ -1,3 +1,4 @@
+import type { PolyMesh } from "../model/design.js";
 import type { NetScene } from "../model/net-scene.js";
 import { text } from "./design-dom.js";
 import { el } from "./dom.js";
@@ -11,22 +12,23 @@ const loadFoldedView: FoldedLoader = async () => new (await import("./net-folded
 export class FoldedPane {
   readonly element = el("div", "folded-pane");
   private view: Awaited<ReturnType<FoldedLoader>> | null = null;
-  private scene: NetScene | null | undefined;
+  private shown: readonly [NetScene | null, PolyMesh | null] | null = null;
 
   constructor(private readonly load: FoldedLoader = loadFoldedView) {
     this.element.append(text("p", "net-note", "Loading the 3D view…"));
   }
 
-  setScene(scene: NetScene | null): void {
-    const first = this.scene === undefined;
-    this.scene = scene;
-    this.view?.setScene(scene);
+  /** `mesh` is the file the tiles were made from */
+  setScene(scene: NetScene | null, mesh: PolyMesh | null): void {
+    const first = this.shown === null;
+    this.shown = [scene, mesh];
+    this.view?.setScene(scene, mesh);
     if (!first) return;
     this.load().then(
       (view) => {
         this.view = view;
         this.element.replaceChildren(view.element);
-        view.setScene(this.scene ?? null);
+        view.setScene(...this.shown!);
       },
       () => this.element.replaceChildren(text("p", "net-note", "The 3D view could not be loaded. Reload the page to try again.")),
     );

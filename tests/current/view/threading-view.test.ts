@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { importMesh } from "../../../src/pipeline/mesh-import.js";
+import { stanceOf } from "../../../src/view/solid-stance.js";
 import { ThreadingView } from "../../../src/view/threading-view.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import { childrenByClass, type MockElement } from "./mock-dom.js";
@@ -48,6 +51,30 @@ describe("ThreadingView", () => {
     view.setScene(mixedRouted);
     expect(by(view, "net-note")[0]!.hidden).toBe(true);
     expect(by(view, "threading-panes")[0]!.hidden).toBe(false);
+  });
+
+  it("plays the cable on the solid as its file has it, and keeps every cable on its tile", async () => {
+    const mesh = await importMesh("t.stl", new Uint8Array(readFileSync(new URL("../../../public/examples/sample-tetrahedron.stl", import.meta.url))));
+    const scene = routedScene("tetra");
+    const view = open();
+    const drawn = (withMesh: boolean): { turn: THREE.Quaternion; tiles: THREE.Matrix4[]; cables: THREE.Matrix4[] } => {
+      view.setScene(scene, withMesh ? mesh : null);
+      scrub(view, 60);
+      const root = gpu.lastScene as THREE.Scene;
+      root.updateMatrixWorld(true);
+      const tiles: THREE.Matrix4[] = [];
+      root.traverse((o) => { if (o.name === "tile") tiles.push(o.matrixWorld.clone()); });
+      return { turn: tiles.length ? new THREE.Quaternion().setFromRotationMatrix(tiles[0]!) : new THREE.Quaternion(), tiles, cables: cables().map((c) => c.matrixWorld.clone()) };
+    };
+    const [before, after] = [drawn(false), drawn(true)];
+    expect(before.cables.length).toBeGreaterThan(0);
+    expect(after.cables).toHaveLength(before.cables.length);
+    const lying = new THREE.Matrix4().makeRotationX(Math.PI);
+    const moved = new THREE.Matrix4().makeRotationFromQuaternion(stanceOf(scene.faces, mesh)!.turn).multiply(lying.invert());
+    for (const key of ["tiles", "cables"] as const) before[key].forEach((matrix, i) => {
+      moved.clone().multiply(matrix).elements.forEach((value, k) => expect(after[key][i]!.elements[k]).toBeCloseTo(value, 4));
+    });
+    expect(after.turn.angleTo(before.turn)).toBeGreaterThan(0.1);
   });
 
   it("lists every net and the chosen net's cables with the current one's steps", () => {

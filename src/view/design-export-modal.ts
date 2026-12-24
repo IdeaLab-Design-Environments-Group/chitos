@@ -1,6 +1,7 @@
 import { type ExportFile, exportFiles, type ExportSource } from "../model/export-files.js";
 import { enterFocusScope } from "./dialog-focus.js";
 import { downloadBlob, el } from "./dom.js";
+import { padsLeftOut, type Verdict, verdictOf } from "./route-verdict.js";
 
 export interface DesignExportState extends ExportSource {
   /** The design changed after it was routed */
@@ -26,10 +27,15 @@ function line(className: string, text: string): HTMLElement {
 
 function warningsFor({ scene: { result }, stale }: DesignExportState): string[] {
   if (!result) return [];
-  const { ok, shorts, messages } = result.verification;
+  const { shorts, messages } = result.verification;
+  const unfit: Record<Verdict, string[]> = {
+    ok: [],
+    incomplete: [`This routing is incomplete: ${padsLeftOut(result)} pads left out, so the object will not work as it is. Electronics says why.`],
+    failed: [["This routing did not pass its check, so the object will not work as it is.", ...shorts, ...messages].join(" ")],
+  };
   return [
     ...(stale ? ["The design changed since it was routed. Route it again before you build from these files."] : []),
-    ...(ok ? [] : [["This routing did not pass its check, so the object will not work as it is.", ...shorts, ...messages].join(" ")]),
+    ...unfit[verdictOf(result)],
   ];
 }
 

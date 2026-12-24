@@ -103,8 +103,11 @@ describe("DesignExportModal", () => {
     modal.update({ design, scene: passed, stale: true });
     trigger().click();
     expect(warnings()).toEqual([expect.stringMatching(/changed since it was routed/)]);
+    const { result } = mixedRouted;
+    modal.update({ design, scene: { ...mixedRouted, result: { ...result!, verification: { ok: false, nets: [], shorts: ["SIG touches BUS"], messages: [] } } } });
+    expect(warnings()).toEqual([expect.stringMatching(/did not pass.*SIG touches BUS/)]);
     modal.update({ design, scene: mixedRouted });
-    expect(warnings()).toEqual([expect.stringMatching(/did not pass.*BUS: TP1 pad 1 is not reached/)]);
+    expect(warnings()).toEqual(["This routing is incomplete: 1 of 5 pads left out, so the object will not work as it is. Electronics says why."]);
     modal.update({ design, scene: mixedUnrouted, stale: true });
     expect(warnings()).toEqual([]);
   });

@@ -192,22 +192,3 @@ export function wireShape(cable: ThreadCable, laid: readonly (readonly Vec3[])[]
   ];
   return { path, jacket, cores };
 }
-
-/** Times one cable is laid across another on the same side of a tile */
-export function countCrossings(result: RouteResult): number {
-  const flat: CableLevels = { top: 1, bottom: -1 };
-  const paths = result.threading.flatMap(({ cables }) => cables.map((c) => ({ face: c.steps[0]?.at.face, path: cablePath(c, flat) })));
-  let count = 0;
-  paths.forEach((a, i) => {
-    for (const b of paths.slice(i + 1)) {
-      if (a.face !== b.face) continue;
-      for (let k = 1; k < a.path.length; k++) for (let j = 1; j < b.path.length; j++) {
-        const [p, q, u, v] = [a.path[k - 1]!, a.path[k]!, b.path[j - 1]!, b.path[j]!];
-        if (p[2] !== q[2] || u[2] !== v[2] || p[2] !== u[2]) continue;
-        const hit = crossing(p, q, u, v);
-        if (hit && hit.s > 1e-6 && hit.s < 1 - 1e-6) count++;
-      }
-    }
-  });
-  return count;
-}

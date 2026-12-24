@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  bumpOver, cableLevels, cablePath, cableSizes, countCrossings, locate, pathLength, roundCorners, slicePath, stepMarks, wireShape,
+  bumpOver, cableLevels, cablePath, cableSizes, locate, pathLength, roundCorners, slicePath, stepMarks, wireShape,
 } from "../../../src/model/cable-geometry.js";
 import type { RouteResult, ThreadCable, ThreadStep, Vec2, Vec3 } from "../../../src/model/route-result.js";
 import { mixedRouted } from "../fixtures/mixed-scene.js";
@@ -201,17 +201,5 @@ describe("wireShape", () => {
   it("keeps some jacket on a very short cable", () => {
     const short = { length: 1, steps: [step("solder", [0, 0], "top"), step("lay", [1, 0], "top")] };
     expect(pathLength(wireShape(short, [], 0.785).jacket)).toBeGreaterThan(0.3);
-  });
-});
-
-describe("countCrossings", () => {
-  it("counts cables laid across each other on one side of one tile", () => {
-    // BUS bends under the tile and passes SIG on both legs
-    expect(countCrossings(mixedRouted.result!)).toBe(2);
-  });
-  it("does not count cables that meet at a pad", () => {
-    const at = (a: Vec2, b: Vec2): ThreadCable => ({ length: 1, steps: [step("solder", a, "top"), step("lay", b, "top")] });
-    const result = { ...mixedRouted.result!, threading: [{ net: "A", cables: [at([0, 0], [5, 0]), at([5, 0], [5, 5]), at([5, 0], [9, 0])] }] };
-    expect(countCrossings(result)).toBe(0);
   });
 });

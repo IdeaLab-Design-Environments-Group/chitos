@@ -28,24 +28,27 @@ describe("NetSummary", () => {
     view.setScene(routedScene("tetra"));
     expect(texts(by(view, "net-verdict"))).toEqual(["Verified"]);
     expect(by(view, "net-verdict")[0]!.className).toContain("is-ok");
-    expect(rows(view)).toEqual({ "PWR cable": "359 mm in 15 pieces", "GND cable": "519 mm in 15 pieces", "Holes to drill": "34", Connectors: "3", Crossings: expect.any(String) });
+    expect(rows(view)).toEqual({ "PWR cable": "359 mm in 15 pieces", "GND cable": "519 mm in 15 pieces", "Holes to drill": "34", Connectors: "3" });
     expect(by(view, "net-message")).toHaveLength(0);
   });
 
   it("lists what is wrong", () => {
     const view = new NetSummary();
     view.setScene(mixedRouted);
-    expect(texts(by(view, "net-verdict"))).toEqual(["Not verified"]);
+    expect(texts(by(view, "net-verdict"))).toEqual(["Incomplete"]);
+    expect(by(view, "net-verdict")[0]!.className).toContain("is-warn");
+    expect(rows(view)["Pads left out"]).toBe("1 of 5");
     expect(texts(by(view, "net-message"))).toEqual(["BUS reaches 2 of 3 pads", "BUS: TP1 pad 1 is not reached"]);
     expect(rows(view)["SIG cable"]).toBe("61 mm in 1 piece");
     expect(rows(view)["Holes to drill"]).toBe("4");
-    expect(rows(view)["Crossings"]).toBe("2");
   });
 
   it("names shorts first", () => {
     const view = new NetSummary();
     const result = mixedRouted.result!;
     view.setScene({ ...mixedRouted, result: { ...result, verification: { ok: false, nets: [], shorts: ["SIG touches BUS"], messages: ["other"] } } });
+    expect(texts(by(view, "net-verdict"))).toEqual(["Not verified"]);
+    expect(rows(view)["Pads left out"]).toBeUndefined();
     expect(texts(by(view, "net-message"))).toEqual(["SIG touches BUS", "other"]);
   });
 });

@@ -1,8 +1,14 @@
-import { countCrossings } from "../model/cable-geometry.js";
 import type { NetScene } from "../model/net-scene.js";
 import type { RouteResult } from "../model/route-result.js";
 import { el, renderDefinitionList } from "./dom.js";
 import { HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR, netColor, OPEN_COLOR, PAD_COLOR, SEAM_COLOR } from "./net-shapes.js";
+import { padsLeftOut, type Verdict, verdictOf } from "./route-verdict.js";
+
+const VERDICTS: Readonly<Record<Verdict, { text: string; look: string }>> = {
+  ok: { text: "Verified", look: "is-ok" },
+  incomplete: { text: "Incomplete", look: "is-warn" },
+  failed: { text: "Not verified", look: "is-bad" },
+};
 
 function messages({ verification: { shorts, nets, messages } }: RouteResult): string[] {
   const open = nets.filter((n) => !n.connected).map((n) => `${n.name} reaches ${n.reached} of ${n.terminals} pads`);
@@ -14,11 +20,12 @@ function facts(result: RouteResult): [string, string][] {
     const count = result.threading.find((t) => t.net === net)?.cables.length ?? 0;
     return `${count} ${count === 1 ? "piece" : "pieces"}`;
   };
+  const left = padsLeftOut(result);
   return [
+    ...(left ? [["Pads left out", left] as [string, string]] : []),
     ...result.nets.map((n): [string, string] => [`${n.name} cable`, `${n.length.toFixed(0)} mm in ${pieces(n.name)}`]),
     ["Holes to drill", String(result.holes.filter((h) => h.through).length)],
     ["Connectors", String(result.pogoConnectors.filter((c) => c.used).length)],
-    ["Crossings", String(countCrossings(result))],
   ];
 }
 
@@ -36,9 +43,9 @@ export class NetSummary {
 
   setScene(scene: NetScene | null): void {
     const result = scene?.result ?? null;
-    const ok = result?.verification.ok ?? false;
-    this.verdict.textContent = !result ? "Not routed yet" : ok ? "Verified" : "Not verified";
-    this.verdict.className = `net-verdict${!result ? "" : ok ? " is-ok" : " is-bad"}`;
+    const verdict = result && VERDICTS[verdictOf(result)];
+    this.verdict.textContent = verdict?.text ?? "Not routed yet";
+    this.verdict.className = `net-verdict ${verdict?.look ?? ""}`.trim();
     this.problems.replaceChildren(...(result ? messages(result) : []).map((text) => {
       const item = el("li", "net-message");
       item.textContent = text;

@@ -63,6 +63,7 @@
 
 .net-verdict { display: inline-block; margin: 0 0 0.5rem; padding: 0.1rem 0.7rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; color: var(--muted); background: var(--surface-soft); }
 .net-verdict.is-ok { color: #166534; background: #e6f4ea; }
+.net-verdict.is-warn { color: #6b4500; background: #fff1d6; }
 .net-verdict.is-bad { color: #b00020; background: #fdecea; }
 .net-messages { margin: 0 0 0.5rem; padding-left: 1.1rem; font-size: 0.82rem; }
 .net-messages:empty { display: none; }

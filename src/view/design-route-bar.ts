@@ -1,7 +1,9 @@
 import { cableLength, routeBlocker } from "../model/design-checks.js";
 import { type DesignState, shownRoute } from "../model/design-store.js";
+import type { RouteResult } from "../model/route-result.js";
 import { button, capitalised, lengthText, text } from "./design-dom.js";
 import { el } from "./dom.js";
+import { padsLeftOut, type Verdict, verdictOf } from "./route-verdict.js";
 
 export interface RouteHandlers {
   route(): void;
@@ -20,6 +22,17 @@ export interface RouteReport {
   blocked: boolean;
 }
 
+const VERDICTS: Readonly<Record<Verdict, { tone: RouteReport["tone"]; title: string; note: string }>> = {
+  ok: { tone: "ok", title: "Routed", note: "routed" },
+  incomplete: { tone: "warn", title: "Incomplete", note: "routing incomplete" },
+  failed: { tone: "bad", title: "Routed, but the check failed", note: "check failed" },
+};
+
+function measures(result: RouteResult): string {
+  const left = padsLeftOut(result);
+  return `${left ? `${left} pads left out, ` : ""}${lengthText(cableLength(result))} of cable`;
+}
+
 /** Where the routing stands, in words */
 export function routeReport(state: DesignState, now: number): RouteReport | null {
   const report = settledReport(state, now);
@@ -34,7 +47,7 @@ function settledReport(state: DesignState, now: number): RouteReport | null {
     ({ tone: "", title, detail, problems: [], action: "Route", blocked: false, ...rest });
 
   if (routing) {
-    const best = routing.best ? `Best so far: ${lengthText(cableLength(routing.best))} of cable` : "Looking for a first solution";
+    const best = routing.best ? `Best so far: ${measures(routing.best)}` : "Looking for a first solution";
     return say(`Routing, ${elapsedText(now - routing.startedAt)}`, best, { action: null });
   }
   const blocker = routeBlocker(current.design, current.tiles.faces);
@@ -48,10 +61,8 @@ function settledReport(state: DesignState, now: number): RouteReport | null {
   if (!shown) return say("Not routed yet", "");
   if (shown.outOfDate) return say("Out of date", "The design changed after this routing.", { tone: "warn", action: "Route again" });
 
-  const length = `${lengthText(cableLength(shown.result))} of cable`;
-  const detail = routed?.stoppedEarly ? `${length}, stopped early` : length;
-  if (shown.result.verification.ok) return say("Routed", detail, { tone: "ok", action: "Route again" });
-  return say("Routed, but the check failed", detail, { tone: "bad", action: "Route again" });
+  const { title, tone } = VERDICTS[verdictOf(shown.result)];
+  return say(title, `${measures(shown.result)}${routed?.stoppedEarly ? ", stopped early" : ""}`, { tone, action: "Route again" });
 }
 
 /** The circuit in a few words, for where it is not shown */
@@ -64,7 +75,7 @@ export function circuitNote(state: DesignState): string {
     : routeError ? "routing failed"
     : !shown ? "not routed"
     : shown.outOfDate ? "routing out of date"
-    : shown.result.verification.ok ? "routed" : "check failed";
+    : VERDICTS[verdictOf(shown.result)].note;
   return `${count} ${count === 1 ? "part" : "parts"}, ${how}`;
 }
 

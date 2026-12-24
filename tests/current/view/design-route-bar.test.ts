@@ -9,6 +9,9 @@ const length = `${cableLength(result).toFixed(0)} mm of cable`;
 const routed: Routed = { ...filledDesign, result, stoppedEarly: false };
 const edited = { ...filledDesign, design: { ...filledDesign.design, parts: filledDesign.design.parts.slice(1), pads: filledDesign.design.pads.filter((p) => p.part !== filledDesign.design.parts[0]!.id) } };
 const unverified = { ...result, verification: { ...result.verification, ok: false } };
+const [first, ...others] = result.verification.nets;
+const incomplete = { ...result, verification: { ok: false, shorts: [], messages: [], nets: [{ ...first!, reached: first!.terminals - 3, connected: false }, ...others] } };
+const pads = result.verification.nets.reduce((sum, n) => sum + n.terminals, 0);
 const report = (partial: Partial<DesignState>) => routeReport(stateWith(partial), 65_000)!;
 
 describe("routeReport", () => {
@@ -39,6 +42,13 @@ describe("routeReport", () => {
 
   it("says that the check failed; the summary beside the net lists why", () => {
     expect(report({ routed: { ...routed, result: unverified } })).toMatchObject({ tone: "bad", title: "Routed, but the check failed", detail: length, problems: [] });
+  });
+
+  it("calls a routing with pads left out incomplete, and counts them", () => {
+    expect(report({ routed: { ...routed, result: incomplete } })).toMatchObject({ tone: "warn", title: "Incomplete", detail: `3 of ${pads} pads left out, ${length}`, action: "Route again" });
+    const shorted = { ...incomplete, verification: { ...incomplete.verification, shorts: ["PWR touches GND"] } };
+    expect(report({ routed: { ...routed, result: shorted } })).toMatchObject({ tone: "bad", title: "Routed, but the check failed", detail: `3 of ${pads} pads left out, ${length}` });
+    expect(report({ routing: { ...filledDesign, startedAt: 0, best: incomplete } }).detail).toBe(`Best so far: 3 of ${pads} pads left out, ${length}`);
   });
 
   it("marks a routing of an older design, also when the new one cannot be routed", () => {
@@ -123,6 +133,7 @@ describe("circuitNote", () => {
     expect(note({ routing: { ...filledDesign, startedAt: 0, best: null } })).toBe("13 parts, routing");
     expect(note({ routed })).toBe("13 parts, routed");
     expect(note({ routed: { ...routed, result: unverified } })).toBe("13 parts, check failed");
+    expect(note({ routed: { ...routed, result: incomplete } })).toBe("13 parts, routing incomplete");
     expect(note({ routed, current: edited })).toBe("12 parts, routing out of date");
     expect(note({ routed, routeError: "no way through" })).toBe("13 parts, routing failed");
   });

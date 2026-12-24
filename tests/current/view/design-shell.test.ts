@@ -265,9 +265,17 @@ describe("DesignExamples", () => {
     expect(page.isOpen).toBe(false);
   });
 
-  it("has a picture and a mesh for each", () => {
+  it("shows each folded and flat", () => {
+    const { page } = new DesignExamples(EXAMPLE_MESHES, vi.fn());
+    const cards = all(page.element, ".examples-card");
+    expect(cards.map((card) => textOf(card))).toEqual(EXAMPLE_MESHES.map((e) => e.title));
+    const pictures = (card: MockElement): string[] => [".examples-folded", ".examples-flat"].map((name) => (find(card, name) as any).src);
+    expect(pictures(cards[0]!)).toEqual(["examples/pictures/tetrahedron.svg", "examples/pictures/tetrahedron-flat.svg"]);
+  });
+
+  it("has both pictures and a mesh for each", () => {
     for (const { slug, file } of EXAMPLE_MESHES) {
-      expect(existsSync(`public/examples/pictures/${slug}.svg`), slug).toBe(true);
+      for (const name of [slug, `${slug}-flat`]) expect(existsSync(`public/examples/pictures/${name}.svg`), name).toBe(true);
       expect(existsSync(`public/examples/${file}`), file).toBe(true);
     }
   });

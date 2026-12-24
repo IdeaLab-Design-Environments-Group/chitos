@@ -1,10 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
-<path d="M120.0 28.4L27.8 144.0L24.0 188.2Z" fill="rgb(140,153,178)" stroke="rgb(140,153,178)" stroke-width=".6"/>
-<path d="M120.0 28.4L27.8 144.0M27.8 144.0L24.0 188.2M24.0 188.2L120.0 28.4" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M120.0 28.4L212.2 190.9L216.0 146.7Z" fill="rgb(205,214,231)" stroke="rgb(205,214,231)" stroke-width=".6"/>
-<path d="M120.0 28.4L212.2 190.9M212.2 190.9L216.0 146.7M216.0 146.7L120.0 28.4" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M120.0 28.4L24.0 188.2L116.2 211.6Z" fill="rgb(169,180,201)" stroke="rgb(169,180,201)" stroke-width=".6"/>
-<path d="M120.0 28.4L24.0 188.2M24.0 188.2L116.2 211.6M116.2 211.6L120.0 28.4" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M120.0 28.4L116.2 211.6L212.2 190.9Z" fill="rgb(202,210,228)" stroke="rgb(202,210,228)" stroke-width=".6"/>
-<path d="M120.0 28.4L116.2 211.6M116.2 211.6L212.2 190.9M212.2 190.9L120.0 28.4" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" stroke-linecap="round" stroke-linejoin="round">
+<polygon points="120.0,27.3 27.8,134.6 24.0,185.7" fill="rgb(140,154,179)" stroke="#4b515b" stroke-width="1.6"/>
+<polygon points="120.0,27.3 212.2,188.7 216.0,137.7" fill="rgb(206,214,231)" stroke="#4b515b" stroke-width="1.6"/>
+<polygon points="120.0,27.3 24.0,185.7 116.2,212.7" fill="rgb(165,177,198)" stroke="#4b515b" stroke-width="1.6"/>
+<polygon points="120.0,27.3 116.2,212.7 212.2,188.7" fill="rgb(198,207,225)" stroke="#4b515b" stroke-width="1.6"/>
 </svg>

@@ -22,6 +22,7 @@
     "wasm": "sh scripts/build-wasm.sh",
     "outlines": "vite-node scripts/gen-fab-outlines.ts",
     "examples": "vite-node scripts/gen-example-previews.ts --",
+    "pictures": "vite-node scripts/gen-mesh-pictures.ts",
     "bench": "vite-node scripts/agent-benchmark.ts --fast",
     "bench:full": "vite-node scripts/agent-benchmark.ts --full",
     "bench:save": "vite-node scripts/agent-benchmark.ts --fast --save-baseline"

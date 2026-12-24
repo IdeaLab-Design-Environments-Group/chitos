@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" stroke-linecap="round" stroke-linejoin="round">
+<polygon points="96.0,216.0 144.0,216.0 144.0,168.0 96.0,168.0" fill="#dfe3e8"/>
+<polygon points="96.0,168.0 144.0,168.0 144.0,120.0 96.0,120.0" fill="#dfe3e8"/>
+<polygon points="96.0,72.0 96.0,120.0 144.0,120.0 144.0,72.0" fill="#dfe3e8"/>
+<polygon points="48.0,72.0 48.0,120.0 96.0,120.0 96.0,72.0" fill="#dfe3e8"/>
+<polygon points="192.0,120.0 192.0,72.0 144.0,72.0 144.0,120.0" fill="#dfe3e8"/>
+<polygon points="144.0,24.0 96.0,24.0 96.0,72.0 144.0,72.0" fill="#dfe3e8"/>
+<line x1="96.0" y1="216.0" x2="144.0" y2="216.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="144.0" y1="216.0" x2="144.0" y2="168.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="144.0" y1="168.0" x2="96.0" y2="168.0" class="hinge" stroke="#b08d57" stroke-width="2.2"/>
+<line x1="96.0" y1="168.0" x2="96.0" y2="216.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="144.0" y1="168.0" x2="144.0" y2="120.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="144.0" y1="120.0" x2="96.0" y2="120.0" class="hinge" stroke="#b08d57" stroke-width="2.2"/>
+<line x1="96.0" y1="120.0" x2="96.0" y2="168.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="96.0" y1="72.0" x2="96.0" y2="120.0" class="hinge" stroke="#b08d57" stroke-width="2.2"/>
+<line x1="144.0" y1="120.0" x2="144.0" y2="72.0" class="hinge" stroke="#b08d57" stroke-width="2.2"/>
+<line x1="144.0" y1="72.0" x2="96.0" y2="72.0" class="hinge" stroke="#b08d57" stroke-width="2.2"/>
+<line x1="48.0" y1="72.0" x2="48.0" y2="120.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="48.0" y1="120.0" x2="96.0" y2="120.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="96.0" y1="72.0" x2="48.0" y2="72.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="192.0" y1="120.0" x2="192.0" y2="72.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="192.0" y1="72.0" x2="144.0" y2="72.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="144.0" y1="120.0" x2="192.0" y2="120.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="144.0" y1="24.0" x2="96.0" y2="24.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="96.0" y1="24.0" x2="96.0" y2="72.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+<line x1="144.0" y1="72.0" x2="144.0" y2="24.0" class="seam" stroke="#8a8f98" stroke-width="1.4" stroke-dasharray="4 3.2"/>
+</svg>

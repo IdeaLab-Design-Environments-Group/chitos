@@ -1,16 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
-<path d="M128.0 216.0L154.5 198.7L154.5 102.6Z" fill="rgb(169,181,202)" stroke="rgb(169,181,202)" stroke-width=".6"/>
-<path d="M128.0 216.0L154.5 198.7M154.5 198.7L154.5 102.6" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M85.5 109.1L85.5 205.2L128.0 216.0Z" fill="rgb(127,142,168)" stroke="rgb(127,142,168)" stroke-width=".6"/>
-<path d="M85.5 109.1L85.5 205.2M85.5 205.2L128.0 216.0" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M128.0 216.0L154.5 102.6L128.0 119.9Z" fill="rgb(169,181,202)" stroke="rgb(169,181,202)" stroke-width=".6"/>
-<path d="M154.5 102.6L128.0 119.9M128.0 119.9L128.0 216.0" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M85.5 109.1L128.0 216.0L128.0 119.9Z" fill="rgb(127,142,168)" stroke="rgb(127,142,168)" stroke-width=".6"/>
-<path d="M128.0 216.0L128.0 119.9" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M106.7 41.3L154.5 102.6L133.3 24.0Z" fill="rgb(193,202,221)" stroke="rgb(193,202,221)" stroke-width=".6"/>
-<path d="M154.5 102.6L133.3 24.0M133.3 24.0L106.7 41.3" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M106.7 41.3L128.0 119.9L154.5 102.6Z" fill="rgb(193,202,221)" stroke="rgb(193,202,221)" stroke-width=".6"/>
-<path d="M106.7 41.3L128.0 119.9M128.0 119.9L154.5 102.6" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M128.0 119.9L106.7 41.3L85.5 109.1Z" fill="rgb(127,142,168)" stroke="rgb(127,142,168)" stroke-width=".6"/>
-<path d="M128.0 119.9L106.7 41.3M106.7 41.3L85.5 109.1" stroke="#4b515b" stroke-width="1.6" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" stroke-linecap="round" stroke-linejoin="round">
+<polygon points="128.1,216.0 154.9,195.8 154.9,101.9 128.1,122.1" fill="rgb(166,178,199)" stroke="#4b515b" stroke-width="1.6"/>
+<polygon points="85.1,109.4 85.1,203.4 128.1,216.0 128.1,122.1 106.6,44.2" fill="rgb(127,142,168)" stroke="#4b515b" stroke-width="1.6"/>
+<polygon points="106.6,44.2 128.1,122.1 154.9,101.9 133.4,24.0" fill="rgb(190,200,219)" stroke="#4b515b" stroke-width="1.6"/>
 </svg>

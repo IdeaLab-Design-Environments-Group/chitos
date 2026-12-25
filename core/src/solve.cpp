@@ -4,13 +4,15 @@
 #include "chitos/placement.hpp"
 #include "chitos/reach.hpp"
 #include "chitos/select.hpp"
-#include "chitos/tile_tree.hpp"
 #include "chitos/stopwatch.hpp"
+#include "chitos/tile_router.hpp"
+#include "chitos/tile_tree.hpp"
 
 #include <algorithm>
 #include <functional>
 #include <iterator>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -21,6 +23,7 @@ namespace chitos {
 
 namespace {
 
+constexpr double tiles_share = 1.0 / 3;  // of the time left, for the way tile by tile
 constexpr int offer_turns = 4;  // times more cables are offered while pins are left out
 
 // Adds the cables that are not among those offered. Returns whether there were any.
@@ -90,6 +93,7 @@ std::vector<std::string> gaps_left(const board& b, const selection& sel, const f
 struct attempt {
     board b;
     std::vector<offered_cable> offered;
+    clash_table clashes;
     reach_report reach;
     selection sel;
 
@@ -132,7 +136,7 @@ full_pads find_full_pads(const attempt& a, const selection& sel)
         limit[n.resource] += n.cable_limit;
         n.cable_limit = -1;
     }
-    const greedy_routing r = route_greedily(roomy, a.offered, find_clashes(a.b, a.offered), a.reach.lost, 0, {sel.picks, sel.pogo_use, {}, 0});
+    const greedy_routing r = route_greedily(roomy, a.offered, a.clashes, a.reach.lost, 0, {sel.picks, sel.pogo_use, {}, 0});
     std::map<int, int> cables;
     for (const int i : r.cables)
         for (const int v : {a.offered[i].cable.from, a.offered[i].cable.to}) ++cables[a.b.graph.nodes[v].resource];
@@ -165,20 +169,18 @@ public:
     // Offers more cables, clear of those chosen, as long as pins are left out.
     attempt route(board b)
     {
-        attempt a{std::move(b), {}, {}, {}};
+        attempt a{std::move(b), {}, {}, {}, {}};
         a.offered = offer_cables(a.b);
         a.reach = check_reach(a.b, a.offered);
-        improve(a, true);
-        const auto offer_more = [&] {
-            if (time_left() <= 0 || !add_new(a.offered, offer_cables(a.b, a.sel.cables))) return false;
-            improve(a, true);
-            return true;
-        };
-        if (a.sel.skipped.empty()) return a;
-        for (int turn = 0; turn < offer_turns && !a.sel.skipped.empty(); ++turn)
-            if (!offer_more()) break;
+        choose_quickly(a);
+        if (a.sel.skipped.empty()) improve(a, true, patience_ / 2);
+        if (a.sel.skipped.empty() && a.sel.status == milp_status::optimal) return a;
+        go_tile_by_tile(a);
+        const bool repaired = !a.sel.skipped.empty();
+        improve(a, true, patience_);
+        for (int turn = 0; turn < offer_turns && !a.sel.skipped.empty() && offer_more(a); ++turn) improve(a, true, patience_);
         // a repair takes the first way there is, so look for cheaper ones
-        if (a.sel.skipped.empty()) offer_more();
+        if (repaired && a.sel.skipped.empty() && offer_more(a)) improve(a, true, patience_);
         return a;
     }
 
@@ -189,7 +191,7 @@ public:
     }
 
     // Searches the cables on offer to the end.
-    void finish(attempt& a) { improve(a, false); }
+    void finish(attempt& a) { improve(a, false, patience_); }
 
     // A choice of cables as routes, checked. The messages start with the reasons for the pads left out.
     solution result(const attempt& a, const selection& sel, bool at_the_end) const
@@ -241,7 +243,50 @@ private:
         if (on_better_) on_better_(s);
     }
 
-    void improve(attempt& a, bool settle)
+    static void take_better(attempt& a, selection sel)
+    {
+        const auto cost = [](const selection& x) { return std::pair{x.skipped.size(), x.objective}; };
+        if (!found(a.sel) || (found(sel) && cost(sel) <= cost(a.sel))) a.sel = std::move(sel);
+    }
+
+    // After the cables on offer have changed.
+    void choose_quickly(attempt& a)
+    {
+        a.clashes = find_clashes(a.b, a.offered);
+        select_options o;
+        o.start = a.sel;
+        o.lost = a.reach.lost;
+        take_better(a, select_quickly(a.b, a.offered, a.clashes, o));
+        keep(a, a.sel);
+    }
+
+    // More cables, clear of those chosen. Returns whether there were any.
+    bool offer_more(attempt& a)
+    {
+        if (time_left() <= 0 || !add_new(a.offered, offer_cables(a.b, a.sel.cables))) return false;
+        choose_quickly(a);
+        return true;
+    }
+
+    void go_tile_by_tile(attempt& a)
+    {
+        const double until = clock_.seconds() + tiles_share * time_left();
+        const std::size_t offered = a.offered.size();
+        route_tile_by_tile(a.b, a.reach.lost, [&] { return clock_.seconds() > until; }, [&](const tiled_routing& r) {
+            if (a.sel.skipped.empty() && r.cost >= a.sel.objective) return;
+            a.offered.resize(offered);
+            a.offered.insert(a.offered.end(), r.cables.begin(), r.cables.end());
+            std::vector<int> picks(r.cables.size());
+            std::iota(picks.begin(), picks.end(), static_cast<int>(offered));
+            a.sel = complete_selection(a.b, a.offered, picks, r.pogo_use, r.cost);
+            keep(a, a.sel);
+        });
+        if (a.offered.size() > offered) choose_quickly(a);
+        for (double before = a.sel.objective; a.sel.skipped.empty() && offer_more(a) && a.sel.objective < before;) before = a.sel.objective;
+    }
+
+    // Ends after `patience` without a gain, once there is a routing that passed every check.
+    void improve(attempt& a, bool settle, double patience)
     {
         select_options o;
         o.start = a.sel;
@@ -249,10 +294,8 @@ private:
         o.time_limit = time_left();
         o.settle = settle;
         o.on_better = [&](const selection& sel) { keep(a, sel); };
-        o.stop = [&] { return time_left() <= 0; };
-        selection sel = select_cables(a.b, a.offered, o);
-        const auto cost = [](const selection& x) { return std::pair{x.skipped.size(), x.objective}; };
-        if (!found(a.sel) || (found(sel) && cost(sel) <= cost(a.sel))) a.sel = std::move(sel);
+        o.stop = [&] { return time_left() <= 0 || (verified_ && improved_.seconds() > patience); };
+        take_better(a, select_cables(a.b, a.offered, a.clashes, o));
     }
 };
 

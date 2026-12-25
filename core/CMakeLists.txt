@@ -70,6 +70,8 @@ add_library(chitos
   src/cables.cpp
   src/select.cpp
   src/greedy.cpp
+  src/joint_plan.cpp
+  src/tile_router.cpp
   src/placement.cpp
   src/reach.cpp
   src/tile_tree.cpp
@@ -129,6 +131,8 @@ if(CHITOS_BUILD_TESTS)
     tests/placement_test.cpp
     tests/reach_test.cpp
     tests/greedy_test.cpp
+    tests/joint_plan_test.cpp
+    tests/tile_router_test.cpp
     tests/tile_tree_test.cpp
     tests/designs.cpp
   )

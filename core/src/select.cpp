@@ -35,27 +35,6 @@ std::map<int, int> pogo_of_node(const board& b)
     return out;
 }
 
-// Whether a cable gets in the way of housing c: a hole or an underside piece in it, or a piece over one of its tails
-// that the cable does not end at.
-bool fouls_housing(const board& b, const cable_candidate& x, const pogo_connector& c, const params& p)
-{
-    if (c.pin_face != x.face && c.pad_face != x.face) return false;
-    for (const vec2& h : x.holes)
-        if (pogo_covers(c, x.face, h, p.hole_diameter() / 2, p)) return true;
-    for (const cable_segment& s : x.segments)
-        if (s.side == layer_side::bottom && runs_into_housing(c, x.face, s.a, s.b, p)) return true;
-    for (const int q : c.pairs)
-        for (const int v : {b.pogo_pin_nodes[q], b.pogo_pad_nodes[q]}) {
-            const node& tail = b.graph.nodes[v];
-            if (tail.face == x.face && std::any_of(x.holes.begin(), x.holes.end(), [&](const vec2& h) { return crowds_tail(h, tail.pos, p); }))
-                return true;
-            if (v == x.from || v == x.to || tail.face != x.face) continue;
-            for (const cable_segment& s : x.segments)
-                if (segment_distance(tail.pos, s.a, s.b) < p.cableDiameter / 2) return true;
-        }
-    return false;
-}
-
 // The solder points of one face and the pairs of them worth a cable.
 class face_ends {
 public:
@@ -157,19 +136,8 @@ using row = std::vector<std::pair<int, double>>;
 
 selection chosen(const board& b, const std::vector<offered_cable>& offered, const greedy_routing& r)
 {
-    selection s;
-    s.picks = r.cables;
-    for (const int i : r.cables) {
-        s.cables.push_back(offered[i].cable);
-        s.cable_net.push_back(offered[i].net);
-    }
-    std::set<int> used;
-    for (const auto& [q, n] : r.pogo_use) used.insert(b.pogos[q].connector);
-    s.connectors.assign(used.begin(), used.end());
-    s.pogo_use = r.pogo_use;
+    selection s = complete_selection(b, offered, r.cables, r.pogo_use, r.cost);
     s.skipped = r.skipped;
-    s.status = milp_status::feasible;
-    s.objective = r.cost;
     return s;
 }
 
@@ -550,6 +518,35 @@ private:
 
 }  // namespace
 
+bool fouls_housing(const board& b, const cable_candidate& x, const pogo_connector& c)
+{
+    const params& p = b.params;
+    if (c.pin_face != x.face && c.pad_face != x.face) return false;
+    for (const vec2& h : x.holes)
+        if (pogo_covers(c, x.face, h, p.hole_diameter() / 2, p)) return true;
+    for (const cable_segment& s : x.segments)
+        if (s.side == layer_side::bottom && runs_into_housing(c, x.face, s.a, s.b, p)) return true;
+    for (const int q : c.pairs)
+        for (const int v : {b.pogo_pin_nodes[q], b.pogo_pad_nodes[q]}) {
+            const node& tail = b.graph.nodes[v];
+            if (tail.face == x.face && std::any_of(x.holes.begin(), x.holes.end(), [&](const vec2& h) { return crowds_tail(h, tail.pos, p); }))
+                return true;
+            if (v == x.from || v == x.to || tail.face != x.face) continue;
+            for (const cable_segment& s : x.segments)
+                if (segment_distance(tail.pos, s.a, s.b) < p.cableDiameter / 2) return true;
+        }
+    return false;
+}
+
+std::vector<solder_point> solder_points(const board& b, int face) { return face_ends{b, pogo_of_node(b), face}.points(); }
+
+std::vector<vec2> slots_on(const board& b, const face_sides& space, const std::vector<solder_point>& points)
+{
+    std::vector<vec2> slots = hole_slots(space, points, b.params);
+    for (const vec2& s : pin_approach_slots(space, b, b.params)) slots.push_back(s);
+    return slots;
+}
+
 clash_table find_clashes(const board& b, const std::vector<offered_cable>& offered)
 {
     clash_table out;
@@ -569,7 +566,7 @@ clash_table find_clashes(const board& b, const std::vector<offered_cable>& offer
             out.cables[j].push_back(i);
         }
         for (int c = 0; c < static_cast<int>(b.connectors.size()); ++c) {
-            if (b.connector_blocker[c] >= 0 || !fouls_housing(b, ci, b.connectors[c], b.params)) continue;
+            if (b.connector_blocker[c] >= 0 || !fouls_housing(b, ci, b.connectors[c])) continue;
             out.connectors[i].push_back(c);
             out.blocked[c].push_back(i);
         }
@@ -586,8 +583,7 @@ std::vector<offered_cable> offer_cables(const board& b, const std::vector<cable_
         const face_ends ends{b, pogo_at, f.id};
         const std::vector<solder_point>& points = ends.points();
         const face_sides fs = face_free_space(b, f.id);
-        std::vector<vec2> slots = hole_slots(fs, points, p);
-        for (const vec2& s : pin_approach_slots(fs, b, p)) slots.push_back(s);
+        const std::vector<vec2> slots = slots_on(b, fs, points);
         // a second graph whose underside skips every housing, so some cables survive whichever are chosen
         std::array<cable_graph, 2> graphs{build_cable_graph(fs, slots, points, p),
                                           build_cable_graph(clear_of_housings(b, fs), slots, points, p)};
@@ -596,7 +592,7 @@ std::vector<offered_cable> offer_cables(const board& b, const std::vector<cable_
         if (!here.empty())
             for (cable_graph& g : graphs) keep_off(g, here, p);
         const auto fouls = [&](const cable_candidate& c, int connector) {
-            return connector >= 0 && fouls_housing(b, c, b.connectors[connector], p);
+            return connector >= 0 && fouls_housing(b, c, b.connectors[connector]);
         };
         const auto clears_all = [&](const cable_candidate& c) {
             for (int k = 0; k < static_cast<int>(b.connectors.size()); ++k)
@@ -622,18 +618,39 @@ std::vector<offered_cable> offer_cables(const board& b, const std::vector<cable_
     return out;
 }
 
+selection complete_selection(const board& b, const std::vector<offered_cable>& offered, const std::vector<int>& picks,
+                             const std::vector<std::pair<int, int>>& pogo_use, double cost)
+{
+    selection s;
+    s.picks = picks;
+    for (const int i : picks) {
+        s.cables.push_back(offered[i].cable);
+        s.cable_net.push_back(offered[i].net);
+    }
+    std::set<int> used;
+    for (const auto& [q, n] : pogo_use) used.insert(b.pogos[q].connector);
+    s.connectors.assign(used.begin(), used.end());
+    s.pogo_use = pogo_use;
+    s.status = milp_status::feasible;
+    s.objective = cost;
+    return s;
+}
+
 bool found(const selection& s) { return s.status == milp_status::optimal || s.status == milp_status::feasible; }
 
-selection select_cables(const board& b, const std::vector<offered_cable>& offered, const select_options& o)
+selection select_quickly(const board& b, const std::vector<offered_cable>& offered, const clash_table& clashes, const select_options& o)
+{
+    return chosen(b, offered, route_greedily(b, offered, clashes, o.lost, first_runs, {o.start.picks, o.start.pogo_use, {}, 0}));
+}
+
+selection select_cables(const board& b, const std::vector<offered_cable>& offered, const clash_table& clashes, const select_options& o)
 {
     const stopwatch clock;
-    const clash_table clashes = find_clashes(b, offered);
-    greedy_routing quick{o.start.picks, o.start.pogo_use, {}, 0};
+    greedy_routing quick{o.start.picks, o.start.pogo_use, o.start.skipped, o.start.objective};
     const auto route_quickly = [&](int runs) {
         quick = route_greedily(b, offered, clashes, o.lost, runs, quick);
         if (o.on_better) o.on_better(chosen(b, offered, quick));
     };
-    route_quickly(first_runs);
     const selection_model model{b, offered, clashes, o};
     milp_options mo;
     mo.time_limit = o.time_limit - clock.seconds();

@@ -1,6 +1,7 @@
 #ifndef CHITOS_CABLES_HPP
 #define CHITOS_CABLES_HPP
 
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -113,6 +114,17 @@ void keep_off(cable_graph& g, const std::vector<cable_candidate>& cables, const 
 // from), at most params::maxCableHoles holes: the cheapest at wLen per mm plus wHole per hole, then others that
 // keep off the lines and holes of those before.
 std::vector<cable_candidate> cable_candidates(const cable_graph& g, int face, int a, int b, const params& p);
+
+// The same without the arcs that are closed, given costs_to(g, b, p).
+using arc_test = std::function<bool(int node, int arc)>;  // an index into cable_graph::out, and one into that
+std::vector<cable_candidate> cable_candidates(const cable_graph& g, int face, int a, int b, const params& p, const arc_test& closed,
+                                              const std::vector<double>& to_goal);
+
+// The cheapest way from every node to solder point b.
+std::vector<double> costs_to(const cable_graph& g, int b, const params& p);
+
+// One arc as a cable of its own, from and to -1 where it does not end at a solder point.
+cable_candidate cable_piece(const cable_graph& g, int node, int arc);
 
 }  // namespace chitos
 

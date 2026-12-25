@@ -179,27 +179,6 @@ bool touches_itself(const cable_candidate& c, const params& p)
 using queue_item = std::pair<double, int>;
 using cheapest_first = std::priority_queue<queue_item, std::vector<queue_item>, std::greater<>>;
 
-// Cheapest way from every node to t.
-std::vector<double> costs_to(const cable_graph& g, int t, const params& p)
-{
-    std::vector<double> cost(g.pos.size(), std::numeric_limits<double>::infinity());
-    cheapest_first q;
-    cost[t] = 0;
-    q.push({0, t});
-    while (!q.empty()) {
-        const auto [c, v] = q.top();
-        q.pop();
-        if (c > cost[v]) continue;
-        for (const auto& [u, i] : g.in[v]) {
-            const double through = c + arc_cost(g.out[u][i], g.is_hole[v] != 0, p);
-            if (through >= cost[u]) continue;
-            cost[u] = through;
-            q.push({through, u});
-        }
-    }
-    return cost;
-}
-
 // What the arcs and holes that earlier cables took cost on top, so that the next cable differs.
 struct wear {
     std::vector<std::vector<std::pair<int, double>>> arcs;  // per node, by index in its out
@@ -208,7 +187,7 @@ struct wear {
 
 // The cheapest path with wear. to_goal holds costs_to(t), so the search hardly leaves the path it is after.
 path_result shortest(const cable_graph& g, int s, int t, const wear& worn, const std::vector<double>& to_goal,
-                     const params& p)
+                     const params& p, const arc_test& closed)
 {
     const std::size_t n = g.pos.size();
     std::vector<double> dist(n, std::numeric_limits<double>::infinity());
@@ -228,7 +207,7 @@ path_result shortest(const cable_graph& g, int s, int t, const wear& worn, const
             if (done[a.to] || !std::isfinite(to_goal[a.to])) continue;
             double nd = dist[v] + arc_cost(a, g.is_hole[a.to] != 0, p) + worn.holes[a.to];
             for (const auto& [arc, extra] : worn.arcs[v]) nd += arc == i ? extra : 0;
-            if (nd < dist[a.to]) {
+            if (nd < dist[a.to] && !(closed && closed(v, i))) {
                 dist[a.to] = nd;
                 via[a.to] = {v, i};
                 q.push({nd + to_goal[a.to], a.to});
@@ -577,14 +556,54 @@ void keep_off(cable_graph& g, const std::vector<cable_candidate>& cables, const 
         }
 }
 
+std::vector<double> costs_to(const cable_graph& g, int b, const params& p)
+{
+    const int t = g.end_of[b];
+    std::vector<double> cost(g.pos.size(), std::numeric_limits<double>::infinity());
+    cheapest_first q;
+    cost[t] = 0;
+    q.push({0, t});
+    while (!q.empty()) {
+        const auto [c, v] = q.top();
+        q.pop();
+        if (c > cost[v]) continue;
+        for (const auto& [u, i] : g.in[v]) {
+            const double through = c + arc_cost(g.out[u][i], g.is_hole[v] != 0, p);
+            if (through >= cost[u]) continue;
+            cost[u] = through;
+            q.push({through, u});
+        }
+    }
+    return cost;
+}
+
+cable_candidate cable_piece(const cable_graph& g, int node, int arc)
+{
+    const auto solder_node = [&](const std::vector<int>& at, int v) {
+        const auto it = std::find(at.begin(), at.end(), v);
+        return it == at.end() ? -1 : g.solder_node[it - at.begin()];
+    };
+    const cable_graph::arc& a = g.out[node][arc];
+    cable_candidate c;
+    c.from = solder_node(g.start_of, node);
+    c.to = solder_node(g.end_of, a.to);
+    if (!goes_through(g, node, a)) lay(c, g, node, a);
+    return c;
+}
+
 std::vector<cable_candidate> cable_candidates(const cable_graph& g, int face, int a, int b, const params& p)
 {
+    return cable_candidates(g, face, a, b, p, {}, costs_to(g, b, p));
+}
+
+std::vector<cable_candidate> cable_candidates(const cable_graph& g, int face, int a, int b, const params& p, const arc_test& closed,
+                                              const std::vector<double>& to_goal)
+{
     std::vector<cable_candidate> out;
-    const std::vector<double> to_goal = costs_to(g, g.end_of[b], p);
     wear worn{std::vector<std::vector<std::pair<int, double>>>(g.out.size()), std::vector<double>(g.out.size(), 0.0)};
     const int want = std::max(1, p.cableCandidates);
     for (int turn = 0; turn < search_turns * want && static_cast<int>(out.size()) < want; ++turn) {
-        const path_result r = shortest(g, g.start_of[a], g.end_of[b], worn, to_goal, p);
+        const path_result r = shortest(g, g.start_of[a], g.end_of[b], worn, to_goal, p, closed);
         if (r.nodes.empty()) break;
         cable_candidate c;
         c.face = face;

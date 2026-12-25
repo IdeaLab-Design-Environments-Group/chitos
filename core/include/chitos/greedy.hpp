@@ -9,17 +9,6 @@
 // A routing within moments, built pin by pin: something to show at once, and a start for the full search.
 namespace chitos {
 
-// What an offered cable cannot be chosen with.
-struct clash_table {
-    std::vector<std::vector<int>> cables;      // per cable, other cables
-    std::vector<std::vector<int>> connectors;  // per cable
-    std::vector<std::vector<int>> blocked;     // per connector, cables
-    std::vector<std::vector<int>> rivals;      // per connector, other connectors
-};
-
-// Two cables that touch on one side or have holes too close, and a cable that crosses a housing.
-clash_table find_clashes(const board& b, const std::vector<offered_cable>& offered);
-
 struct greedy_routing {
     std::vector<int> cables;                    // into the offered ones
     std::vector<std::pair<int, int>> pogo_use;  // (pogo pair, net)

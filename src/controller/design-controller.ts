@@ -61,11 +61,8 @@ export class DesignController {
     }
   }
 
-  async openExample({ title, file, longestEdge }: ExampleMesh): Promise<void> {
-    await this.open(async () => {
-      const design = newDesign(title, await importMesh(file, await this.deps.fetchFile(`examples/${file}`)));
-      return longestEdge === undefined ? design : setLongestEdge(design, longestEdge);
-    }, { filled: true });
+  async openExample({ title, file }: ExampleMesh): Promise<void> {
+    await this.open(async () => newDesign(title, await importMesh(file, await this.deps.fetchFile(`examples/${file}`))), { filled: true });
   }
 
   async openFile(file: File): Promise<void> {

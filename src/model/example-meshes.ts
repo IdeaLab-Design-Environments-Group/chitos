@@ -3,8 +3,6 @@ export interface ExampleMesh {
   slug: string;
   title: string;
   file: string;
-  /** mm, where the usual size leaves no room to wire it */
-  longestEdge?: number;
 }
 
 export const EXAMPLE_MESHES: readonly ExampleMesh[] = [
@@ -12,7 +10,7 @@ export const EXAMPLE_MESHES: readonly ExampleMesh[] = [
   { slug: "cube", title: "Cube", file: "sample-cube.stl" },
   { slug: "octahedron", title: "Octahedron", file: "sample-octahedron.stl" },
   { slug: "square-pyramid", title: "Square pyramid", file: "pyramid.stl" },
-  { slug: "hexagonal-pyramid", title: "Hexagonal pyramid", file: "sample-hex-pyramid.stl", longestEdge: 90 },
+  { slug: "hexagonal-pyramid", title: "Hexagonal pyramid", file: "sample-hex-pyramid.stl" },
   { slug: "house", title: "House", file: "house.stl" },
   { slug: "church", title: "Church", file: "church.stl" },
   { slug: "church-tower", title: "Church tower", file: "church-tower.stl" },

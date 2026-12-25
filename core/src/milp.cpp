@@ -127,6 +127,8 @@ milp_result run(const milp_model& m, const search& s)
     if (s.presolve) h.setOptionValue("presolve", "choose");
     // runs for minutes on crowded tiles and never looks at the clock
     h.setOptionValue("presolve_rule_off", HighsInt{1} << kPresolveRuleEnumeration);
+    // nor does this
+    h.setOptionValue("mip_find_analytic_centre", false);
     milp_result out;
     if (!load(h, m)) return out;
     if (!s.start.empty()) {

@@ -129,6 +129,12 @@ describe("DesignController", () => {
       expect(design()).toMatchObject({ name: "my tetra", parts: [], longestEdge: 70, maxTiles: 12 });
     });
 
+    it("opens an example at its own size", async () => {
+      const { controller, design } = harness();
+      await controller.openExample({ ...EXAMPLE_MESHES[1]!, longestEdge: 90 });
+      expect(design().longestEdge).toBe(90);
+    });
+
     it("opens a saved design with its parts", async () => {
       const { controller, saved, design } = harness();
       await controller.start();

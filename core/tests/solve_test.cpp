@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <future>
 #include <map>
 #include <set>
 #include <string>
@@ -43,7 +44,8 @@ TEST_P(SolvedDesign, Verifies)
         EXPECT_GE(n.terminals, 2) << n.net;
     }
     ASSERT_TRUE(s.stats.gap.has_value());
-    EXPECT_LE(*s.stats.gap, s.b.params.milpGap + 1e-9);
+    // without a proof only where patience ended the search
+    EXPECT_TRUE(*s.stats.gap <= s.b.params.milpGap + 1e-9 || s.stats.seconds > s.b.params.searchPatience) << *s.stats.gap;
 }
 
 // The verifier's own checks, one by one, so that a failure names the rule.
@@ -241,6 +243,22 @@ TEST(Solve, StopsWhenNothingCheaperTurnsUp)
     EXPECT_TRUE(s.check.ok);
     EXPECT_TRUE(!s.stats.gap || *s.stats.gap > s.b.params.milpGap);  // cut short
     EXPECT_LT(s.stats.seconds, solved("cube").stats.seconds);
+}
+
+TEST(Solve, StopsTooWhenAPadIsOutOfReach)
+{
+    json j = design_json("three_net");
+    for (json& pt : j["parts"]) {
+        if (pt["id"] == "R1") pt.update({{"pos", {71.3, 36.4}}, {"rot", 180}});
+        if (pt["id"] == "D1") pt.update({{"pos", {59.3, 29.3}}, {"rot", 270}});
+        if (pt["id"] == "D2") pt.update({{"pos", {-2.2, 30.5}}, {"rot", 45}});
+        if (pt["id"] == "D3") pt.update({{"pos", {28.3, 55.5}}, {"rot", 225}});
+    }
+    auto patient = std::async(std::launch::async, [b = built(j)] { return chitos::solve(b); });
+    j["params"]["searchPatience"] = 1;
+    const auto s = chitos::solve(built(j));
+    EXPECT_EQ(s.stats.pads_left, 1u);
+    EXPECT_LT(s.stats.seconds, 0.7 * patient.get().stats.seconds);
 }
 
 TEST(Solve, NoTimeStillGivesARouting)

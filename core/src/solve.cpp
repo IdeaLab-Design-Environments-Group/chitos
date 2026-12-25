@@ -96,6 +96,8 @@ struct attempt {
     clash_table clashes;
     reach_report reach;
     selection sel;
+    bool wired{};      // every pad in reach is, by now
+    stopwatch gained;  // since the last better choice
 
     bool complete() const { return found(sel) && reach.lost.empty() && sel.skipped.empty(); }
     std::pair<std::size_t, double> cost() const { return {reach.lost.size() + sel.skipped.size(), sel.objective}; }
@@ -169,7 +171,7 @@ public:
     // Offers more cables, clear of those chosen, as long as pins are left out.
     attempt route(board b)
     {
-        attempt a{std::move(b), {}, {}, {}, {}};
+        attempt a{std::move(b), {}, {}, {}, {}, false, {}};
         a.offered = offer_cables(a.b);
         a.reach = check_reach(a.b, a.offered);
         choose_quickly(a);
@@ -232,8 +234,10 @@ private:
     bool verified_{};                                     // whether it is complete and passed every check
     stopwatch improved_;                                  // since it was found
 
-    void keep(const attempt& a, const selection& sel)
+    void keep(attempt& a, const selection& sel)
     {
+        a.wired = sel.skipped.empty();
+        a.gained = {};
         const std::pair<std::size_t, double> cost{a.reach.lost.size() + sel.skipped.size(), sel.objective};
         if (best_ && cost >= *best_) return;
         best_ = cost;
@@ -285,7 +289,7 @@ private:
         for (double before = a.sel.objective; a.sel.skipped.empty() && offer_more(a) && a.sel.objective < before;) before = a.sel.objective;
     }
 
-    // Ends after `patience` without a gain, once there is a routing that passed every check.
+    // Ends after `patience` without a gain, once every pad in reach is wired.
     void improve(attempt& a, bool settle, double patience)
     {
         select_options o;
@@ -294,7 +298,7 @@ private:
         o.time_limit = time_left();
         o.settle = settle;
         o.on_better = [&](const selection& sel) { keep(a, sel); };
-        o.stop = [&] { return time_left() <= 0 || (verified_ && improved_.seconds() > patience); };
+        o.stop = [&] { return time_left() <= 0 || (a.wired && a.gained.seconds() > patience); };
         take_better(a, select_cables(a.b, a.offered, a.clashes, o));
     }
 };

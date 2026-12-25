@@ -462,6 +462,21 @@ pogo_set pogo_candidates(const net& net, const params& p)
             placed_rows.push_back(std::move(rows[k]));
         }
     };
+    // From the middle towards an end, as far as it takes to be out of the way of these.
+    const auto place_beside = [&](int s, const closing_side& way, double end, const std::vector<pogo_connector>& others) {
+        const int pins = s < static_cast<int>(p.pogoPins.size()) ? p.pogoPins[s] : p.pogoPins.back();
+        for (int step = 1; step * shift_step <= way.o.length; ++step)
+            for (const auto& range : way.spans) {
+                auto rows = make_group(net, 1, pins, way.o, range, end * step * shift_step, p);
+                if (!rows) continue;
+                const pogo_connector c = shape_of(net, s, rows->front(), way.o, p);
+                if (!on_its_tiles(net, c, p)) continue;
+                if (std::any_of(others.begin(), others.end(), [&](const pogo_connector& d) { return pogo_clash(c, d, p); })) continue;
+                placed.push_back(c);
+                placed_rows.push_back(std::move(rows->front()));
+                return;
+            }
+    };
     const int count = static_cast<int>(joints.size());
     // one housing on every joint before any joint takes a second
     for (int round = 0; round < p.pogoCandidatesPerJoint; ++round) {
@@ -475,6 +490,21 @@ pogo_set pogo_candidates(const net& net, const params& p)
     for (int s = 0; s < count; ++s)
         for (const std::size_t way : {0, 1})
             if (at_joint(s).empty()) place(s, way, {});
+    // and one where all rule out some at other joints gets more beside those
+    const std::vector<pogo_connector> first = placed;
+    for (int s = 0; s < count; ++s) {
+        const std::vector<pogo_connector> mine = at_joint(s);
+        std::vector<pogo_connector> others;
+        std::copy_if(first.begin(), first.end(), std::back_inserter(others), [&](const pogo_connector& d) {
+            return d.seam != s && std::any_of(mine.begin(), mine.end(), [&](const pogo_connector& c) { return pogo_clash(c, d, p); });
+        });
+        const bool in_need = std::all_of(mine.begin(), mine.end(), [&](const pogo_connector& c) {
+            return std::any_of(others.begin(), others.end(), [&](const pogo_connector& d) { return pogo_clash(c, d, p); });
+        });
+        if (!in_need) continue;
+        for (const closing_side& way : ways[s])
+            for (const double end : {1.0, -1.0}) place_beside(s, way, end, others);
+    }
     std::vector<std::size_t> order(placed.size());
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return placed[a].seam < placed[b].seam; });

@@ -2,13 +2,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <string>
+#include <vector>
 
 #include <Eigen/Geometry>
 #include <nlohmann/json.hpp>
 
 #include "chitos/mesh.hpp"
 #include "chitos/pogo.hpp"
+#include "designs.hpp"
 #include "mesh_fixtures.hpp"
 
 namespace {
@@ -232,7 +235,7 @@ TEST(PogoOverlap, CrossingHousingsOverlapEvenWithNoCornerInside)
     EXPECT_FALSE(chitos::pogo_overlap(a, box_at(2, {0, 0}, {0, 1}), p));        // other face
 }
 
-TEST(PogoOverlap, HousingsOfOneJointShareNoTileArea)
+TEST(PogoOverlap, HousingsThatShareTileAreaRuleEachOtherOut)
 {
     for (const int pins : {2, 5}) {
         chitos::params p;
@@ -241,7 +244,7 @@ TEST(PogoOverlap, HousingsOfOneJointShareNoTileArea)
         const auto set = chitos::pogo_candidates(chitos::make_tet_net(p.L), p);
         for (std::size_t i = 0; i < set.connectors.size(); ++i)
             for (std::size_t j = i + 1; j < set.connectors.size(); ++j)
-                EXPECT_FALSE(set.connectors[i].seam == set.connectors[j].seam && chitos::pogo_overlap(set.connectors[i], set.connectors[j], p))
+                EXPECT_TRUE(!chitos::pogo_overlap(set.connectors[i], set.connectors[j], p) || chitos::pogo_clash(set.connectors[i], set.connectors[j], p))
                     << pins << " pins, connectors " << i << " and " << j;
     }
 }
@@ -340,6 +343,24 @@ TEST(PogoPlacement, JointsCrowdedOutByOthersGetACandidate)
                 EXPECT_EQ(connectors_on(set, s) > 0, chitos::max_pins(net, joints[s], p) >= pins)
                     << edge << " mm, " << pins << " pins, joint " << s;
         }
+}
+
+// On the pyramid's narrow side tiles the housing in the middle of a side joint is in the way of those at the base.
+TEST(PogoPlacement, HousingsInTheWayOfOthersGetOneBeside)
+{
+    const auto b = chitos::testing::design_board("hexagonal_pyramid");
+    std::map<int, std::vector<chitos::pogo_connector>> at;
+    for (const auto& c : b.connectors) at[c.seam].push_back(c);
+    const auto fits_with = [&](int joint, int other) {
+        return std::any_of(at[joint].begin(), at[joint].end(), [&](const auto& c) {
+            return std::any_of(at[other].begin(), at[other].end(), [&](const auto& d) { return !chitos::pogo_clash(c, d, b.params); });
+        });
+    };
+    int pairs = 0;
+    for (const auto& [joint, _] : at)
+        for (const auto& [other, __] : at)
+            if (joint < other && ++pairs) EXPECT_TRUE(fits_with(joint, other)) << "joints " << joint << " and " << other;
+    EXPECT_EQ(pairs, 66);
 }
 
 TEST(PogoPlacement, CandidateCountFollowsParam)

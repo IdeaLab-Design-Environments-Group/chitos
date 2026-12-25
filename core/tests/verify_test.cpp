@@ -81,6 +81,19 @@ TEST(Verify, RemovedEdgeIsAnOpen)
     EXPECT_FALSE(v.messages.empty());
 }
 
+TEST(Verify, CountsFromTheLargestGroupOfPads)
+{
+    fx::star_ids id{};
+    const auto pr = fx::star(id);
+    const auto v = chitos::verify(pr.g, pr.terminals, all_edges_per_net(pr, {{1, 2}}), close_tol);
+    EXPECT_FALSE(v.ok);
+    ASSERT_EQ(v.nets.size(), 1u);
+    EXPECT_FALSE(v.nets[0].connected);
+    EXPECT_EQ(v.nets[0].reached, 2);
+    const auto unreached = std::count_if(v.messages.begin(), v.messages.end(), [](const std::string& m) { return m.ends_with(" not reached"); });
+    EXPECT_EQ(unreached, 1);
+}
+
 TEST(Verify, FarPogoDoesNotConduct)
 {
     const auto pr = fx::pogo_pair(5.0);

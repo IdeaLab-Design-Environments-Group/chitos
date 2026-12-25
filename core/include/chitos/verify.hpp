@@ -13,7 +13,7 @@ namespace chitos {
 struct net_check {
     std::string net;
     int terminals{};
-    int reached{};  // terminals in the same component as the net's first terminal
+    int reached{};  // terminals in the largest group that is joined
     bool connected{};
 };
 

@@ -2,6 +2,7 @@
 
 #include "chitos/overlap.hpp"
 
+#include <algorithm>
 #include <map>
 #include <numeric>
 #include <set>
@@ -222,12 +223,15 @@ verification verify(const routing_graph& g, const std::vector<terminal_set>& ter
         net_check check;
         check.net = t.net;
         check.terminals = static_cast<int>(t.nodes.size());
-        const int root = !t.nodes.empty() && valid_node(g, t.nodes.front()) ? sets.find(t.nodes.front()) : -1;
+        std::map<int, int> joined;  // terminals per component
+        for (const int v : t.nodes)
+            if (valid_node(g, v)) check.reached = std::max(check.reached, ++joined[sets.find(v)]);
+        const auto largest = std::find_if(t.nodes.begin(), t.nodes.end(), [&](int v) { return valid_node(g, v) && joined.at(sets.find(v)) == check.reached; });
+        const int root = largest == t.nodes.end() ? -1 : sets.find(*largest);
         for (const int v : t.nodes) {
             if (!valid_node(g, v)) continue;
             const int rv = sets.find(v);
-            if (rv == root) ++check.reached;
-            else out.messages.push_back(t.net + ": " + name_of(g, v) + " not reached");
+            if (rv != root) out.messages.push_back(t.net + ": " + name_of(g, v) + " not reached");
             auto& nets = nets_at_root[rv];
             if (nets.empty() || nets.back() != i) nets.push_back(i);
             example_node.try_emplace(rv, v);

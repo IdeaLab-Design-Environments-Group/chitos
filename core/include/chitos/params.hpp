@@ -24,6 +24,7 @@ struct params {
     int cableCandidates{6};   // candidate cables per solder pair, per graph
     int maxCableHoles{6};
     double milpTimeLimit{300.0};  // s, per solve
+    double searchPatience{20.0};  // s without a cheaper routing until the search ends, once one is verified
     double milpGap{0.01};        // relative optimality gap accepted
 
     // magnetic pogo connectors: EDAC MPM (male) / MPF (female) VB0 series, from the part drawings

@@ -50,6 +50,7 @@ struct select_options {
     bool settle{};              // stop early at a routing that leaves pins out, for a new try with more cables
     selection start;            // a routing of the same cables to work from, or an empty one
     std::function<void(const selection&)> on_better;
+    std::function<bool()> stop;  // asked all along; true ends the search with the best so far
 };
 
 // Binaries for cables, housings and pin contacts, a single-commodity flow per net from its first pin through

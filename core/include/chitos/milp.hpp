@@ -41,6 +41,7 @@ struct milp_options {
     std::function<bool(const milp_result&)> good_enough;  // whether to stop before the full search
     // Values that some solution has, asked for if the quick searches find none.
     std::function<std::vector<std::pair<int, double>>()> start;
+    std::function<bool()> stop;  // asked all along; true ends the search with the best so far
     std::vector<std::vector<int>> parts;  // integer variables worth improving together, others at rest, from there
 };
 

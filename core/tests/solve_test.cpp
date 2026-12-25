@@ -221,6 +221,17 @@ TEST(Solve, PinsThatFitAreToldFromPinsThatAreSet)
     EXPECT_NE(m.find(": set to 2 at seam 1; no more than 2 fit at "), std::string::npos) << m;
 }
 
+TEST(Solve, StopsWhenNothingCheaperTurnsUp)
+{
+    json j = design_json("cube");
+    j["params"]["searchPatience"] = 0;
+    const auto s = chitos::solve(built(j));
+    EXPECT_TRUE(s.check.ok);
+    ASSERT_TRUE(s.stats.gap.has_value());
+    EXPECT_GT(*s.stats.gap, s.b.params.milpGap);  // cut short
+    EXPECT_LT(s.stats.seconds, solved("cube").stats.seconds);
+}
+
 TEST(Solve, NoTimeStillGivesARouting)
 {
     json j = design_json("cube");

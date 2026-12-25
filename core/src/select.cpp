@@ -643,6 +643,7 @@ selection select_cables(const board& b, const std::vector<offered_cable>& offere
         route_quickly(more_runs);
         return model.values_of(quick);
     };
+    mo.stop = o.stop;
     if (o.settle) mo.good_enough = [&](const milp_result& r) { return !model.read(r).skipped.empty(); };
     if (o.on_better) mo.on_better = [&](const milp_result& r) { o.on_better(model.read(r)); };
     const selection searched = model.read(solve_milp(model.model(), mo));

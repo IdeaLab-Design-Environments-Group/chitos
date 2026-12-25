@@ -22,6 +22,7 @@ void each_field(Json& j, Params& p, Visit visit)
     visit(j, "cableCandidates", p.cableCandidates);
     visit(j, "maxCableHoles", p.maxCableHoles);
     visit(j, "milpTimeLimit", p.milpTimeLimit);
+    visit(j, "searchPatience", p.searchPatience);
     visit(j, "milpGap", p.milpGap);
     visit(j, "pogoPins", p.pogoPins);
     visit(j, "pogoPitch", p.pogoPitch);

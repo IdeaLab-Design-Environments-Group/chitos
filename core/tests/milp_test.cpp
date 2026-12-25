@@ -123,6 +123,21 @@ TEST(Milp, PartsImproveTheStart)
     EXPECT_NEAR(seen.back(), 1002, 1e-6);
 }
 
+TEST(Milp, StopKeepsTheBestSoFar)
+{
+    const odd_sum p;
+    bool started = false;
+    chitos::milp_options o;
+    o.start = [&] {
+        started = true;
+        return std::vector<std::pair<int, double>>{{p.x, 0}, {p.y, 2}, {p.s, 1}};
+    };
+    o.stop = [&] { return started; };
+    const auto r = chitos::solve_milp(p.m, o);
+    ASSERT_EQ(r.status, milp_status::feasible);
+    EXPECT_NEAR(r.objective, 1004, 1e-6);
+}
+
 TEST(CliqueCover, CoversEveryEdgeWithCliques)
 {
     // a 4-clique {0,1,2,3}, a triangle {3,4,5} and a lone edge 6-7

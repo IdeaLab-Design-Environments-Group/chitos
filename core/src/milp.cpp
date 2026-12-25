@@ -50,6 +50,7 @@ milp_status status_of(const Highs& h)
     case HighsModelStatus::kModelEmpty: return milp_status::optimal;
     case HighsModelStatus::kInfeasible: return milp_status::infeasible;
     case HighsModelStatus::kTimeLimit:
+    case HighsModelStatus::kInterrupt:
         return h.getInfo().primal_solution_status == kSolutionStatusFeasible ? milp_status::feasible
                                                                              : milp_status::error;
     default: return milp_status::error;
@@ -113,6 +114,7 @@ struct search {
     bool presolve{};
     std::vector<double> start;  // a solution, or empty
     std::function<void(const milp_result&)> on_better;
+    std::function<bool()> stop;
 };
 
 milp_result run(const milp_model& m, const search& s)
@@ -132,12 +134,12 @@ milp_result run(const milp_model& m, const search& s)
         start.col_value = s.start;
         h.setSolution(start);
     }
-    if (s.on_better) {
-        h.setCallback([&](int, const std::string&, const HighsCallbackOutput* data, HighsCallbackInput*, void*) {
-            s.on_better({milp_status::feasible, data->mip_solution, data->objective_function_value, data->mip_gap});
-        });
-        h.startCallback(kCallbackMipImprovingSolution);
-    }
+    h.setCallback([&](int kind, const std::string&, const HighsCallbackOutput* data, HighsCallbackInput* reply, void*) {
+        if (kind == kCallbackMipInterrupt) reply->user_interrupt = s.stop();
+        else s.on_better({milp_status::feasible, data->mip_solution, data->objective_function_value, data->mip_gap});
+    });
+    if (s.on_better) h.startCallback(kCallbackMipImprovingSolution);
+    if (s.stop) h.startCallback(kCallbackMipInterrupt);
     if (h.run() == HighsStatus::kError) return out;
     out.status = status_of(h);
     if (h.getInfo().primal_solution_status == kSolutionStatusFeasible || h.getModelStatus() == HighsModelStatus::kModelEmpty) {
@@ -161,7 +163,7 @@ public:
     milp_result improve(milp_result best, double time_limit)
     {
         std::vector<char> worth(o_.parts.size(), 1);
-        for (std::size_t i = 0, resting = 0; resting < worth.size() && clock_.seconds() < time_limit; i = (i + 1) % worth.size()) {
+        for (std::size_t i = 0, resting = 0; resting < worth.size() && clock_.seconds() < time_limit && !(o_.stop && o_.stop()); i = (i + 1) % worth.size()) {
             ++resting;
             if (!worth[i]) continue;
             worth[i] = 0;
@@ -214,6 +216,7 @@ private:
         s.nodes = small_search;
         s.presolve = true;
         s.start = best.values;
+        s.stop = o_.stop;
         return run(held, s);
     }
 };
@@ -276,10 +279,13 @@ milp_result solve_milp(const milp_model& m, const milp_options& o)
     const stopwatch clock;
     const relaxation lp = relax(m, o.time_limit);
     if (lp.status == milp_status::infeasible) return {milp_status::infeasible, {}, 0, 0};
+    const auto stopped = [&] { return o.stop && o.stop(); };
     milp_result best;
     if (lp.status == milp_status::optimal)
         for (const double share : dear_shares) {
+            if (stopped()) break;
             search small;
+            small.stop = o.stop;
             small.time_limit = std::min(small_search_time, (o.time_limit - clock.seconds()) / 4);
             small.rel_gap = o.rel_gap;
             small.nodes = small_search;
@@ -292,7 +298,7 @@ milp_result solve_milp(const milp_model& m, const milp_options& o)
         }
     const auto done = [&] {
         if (!best.values.empty() && best.gap <= o.rel_gap) best.status = milp_status::optimal;
-        return best.status == milp_status::optimal || (!best.values.empty() && o.good_enough && o.good_enough(best));
+        return best.status == milp_status::optimal || (!best.values.empty() && ((o.good_enough && o.good_enough(best)) || stopped()));
     };
     if (best.values.empty() && o.start) {
         best = complete(m, o.start(), o.time_limit - clock.seconds());
@@ -304,6 +310,7 @@ milp_result solve_milp(const milp_model& m, const milp_options& o)
     full.time_limit = o.time_limit - clock.seconds();
     full.rel_gap = o.rel_gap;
     full.start = best.values;
+    full.stop = o.stop;
     if (o.on_better)
         full.on_better = [&](const milp_result& r) {
             if (best.values.empty() || r.objective < best.objective) o.on_better(r);

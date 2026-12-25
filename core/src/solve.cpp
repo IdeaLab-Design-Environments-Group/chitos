@@ -158,7 +158,7 @@ full_pads find_full_pads(const attempt& a, const selection& sel)
 class router {
 public:
     router(const board& design, std::function<void(const solution&)> on_better)
-        : time_limit_{design.params.milpTimeLimit}, too_few_pins_{too_few_pins(design)}, on_better_{std::move(on_better)}
+        : time_limit_{design.params.milpTimeLimit}, patience_{design.params.searchPatience}, too_few_pins_{too_few_pins(design)}, on_better_{std::move(on_better)}
     {
     }
 
@@ -182,7 +182,11 @@ public:
         return a;
     }
 
-    double time_left() const { return time_limit_ - clock_.seconds(); }
+    double time_left() const
+    {
+        const double limit = time_limit_ - clock_.seconds();
+        return verified_ ? std::min(limit, patience_ - improved_.seconds()) : limit;
+    }
 
     // Searches the cables on offer to the end.
     void finish(attempt& a) { improve(a, false); }
@@ -219,16 +223,22 @@ public:
 private:
     stopwatch clock_;
     double time_limit_{};
+    double patience_{};
     std::string too_few_pins_;  // for the pins the design asks for, not those of a smaller try
     std::function<void(const solution&)> on_better_;
-    std::optional<std::pair<std::size_t, double>> shown_;  // cost of the best routing handed out
+    std::optional<std::pair<std::size_t, double>> best_;  // cost of the best routing so far
+    bool verified_{};                                     // whether it is complete and passed every check
+    stopwatch improved_;                                  // since it was found
 
-    void show(const attempt& a, const selection& sel)
+    void keep(const attempt& a, const selection& sel)
     {
         const std::pair<std::size_t, double> cost{a.reach.lost.size() + sel.skipped.size(), sel.objective};
-        if (shown_ && cost >= *shown_) return;
-        shown_ = cost;
-        on_better_(result(a, sel, false));
+        if (best_ && cost >= *best_) return;
+        best_ = cost;
+        improved_ = {};
+        const solution s = result(a, sel, false);
+        verified_ = s.check.ok;
+        if (on_better_) on_better_(s);
     }
 
     void improve(attempt& a, bool settle)
@@ -238,7 +248,8 @@ private:
         o.lost = a.reach.lost;
         o.time_limit = time_left();
         o.settle = settle;
-        if (on_better_) o.on_better = [&](const selection& sel) { show(a, sel); };
+        o.on_better = [&](const selection& sel) { keep(a, sel); };
+        o.stop = [&] { return time_left() <= 0; };
         selection sel = select_cables(a.b, a.offered, o);
         const auto cost = [](const selection& x) { return std::pair{x.skipped.size(), x.objective}; };
         if (!found(a.sel) || (found(sel) && cost(sel) <= cost(a.sel))) a.sel = std::move(sel);

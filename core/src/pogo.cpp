@@ -367,8 +367,7 @@ std::vector<pogo_connector> place_joint(const net& net, const closing_side& way,
     const orientation& o = way.o;
     const auto clear = [&](const pogo_connector& c) {
         return on_its_tiles(net, c, p) && std::none_of(placed.begin(), placed.end(), [&](const pogo_connector& other) {
-            return housings_overlap(c, other, p, p.pogoConnectorGap / 2) ||
-                   tails_crowd(c, other, p) || tails_crowd(other, c, p);
+            return pogo_clash(c, other, p);
         });
     };
     for (int count = max_count; count > 0; --count)
@@ -448,11 +447,16 @@ pogo_set pogo_candidates(const net& net, const params& p)
     for (const joint& j : joints) ways.push_back(closing_sides(net, j, p));
     std::vector<pogo_connector> placed;
     std::vector<std::vector<pogo_pair>> placed_rows;
-    const auto place = [&](int s, std::size_t way) {
+    const auto at_joint = [&](int s) {
+        std::vector<pogo_connector> out;
+        std::copy_if(placed.begin(), placed.end(), std::back_inserter(out), [&](const pogo_connector& c) { return c.seam == s; });
+        return out;
+    };
+    const auto place = [&](int s, std::size_t way, const std::vector<pogo_connector>& clear_of) {
         if (way >= ways[s].size()) return;
         std::vector<std::vector<pogo_pair>> rows;
         const int pins = s < static_cast<int>(p.pogoPins.size()) ? p.pogoPins[s] : p.pogoPins.back();
-        const std::vector<pogo_connector> shapes = place_joint(net, ways[s][way], s, pins, 1, placed, rows, p);
+        const std::vector<pogo_connector> shapes = place_joint(net, ways[s][way], s, pins, 1, clear_of, rows, p);
         for (std::size_t k = 0; k < shapes.size(); ++k) {
             placed.push_back(shapes[k]);
             placed_rows.push_back(std::move(rows[k]));
@@ -461,12 +465,16 @@ pogo_set pogo_candidates(const net& net, const params& p)
     const int count = static_cast<int>(joints.size());
     // one housing on every joint before any joint takes a second
     for (int round = 0; round < p.pogoCandidatesPerJoint; ++round) {
-        for (int s = 0; s < count; ++s) place(s, 0);
+        for (int s = 0; s < count; ++s) place(s, 0, placed);
         if (round > 0) continue;
         // the halves change places only where a joint would go without
         for (int s = 0; s < count; ++s)
-            if (std::none_of(placed.begin(), placed.end(), [&](const pogo_connector& c) { return c.seam == s; })) place(s, 1);
+            if (at_joint(s).empty()) place(s, 1, placed);
     }
+    // a joint that the others leave no room gets one that rules some of them out
+    for (int s = 0; s < count; ++s)
+        for (const std::size_t way : {0, 1})
+            if (at_joint(s).empty()) place(s, way, {});
     std::vector<std::size_t> order(placed.size());
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return placed[a].seam < placed[b].seam; });
@@ -494,6 +502,11 @@ std::vector<std::pair<double, double>> closing_intervals(const net& net, const j
 bool pogo_overlap(const pogo_connector& a, const pogo_connector& b, const params& p)
 {
     return housings_overlap(a, b, p, 0);
+}
+
+bool pogo_clash(const pogo_connector& a, const pogo_connector& b, const params& p)
+{
+    return housings_overlap(a, b, p, p.pogoConnectorGap / 2) || tails_crowd(a, b, p) || tails_crowd(b, a, p);
 }
 
 bool pogo_covers(const pogo_connector& c, int face, const vec2& q, double margin, const params& p)

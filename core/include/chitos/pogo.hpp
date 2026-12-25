@@ -87,7 +87,8 @@ struct pogo_set {
 double pogo_housing_length(int pins, const params& p);
 double pogo_female_length(int pins, const params& p);
 
-// Up to params::pogoCandidatesPerJoint housings of params::pogoPins pins per joint, every pin inside a
+// Up to params::pogoCandidatesPerJoint housings of params::pogoPins pins per joint, one at least wherever max_pins has
+// them. Those of different joints may clash (pogo_clash), those of one joint never. Every pin lies inside a
 // closing interval, spaced by housing length plus params::pogoConnectorGap, both housings whole on their tiles and
 // the tails' holes as far from the tile's edge and each other as params ask of cable holes.
 // A joint closes in the last fold of net::fold_order on the tree path between its faces; one between two sheets
@@ -112,6 +113,9 @@ inline bool crowds_tail(const vec2& h, const vec2& tail, const params& p)
 
 // Whether any housing of a overlaps a housing of b on the same face.
 bool pogo_overlap(const pogo_connector& a, const pogo_connector& b, const params& p);
+
+// Whether a and b are too close to both be built: housings nearer than params::pogoConnectorGap, or tails.
+bool pogo_clash(const pogo_connector& a, const pogo_connector& b, const params& p);
 
 // Unit normal of the face's top side in the folded pose.
 vec3 folded_normal(const face& f);

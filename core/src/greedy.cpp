@@ -295,6 +295,8 @@ private:
         for (const int q : w.contacts) {
             const int c = b_.pogos[q].connector;
             if (connector_used_[c]) continue;
+            for (const int other : w.contacts)
+                if (holds(clashes_.rivals[c], b_.pogos[other].connector)) return w.cables.front();
             for (const int i : w.cables)
                 if (holds(clashes_.connectors[i], c)) return i;
             const int x = root(island, b_.connectors[c].pin_face);
@@ -329,6 +331,7 @@ private:
             out_.cost += b_.params.wConnector;
             island_[root(island_, b_.connectors[c].pin_face)] = root(island_, b_.connectors[c].pad_face);
             for (const int i : clashes_.blocked[c]) cable_free_[i] = 0;
+            for (const int d : clashes_.rivals[c]) connector_free_[d] = 0;
         }
         joined_.insert(w.pin);
     }

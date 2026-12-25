@@ -133,6 +133,17 @@ TEST_F(PlacementTest, ConnectorInUseWhereAPartStandsIsCaught)
     EXPECT_TRUE(any_says(chitos::housing_errors(b, routes), b.parts[0].id + " stands"));
 }
 
+TEST_F(PlacementTest, ConnectorsInUseInEachOthersWayAreCaught)
+{
+    std::vector<chitos::net_route> routes(b.terminals.size());
+    routes[0] = {"BAT", {b.connectors[0].pairs[0], b.connectors[1].pairs[0]}};
+    EXPECT_FALSE(any_says(chitos::housing_errors(b, routes), "in each other's way"));
+    const std::vector<int> pairs = b.connectors[1].pairs;
+    b.connectors[1] = b.connectors[0];
+    b.connectors[1].pairs = pairs;
+    EXPECT_TRUE(any_says(chitos::housing_errors(b, routes), "connector 0 and connector 1 are in each other's way"));
+}
+
 // A cable's hole that would leave less than holeWeb beside the hole of a tail.
 TEST_F(PlacementTest, HoleCrowdingATailIsCaught)
 {

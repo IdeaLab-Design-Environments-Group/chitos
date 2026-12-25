@@ -535,6 +535,16 @@ private:
         }
         for (int i = 0; i < cables; ++i)
             for (const int c : clashes_.connectors[i]) m_.add_row({{x_[i], 1}, {y_[c], 1}}, -unlimited, 1);
+        pairs.clear();
+        const int connectors = static_cast<int>(b_.connectors.size());
+        for (int c = 0; c < connectors; ++c)
+            for (const int d : clashes_.rivals[c])
+                if (c < d) pairs.push_back({c, d});
+        for (const std::vector<int>& clique : clique_cover(connectors, pairs)) {
+            row r;
+            for (const int c : clique) r.push_back({y_[c], 1});
+            m_.add_row(std::move(r), -unlimited, 1);
+        }
     }
 };
 
@@ -546,6 +556,10 @@ clash_table find_clashes(const board& b, const std::vector<offered_cable>& offer
     out.cables.resize(offered.size());
     out.connectors.resize(offered.size());
     out.blocked.resize(b.connectors.size());
+    out.rivals.resize(b.connectors.size());
+    for (std::size_t c = 0; c < b.connectors.size(); ++c)
+        for (std::size_t d = 0; d < b.connectors.size(); ++d)
+            if (c != d && pogo_clash(b.connectors[c], b.connectors[d], b.params)) out.rivals[c].push_back(static_cast<int>(d));
     for (int i = 0; i < static_cast<int>(offered.size()); ++i) {
         const cable_candidate& ci = offered[i].cable;
         for (int j = i + 1; j < static_cast<int>(offered.size()); ++j) {

@@ -14,6 +14,7 @@ struct clash_table {
     std::vector<std::vector<int>> cables;      // per cable, other cables
     std::vector<std::vector<int>> connectors;  // per cable
     std::vector<std::vector<int>> blocked;     // per connector, cables
+    std::vector<std::vector<int>> rivals;      // per connector, other connectors
 };
 
 // Two cables that touch on one side or have holes too close, and a cable that crosses a housing.

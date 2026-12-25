@@ -232,7 +232,7 @@ TEST(PogoOverlap, CrossingHousingsOverlapEvenWithNoCornerInside)
     EXPECT_FALSE(chitos::pogo_overlap(a, box_at(2, {0, 0}, {0, 1}), p));        // other face
 }
 
-TEST(PogoOverlap, NoTwoHousingsShareTileArea)
+TEST(PogoOverlap, HousingsOfOneJointShareNoTileArea)
 {
     for (const int pins : {2, 5}) {
         chitos::params p;
@@ -241,7 +241,7 @@ TEST(PogoOverlap, NoTwoHousingsShareTileArea)
         const auto set = chitos::pogo_candidates(chitos::make_tet_net(p.L), p);
         for (std::size_t i = 0; i < set.connectors.size(); ++i)
             for (std::size_t j = i + 1; j < set.connectors.size(); ++j)
-                EXPECT_FALSE(chitos::pogo_overlap(set.connectors[i], set.connectors[j], p))
+                EXPECT_FALSE(set.connectors[i].seam == set.connectors[j].seam && chitos::pogo_overlap(set.connectors[i], set.connectors[j], p))
                     << pins << " pins, connectors " << i << " and " << j;
     }
 }
@@ -325,6 +325,21 @@ TEST(PogoPlacement, EveryJointGetsOneAtDefaults)
     for (std::size_t i = 0; i < set.connectors.size(); ++i)
         for (std::size_t j = i + 1; j < set.connectors.size(); ++j)
             EXPECT_FALSE(chitos::pogo_overlap(set.connectors[i], set.connectors[j], p));
+}
+
+TEST(PogoPlacement, JointsCrowdedOutByOthersGetACandidate)
+{
+    for (const double edge : {45.0, 50.0, 55.0})
+        for (const int pins : {2, 3, 4, 5}) {
+            chitos::params p;
+            p.pogoPins = {pins};
+            const auto net = chitos::make_tet_net(edge);
+            const auto set = chitos::pogo_candidates(net, p);
+            const auto joints = chitos::net_joints(net);
+            for (int s = 0; s < 6; ++s)
+                EXPECT_EQ(connectors_on(set, s) > 0, chitos::max_pins(net, joints[s], p) >= pins)
+                    << edge << " mm, " << pins << " pins, joint " << s;
+        }
 }
 
 TEST(PogoPlacement, CandidateCountFollowsParam)

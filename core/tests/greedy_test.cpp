@@ -84,6 +84,18 @@ TEST(Greedy, WhatIsRoutedKeepsEveryRule)
         EXPECT_TRUE(m.ends_with(" not reached") || m.find(": no connectors join tile ") != std::string::npos) << m;
 }
 
+TEST(Greedy, RivalConnectorsAreNotUsedTogether)
+{
+    quick_design d{"tetra"};
+    const int connectors = static_cast<int>(d.b.connectors.size());
+    for (int c = 0; c < connectors; ++c)
+        for (int other = 0; other < connectors; ++other)
+            if (other != c) d.clashes.rivals[c].push_back(other);
+    std::set<int> used;
+    for (const auto& [q, n] : d.route(0).pogo_use) used.insert(d.b.pogos[q].connector);
+    EXPECT_EQ(used.size(), 1u);
+}
+
 TEST(Greedy, SameInputSameRouting)
 {
     const quick_design d{"church_lamp"};

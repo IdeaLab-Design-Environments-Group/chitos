@@ -91,6 +91,8 @@ std::vector<std::string> housing_errors(const board& b, const std::vector<net_ro
         const pogo_connector& con = b.connectors[c];
         const std::string name = "connector " + std::to_string(c);
         if (const int i = b.connector_blocker[c]; i >= 0) out.push_back(name + " is where " + b.parts[i].id + " stands");
+        for (const int d : used)
+            if (d > c && pogo_clash(con, b.connectors[d], p)) out.push_back(name + " and connector " + std::to_string(d) + " are in each other's way");
         std::vector<int> tails;
         for (const int q : con.pairs) {
             tails.push_back(b.pogo_pin_nodes[q]);

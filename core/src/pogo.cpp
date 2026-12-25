@@ -256,6 +256,7 @@ bool on_its_tiles(const net& net, const pogo_connector& c, const params& p)
 constexpr int interval_samples = 200;
 constexpr double interval_tolerance = 1e-4;
 constexpr double shift_step = 0.25;  // mm between tried group centres
+constexpr double same_size = 0.01;  // of the larger tile's area
 constexpr double max_dihedral = 170 * M_PI / 180;  // flatter joints would need a spacer over 45 mm high
 
 using intervals = std::vector<std::pair<double, double>>;
@@ -309,8 +310,19 @@ struct closing_side {
     intervals spans;
 };
 
+double tile_area(const face& f)
+{
+    double twice = 0;
+    for (std::size_t i = 0; i < f.flat.size(); ++i) {
+        const vec2& a = f.flat[i];
+        const vec2& b = f.flat[(i + 1) % f.flat.size()];
+        twice += a.x() * b.y() - a.y() * b.x();
+    }
+    return std::abs(twice) / 2;
+}
+
 // Both ways to share the halves out, the one with the longer closing span first; none if neither closes. On a tie
-// the female half, which needs less depth, goes on the parent at a hinge, and on the face that moves at a seam.
+// the female half goes on the larger tile. Of two alike, on the parent at a hinge and on the face that moves at a seam.
 std::vector<closing_side> closing_sides(const net& net, const joint& j, const params& p)
 {
     const double length = net.faces[j.face_a].side_length(j.side_a);
@@ -319,8 +331,12 @@ std::vector<closing_side> closing_sides(const net& net, const joint& j, const pa
     const joint_geometry jg = pogo_geometry(dihedral, p);
     const int closing = net.closing_fold(j.face_a, j.face_b);
     const bool b_moves = closing < 0 || net.in_subtree(j.face_b, closing);
+    const double area_a = tile_area(net.faces[j.face_a]);
+    const double area_b = tile_area(net.faces[j.face_b]);
+    const bool alike = std::abs(area_a - area_b) < same_size * std::max(area_a, area_b);
+    const bool first = alike ? b_moves == j.hinge : area_a > area_b;
     std::vector<closing_side> out;
-    for (const bool pad_on_a : {b_moves == j.hinge, b_moves != j.hinge}) {
+    for (const bool pad_on_a : {first, !first}) {
         closing_side side{pad_on_a ? orientation{j.face_b, j.face_a, j.side_a, j.side_b, true, closing, length, jg}
                                    : orientation{j.face_a, j.face_b, j.side_b, j.side_a, false, closing, length, jg}, {}};
         side.spans = sweep(net, side.o, p);

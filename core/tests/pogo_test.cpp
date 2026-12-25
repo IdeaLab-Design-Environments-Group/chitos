@@ -363,6 +363,21 @@ TEST(PogoPlacement, HousingsInTheWayOfOthersGetOneBeside)
     EXPECT_EQ(pairs, 66);
 }
 
+// The pyramid's base cannot be wired to a side tile that has the female half.
+TEST(PogoPlacement, FemaleHalfGoesOnTheLargerTileOfAHinge)
+{
+    const auto b = chitos::testing::design_board("hexagonal_pyramid");
+    const std::vector<chitos::joint> joints = chitos::net_joints(b.net);
+    int at_base = 0;
+    for (const auto& c : b.connectors) {
+        const chitos::joint& j = joints[c.seam];
+        if (!j.hinge || b.net.faces[j.face_a].flat.size() == b.net.faces[j.face_b].flat.size()) continue;
+        ++at_base;
+        EXPECT_EQ(b.net.faces[c.pad_face].flat.size(), 6u);
+    }
+    EXPECT_GT(at_base, 0);
+}
+
 TEST(PogoPlacement, CandidateCountFollowsParam)
 {
     chitos::params p;
@@ -868,7 +883,7 @@ TEST(PogoTails, HolesKeepClearOfOtherHousings)
     double male = 100;
     double female = 100;
     for (double width = 18; width < 25; width += 0.05)
-        for (const auto& net : {tube(120, width, 90), channel(60, width, 90)}) {
+        for (const auto& net : {tube(120, width, 90), channel(60, width, 90), tube(width, width, 90)}) {
             const auto set = chitos::pogo_candidates(net, p);
             for (const auto& q : set.pairs)
                 for (const auto& c : set.connectors) {

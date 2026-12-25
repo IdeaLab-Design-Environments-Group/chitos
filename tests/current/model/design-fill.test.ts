@@ -40,10 +40,14 @@ describe("quickFill", () => {
     expect(fromMiddle(anode!)).toBeLessThan(fromMiddle(cathode!));
   });
 
-  it("puts the holder on the largest tile when the first is too small", () => {
-    const { design, notes } = quickFill(empty, [square(0, 0, 20), square(1, 30, 40), square(2, 80, 70)]);
-    expect(design.parts.filter((p) => p.footprint === COIN_CELL_HOLDER).map((p) => p.tile)).toEqual([2]);
-    expect(notes).toEqual([]);
+  const holderTile = (faces: Tile[]) => quickFill(empty, faces).design.parts.find((p) => p.footprint === COIN_CELL_HOLDER)?.tile;
+
+  it("puts the holder on the largest tile, where it leaves connectors the most room", () => {
+    expect(holderTile([square(0, 0, 40), square(1, 50, 70), square(2, 130, 60)])).toBe(1);
+  });
+
+  it("puts the holder on the first of tiles that differ by rounding only", () => {
+    expect(holderTile([square(0, 0, 70), square(1, 80, 70 + 1e-9), square(2, 160, 70 + 2e-9)])).toBe(0);
   });
 
   it("turns the holder along a long narrow tile", () => {

@@ -1,4 +1,4 @@
-/** Quick fill: an LED at every corner of every tile and one coin cell. Mirrors place_parts in core/src/board.cpp. */
+/** Quick fill: an LED at every corner of every tile and one coin cell */
 import { addPart, assignPad, SUPPLY_NETS } from "./design-commands.js";
 import type { Design, DesignPart } from "./design.js";
 import { COIN_CELL_HOLDER } from "./fab-library.js";
@@ -9,6 +9,8 @@ import type { Tile, Vec2 } from "./route-result.js";
 const LED = "LED_1206";
 /** How far an LED sits from the middle of its tile to the corner */
 const LED_INSET = 0.55;
+/** mm². Tiles that differ by less are equal */
+const SAME_AREA = 1;
 
 const LED_PADS = { PWR: "2", GND: "1" };
 const HOLDER_PADS = { PWR: "1", GND: "2" };
@@ -45,10 +47,10 @@ export function quickFill(design: Design, faces: readonly Tile[]): QuickFill {
 
 type NewPart = Omit<DesignPart, "id">;
 
-/** On the first tile if it fits there, else on the largest that takes it, pointing at a corner or along a side */
+/** On the largest tile that takes it, the first of equals, pointing at a corner or along a side */
 function holderSpot(design: Design, faces: readonly Tile[]): NewPart | undefined {
-  const bySize = [...faces].sort((a, b) => area(b.flat) - area(a.flat));
-  for (const tile of [...faces.slice(0, 1), ...bySize]) {
+  const size = (tile: Tile): number => Math.round(area(tile.flat) / SAME_AREA);
+  for (const tile of [...faces].sort((a, b) => size(b) - size(a))) {
     const middle = middleOf(tile);
     const turns = [
       ...tile.flat.map((corner) => heading(middle, corner)),

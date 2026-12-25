@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <iterator>
 #include <vector>
 
 #include "chitos/cables.hpp"
 #include "chitos/freespace.hpp"
+#include "chitos/overlap.hpp"
 #include "designs.hpp"
 #include "mesh_fixtures.hpp"
 
@@ -167,6 +169,33 @@ TEST(CableCandidates, KeepClearOfCablesInTheWay)
     ASSERT_TRUE(chitos::cables_clash(first, first, p));
     chitos::keep_off(g, {first}, p);
     EXPECT_FALSE(chitos::cables_clash(chitos::cable_candidates(g, 1, 0, 1, p).front(), first, p));
+}
+
+// Between an LED and the narrow corner it points to there is room for two holes only nearly in line.
+TEST(CableFreeSpace, PadsInTightCornersGetTwoHolesThatFitTogether)
+{
+    const auto b = chitos::testing::design_board("hexagonal_pyramid");
+    const chitos::params& p = b.params;
+    for (const auto& f : b.net.faces) {
+        const chitos::face_sides fs = chitos::face_free_space(b, f.id);
+        std::vector<chitos::solder_point> points = net_points(b, 0, f.id);
+        const auto gnd = net_points(b, 1, f.id);
+        points.insert(points.end(), gnd.begin(), gnd.end());
+        const auto slots = chitos::hole_slots(fs, points, p);
+        for (const auto& pad : points) {
+            if (pad.side != layer_side::top) continue;
+            std::vector<chitos::vec2> seen;
+            std::copy_if(slots.begin(), slots.end(), std::back_inserter(seen),
+                         [&](const auto& s) { return chitos::segment_inside(fs.top, pad.pos, s); });
+            const auto fit = [&](const chitos::vec2& x, const chitos::vec2& y) {
+                return (x - y).norm() >= p.wire_pitch() && !chitos::cables_clash(pad.pos, x, pad.pos, y, p.cableDiameter);
+            };
+            const bool two = std::any_of(seen.begin(), seen.end(), [&](const auto& x) {
+                return std::any_of(seen.begin(), seen.end(), [&](const auto& y) { return fit(x, y); });
+            });
+            EXPECT_TRUE(two) << b.graph.nodes[pad.node].label;
+        }
+    }
 }
 
 // The drill leaves holeWeb of tile between any two holes, those of one cable included.

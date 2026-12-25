@@ -30,6 +30,8 @@ constexpr double pass_step = 0.25;  // mm between tried pass-through positions
 constexpr int pass_shifts = 2;  // pass-through positions tried per piece end
 constexpr double ring_reach = 3.0;  // mm a pad ring slot may move out to clear its pad
 constexpr int pad_ring_slots = 8;  // hole slots tried around each top pad
+constexpr double pair_reach = 8;  // mm from a tight pad within which two holes for it are sought
+constexpr double pair_step = 0.5;  // mm between the places tried
 constexpr double arc_wear = 0.25;  // of its cost, added to an arc per cable that took it
 constexpr double clash_toll = 20;  // mm-equivalent price of passing where another cable lies
 constexpr int search_turns = 4;  // searches per cable wanted between two points
@@ -99,6 +101,34 @@ std::optional<double> find_pass(const face_sides& fs, const walk& w, layer_side 
         if (w.free(other(sa), d, length) && hole_fits(fs, w.at(d), p)) return d;
     }
     return std::nullopt;
+}
+
+// Whether two cables can leave a top pad straight into these holes.
+bool both_leave(const vec2& pad, const vec2& x, const vec2& y, const params& p)
+{
+    return (x - y).norm() >= p.wire_pitch() && !cables_clash(pad, x, pad, y, p.cableDiameter);
+}
+
+// The nearest two places by a top pad that two cables can leave it through.
+std::optional<std::pair<vec2, vec2>> tight_pair(const face_sides& fs, const vec2& pad, const params& p)
+{
+    std::vector<vec2> places;
+    const int n = static_cast<int>(pair_reach / pair_step);
+    for (int i = -n; i <= n; ++i)
+        for (int j = -n; j <= n; ++j) {
+            const vec2 q = pad + pair_step * vec2(i, j);
+            if ((q - pad).norm() <= pair_reach && hole_fits(fs, q, p) && segment_inside(fs.top, pad, q)) places.push_back(q);
+        }
+    std::optional<std::pair<vec2, vec2>> best;
+    double shortest = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < places.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j) {
+            const double length = (places[i] - pad).norm() + (places[j] - pad).norm();
+            if (length >= shortest || !both_leave(pad, places[i], places[j], p)) continue;
+            shortest = length;
+            best = {places[i], places[j]};
+        }
+    return best;
 }
 
 bool holes_spaced(const std::vector<vec2>& holes, const params& p)
@@ -352,21 +382,34 @@ std::vector<vec2> hole_slots(const face_sides& fs, const std::vector<solder_poin
                 continue;
             slots.push_back(q);
         }
+    const auto add_apart = [&](std::vector<vec2>& to, const vec2& q) {
+        const auto close = [&](const vec2& s) { return (s - q).norm() < p.wire_pitch(); };
+        if (std::none_of(slots.begin(), slots.end(), close) && std::none_of(to.begin(), to.end(), close)) to.push_back(q);
+    };
     // a ring around each top pad, so several cables leaving one pad can each dive through their own hole
     const double ring = p.wire_pitch();
     for (const solder_point& sp : points) {
         if (sp.side != layer_side::top) continue;
+        std::vector<vec2> around;
         for (int k = 0; k < pad_ring_slots; ++k) {
             const vec2 dir(std::cos(2 * M_PI * k / pad_ring_slots), std::sin(2 * M_PI * k / pad_ring_slots));
             // pushed out until it clears the pad itself
             double d = ring;
             while (d <= ring + ring_reach && !hole_fits(fs, sp.pos + d * dir, p)) d += pass_step;
-            const vec2 q = sp.pos + d * dir;
-            if (d > ring + ring_reach) continue;
-            if (std::any_of(slots.begin(), slots.end(), [&](const vec2& s) { return (s - q).norm() < p.wire_pitch(); }))
-                continue;
-            slots.push_back(q);
+            if (d <= ring + ring_reach) add_apart(around, sp.pos + d * dir);
         }
+        std::vector<vec2> seen;
+        for (const std::vector<vec2>* list : {&slots, &around})
+            std::copy_if(list->begin(), list->end(), std::back_inserter(seen), [&](const vec2& s) { return segment_inside(fs.top, sp.pos, s); });
+        const bool room_for_two = std::any_of(seen.begin(), seen.end(), [&](const vec2& x) {
+            return std::any_of(seen.begin(), seen.end(), [&](const vec2& y) { return both_leave(sp.pos, x, y, p); });
+        });
+        // the ring would take the room of the only two that fit
+        if (const auto pair = room_for_two ? std::nullopt : tight_pair(fs, sp.pos, p)) {
+            std::erase_if(around, [&](const vec2& s) { return segment_inside(fs.top, sp.pos, s); });
+            around.insert(around.end(), {pair->first, pair->second});
+        }
+        slots.insert(slots.end(), around.begin(), around.end());
     }
     return slots;
 }

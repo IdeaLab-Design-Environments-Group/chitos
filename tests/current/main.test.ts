@@ -47,7 +47,7 @@ describe("main.ts", () => {
 
   it("opens the first example filled and unrouted, with the header in working order", async () => {
     await start();
-    expect(find(page.app, ".model-name").textContent).toBe("Tetrahedron");
+    expect(find(page.app, ".model-name").textContent).toBe("House");
     expect(client.route).not.toHaveBeenCalled();
     const buttons = descendants(page.header).filter((n) => n.tagName === "button").map(textOf);
     expect(buttons).toEqual(["Simulate", "Electronics 13 parts, not routed", "Export", "Examples"]);
@@ -112,13 +112,13 @@ describe("main.ts", () => {
     await start();
     (window as any).dispatch("pagehide", {});
     const { loadDraft } = await import("../../src/model/design-io.js");
-    expect(loadDraft((window as any).localStorage)?.name).toBe("Tetrahedron");
+    expect(loadDraft((window as any).localStorage)?.name).toBe("House");
   });
 
   it("works without storage", async () => {
     Object.defineProperty(window, "localStorage", { get: () => { throw new Error("denied"); } });
     await start();
-    expect(find(page.app, ".model-name").textContent).toBe("Tetrahedron");
+    expect(find(page.app, ".model-name").textContent).toBe("House");
   });
 
   it("puts uncaught errors on the status line", async () => {

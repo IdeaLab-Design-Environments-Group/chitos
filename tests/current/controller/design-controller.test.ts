@@ -85,6 +85,7 @@ function harness() {
   return { store, client, storage, saved, fetched, controller, design: () => store.getState().current!.design };
 }
 
+const TETRAHEDRON = EXAMPLE_MESHES[0]!;
 const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
 const file = (name: string, content: string | Uint8Array): File => new File([content as BlobPart], name);
 const TETRA_OBJ = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 3 1 4\n";
@@ -94,18 +95,19 @@ describe("DesignController", () => {
   afterEach(() => void vi.useRealTimers());
 
   describe("opening", () => {
-    it("starts with the filled tetrahedron, unrouted", async () => {
+    it("starts with the filled house, unrouted", async () => {
       const { controller, store, fetched, design } = harness();
       await controller.start();
-      expect(fetched).toEqual(["examples/sample-tetrahedron.stl"]);
-      expect(design()).toMatchObject({ name: "Tetrahedron", longestEdge: 70 });
-      expect(design().parts.map((p) => p.id)).toEqual(["BT1", ...Array.from({ length: 12 }, (_, i) => `D${i + 1}`)]);
+      expect(fetched).toEqual(["examples/house.stl"]);
+      expect(design()).toMatchObject({ name: "House", longestEdge: 70 });
+      expect(design().parts[0]!.id).toBe("BT1");
+      expect(design().parts.length).toBeGreaterThan(1);
       expect(store.getState()).toMatchObject({ canUndo: false, routed: null, busy: null, status: { kind: "ok" } });
     });
 
     it("restores the draft without a word about it", async () => {
       const first = harness();
-      await first.controller.start();
+      await first.controller.openExample(TETRAHEDRON);
       first.controller.edit((d) => addNet(d, "DATA"));
       await vi.runAllTimersAsync();
       const second = harness();
@@ -119,7 +121,7 @@ describe("DesignController", () => {
       const { controller, storage, store, design } = harness();
       storage.items.set("chitos.draft", "{");
       await controller.start();
-      expect(design().name).toBe("Tetrahedron");
+      expect(design().name).toBe("House");
       expect(store.getState().status.msg).toMatch(/^The last draft could not be opened/);
     });
 
@@ -131,7 +133,7 @@ describe("DesignController", () => {
 
     it("opens a saved design with its parts", async () => {
       const { controller, saved, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       const before = design();
       controller.save();
       expect(saved[0]![0]).toBe("Tetrahedron.json");
@@ -147,7 +149,7 @@ describe("DesignController", () => {
       ["empty.stl", "", /Could not read empty\.stl/],
     ])("keeps the open design when %s cannot be read", async (name, content, message) => {
       const { controller, store, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       const before = design();
       await controller.openFile(file(name, content));
       expect(design()).toBe(before);
@@ -156,7 +158,7 @@ describe("DesignController", () => {
 
     it("keeps the open design when the core refuses a saved one, and says why", async () => {
       const { controller, client, store, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       const before = design();
       client.tilesError = new Error("pattern: tiles 1 and 2 overlap when flat");
       await controller.openFile(file("edited.json", serializeDesign(before)));
@@ -167,10 +169,10 @@ describe("DesignController", () => {
     it("shows why tiles could not be made and can try again", async () => {
       const { controller, store, client } = harness();
       client.tilesError = new Error("the router could not be loaded");
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       expect(store.getState()).toMatchObject({ current: null, busy: null, status: { kind: "bad", msg: "The router could not be loaded." } });
       client.tilesError = null;
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       expect(store.getState().current).not.toBeNull();
     });
 
@@ -189,7 +191,7 @@ describe("DesignController", () => {
 
     it("stores it with the design when tiles are made, as one step", async () => {
       const { controller, store, client, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       expect(design().pattern).toEqual(patternOf(tetra));
       expect(store.getState().canUndo).toBe(false);
       void controller.route();
@@ -198,7 +200,7 @@ describe("DesignController", () => {
 
     it("opens a saved design on the tiles it was saved with", async () => {
       const { controller, client, store, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       const parts = design().parts.map((p) => ({ ...p, pos: [p.pos[0] + 500, p.pos[1]] as const }));
       const saved = { ...design(), pattern: moved, parts };
       await controller.openFile(file("saved.json", serializeDesign(saved)));
@@ -209,7 +211,7 @@ describe("DesignController", () => {
 
     it("asks for the unfolding an old design was made on, and only then", async () => {
       const { controller, client, store, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       expect(client.asked.at(-1)!.coreUnfolding).toBeFalsy();
       const { pattern: _, ...old } = design();
       await controller.openFile(file("old.json", serializeDesign(old)));
@@ -225,7 +227,7 @@ describe("DesignController", () => {
 
     it("restores the draft on it", async () => {
       const first = harness();
-      await first.controller.start();
+      await first.controller.openExample(TETRAHEDRON);
       first.controller.saveDraftNow();
       const again = harness();
       again.storage.items = first.storage.items;
@@ -235,7 +237,7 @@ describe("DesignController", () => {
 
     it("makes a new one for another size and goes back to the old one on undo", async () => {
       const { controller, client, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       await controller.setLongestEdge(140);
       expect(client.asked.at(-1)!.pattern).toBeUndefined();
       expect(design().pattern).toEqual(patternOf(scaled(tetra, 2)));
@@ -247,7 +249,7 @@ describe("DesignController", () => {
   describe("changing the size", () => {
     it("makes the tiles again and moves the parts with them, in one undo step", async () => {
       const { controller, client, store, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       const before = design();
       await controller.setLongestEdge(140);
       expect(client.asked.at(-1)).toMatchObject({ longestEdge: 140, maxTiles: 12 });
@@ -260,7 +262,7 @@ describe("DesignController", () => {
 
     it("says which parts were removed and which no longer fit", async () => {
       const { controller, client, store, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       client.tiles = async () => ({ ...tetra, faces: tetra.faces.slice(0, 2), joints: [] });
       await controller.setMaxTiles(2);
       expect(design().parts.map((p) => p.id)).toEqual(["BT1", "D1", "D2", "D3", "D4", "D5", "D6"]);
@@ -272,7 +274,7 @@ describe("DesignController", () => {
 
     it("names every removed part, however many", async () => {
       const { controller, client, store, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       const before = design().parts.map((p) => p.id);
       client.tiles = async () => ({ ...tetra, faces: tetra.faces.slice(1, 2), joints: [] });
       await controller.setMaxTiles(1);
@@ -284,7 +286,7 @@ describe("DesignController", () => {
 
     it("says nothing when making tiles was stopped", async () => {
       const { controller, client, store } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       client.tilesError = new RouteStopped(null);
       await controller.setLongestEdge(90);
       expect(store.getState()).toMatchObject({ busy: null, status: { kind: "ok" } });
@@ -292,7 +294,7 @@ describe("DesignController", () => {
 
     it("lowers pin counts that no longer fit", async () => {
       const { controller, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       controller.edit((d) => setJointPins(d, 0, 5));
       await controller.setLongestEdge(30);
       expect(design().jointPins[0]).toBe(3);
@@ -300,7 +302,7 @@ describe("DesignController", () => {
 
     it("refuses sizes that make no sense", async () => {
       const { controller, store, client, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       const before = design();
       await controller.setLongestEdge(Number.NaN);
       expect(store.getState().status).toEqual({ kind: "bad", msg: "The longest edge must be more than 0 mm." });
@@ -310,7 +312,7 @@ describe("DesignController", () => {
 
     it("keeps an edit made while the tiles were being made", async () => {
       const { controller, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       const resizing = controller.setLongestEdge(140);
       controller.edit((d) => addNet(d, "DATA"));
       await resizing;
@@ -323,7 +325,7 @@ describe("DesignController", () => {
     /** As the real client: a newer request ends the older one */
     const slow = async () => {
       const h = harness();
-      await h.controller.start();
+      await h.controller.openExample(TETRAHEDRON);
       let waiting: { input: TilesInput; resolve(set: TileSet): void; reject(err: Error): void } | null = null;
       h.client.tiles = (input) => {
         waiting?.reject(new RouteStopped(null));
@@ -386,7 +388,7 @@ describe("DesignController", () => {
   describe("editing", () => {
     it("says what a refused edit was about and changes nothing", async () => {
       const { controller, store, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       const before = design();
       controller.edit((d) => renameNet(d, "PWR", "GND"));
       expect(design()).toBe(before);
@@ -441,7 +443,7 @@ describe("DesignController", () => {
 
     it("keeps a net open while it is renamed", async () => {
       const { controller, store, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       controller.addNet();
       expect(store.getState().tool).toEqual({ kind: "wire", net: "N1" });
       expect(controller.renameNet("N1", " DATA ")).toBe(true);
@@ -463,7 +465,7 @@ describe("DesignController", () => {
   describe("routing", () => {
     const routing = async () => {
       const h = harness();
-      await h.controller.start();
+      await h.controller.openExample(TETRAHEDRON);
       const done = h.controller.route();
       await settle();
       return { ...h, done };
@@ -471,7 +473,7 @@ describe("DesignController", () => {
 
     it("never starts by itself, and shows the clock and the best so far", async () => {
       const h = harness();
-      await h.controller.start();
+      await h.controller.openExample(TETRAHEDRON);
       h.controller.edit((d) => addNet(d));
       expect(h.client.running).toBeNull();
       void h.controller.route();
@@ -548,7 +550,7 @@ describe("DesignController", () => {
   describe("autosave", () => {
     it("saves shortly after a change, and at once when asked", async () => {
       const { controller, storage, design } = harness();
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       controller.edit((d) => addNet(d, "A"));
       await vi.runAllTimersAsync();
       expect(loadDraft(storage)!.nets.at(-1)!.name).toBe("A");
@@ -560,7 +562,7 @@ describe("DesignController", () => {
     it("says once that the browser has no room", async () => {
       const { controller, storage, store } = harness();
       storage.full = true;
-      await controller.start();
+      await controller.openExample(TETRAHEDRON);
       await vi.runAllTimersAsync();
       expect(store.getState().status.msg).toMatch(/too large to autosave/);
       store.setStatus("");

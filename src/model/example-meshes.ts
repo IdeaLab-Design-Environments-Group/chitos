@@ -17,4 +17,4 @@ export const EXAMPLE_MESHES: readonly ExampleMesh[] = [
 ];
 
 /** What a first visit opens */
-export const FIRST_EXAMPLE = EXAMPLE_MESHES[0]!;
+export const FIRST_EXAMPLE = EXAMPLE_MESHES.find((e) => e.slug === "house")!;

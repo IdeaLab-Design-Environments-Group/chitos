@@ -30,6 +30,14 @@ describe("NetFlatView", () => {
     for (const name of ["cables", "holes", "connectors", "spares"]) expect(layer(view, name).children).toHaveLength(0);
   });
 
+  it("shows kiri's 3D-printed tiles from the start: a gap at every hinge", () => {
+    const view = new NetFlatView();
+    const scene = tilesScene("cube");
+    view.setScene(scene);
+    const corners = withAttribute(view.svg, "data-tile").map((g) => descendants(g).filter((n) => n.tagName === "polygon")[1]!.getAttribute("points")!.split(" ").length);
+    expect(corners).toEqual(scene.faces.map((f) => f.flat.length + f.sides.filter((s) => s.kind === "hinge").length));
+  });
+
   it("writes each part's id", () => {
     const view = new NetFlatView();
     view.setScene(mixedUnrouted);

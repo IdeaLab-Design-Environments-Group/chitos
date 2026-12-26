@@ -8,7 +8,7 @@ import { importMesh } from "../../../src/pipeline/mesh-import.js";
 
 const at = (path: string): URL => new URL(`../../../${path}`, import.meta.url);
 const shapes = (svg: string): Vec2[][] =>
-  [...svg.matchAll(/<polygon points="([^"]+)"/g)].map(([, points]) => points!.split(" ").map((p) => p.split(",").map(Number) as unknown as Vec2));
+  [...svg.matchAll(/<polygon (?:class="cloth" )?points="([^"]+)"/g)].map(([, points]) => points!.split(" ").map((p) => p.split(",").map(Number) as unknown as Vec2));
 const area = (p: readonly Vec2[]): number => p.reduce((sum, [x, y], i) => sum + (x * p[(i + 1) % p.length]![1] - y * p[(i + 1) % p.length]![0]) / 2, 0);
 const spread = (values: number[]): number => Math.max(...values) - Math.min(...values);
 
@@ -28,6 +28,7 @@ describe("meshPictures", () => {
       expect(polygons[i]![k]![0]).toBeCloseTo(corner[0] + scale * (x - origin[0]), 0);
       expect(polygons[i]![k]![1]).toBeCloseTo(corner[1] - scale * (y - origin[1]), 0);
     }));
+    expect(pictures.flat.match(/class="tile"/g)).toHaveLength(faces.length);
     expect(pictures.flat.match(/class="hinge"/g)).toHaveLength(faces.filter((f) => f.hinge).length);
   });
 

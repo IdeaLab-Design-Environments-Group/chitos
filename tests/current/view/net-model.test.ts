@@ -6,7 +6,7 @@ import { loadPartModels } from "../../../src/view/part-models.js";
 import type { NetScene } from "../../../src/model/net-scene.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import { tailExits, tailScene } from "../model/tail-scene.js";
-import { routedScene } from "./net-dom.js";
+import { routedScene, tilesScene } from "./net-dom.js";
 
 const named = (model: NetModel, name: string | RegExp): THREE.Object3D[] => {
   const out: THREE.Object3D[] = [];
@@ -43,6 +43,12 @@ describe("NetModel", () => {
         expect(at.distanceTo(new THREE.Vector3(want[0], want[1], want[2]))).toBeLessThan(1e-6);
       }));
     }
+  });
+
+  it("shows bare tiles solid and tiles with wiring see-through", () => {
+    const opacity = (scene: NetScene): number => ((named(new NetModel(scene), "tile")[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).opacity;
+    expect(opacity({ ...tilesScene("cube"), components: [] })).toBe(1);
+    expect(opacity(routedScene("cube"))).toBeLessThan(0.5);
   });
 
   it("keeps two tiles in a valley from cutting into each other", () => {

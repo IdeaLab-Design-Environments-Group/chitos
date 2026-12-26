@@ -2,8 +2,9 @@ import * as THREE from "three";
 import { ConvexGeometry } from "three/examples/jsm/geometries/ConvexGeometry.js";
 import { cableSizes, TILE_THICK, wireShape } from "../model/cable-geometry.js";
 import { applyPose, foldPoses, type Pose } from "../model/fold-pose.js";
-import { bodyOutline, insetPolygon, padOutline, sideGaps, stadium } from "../model/net-outlines.js";
+import { bodyOutline, padOutline, stadium } from "../model/net-outlines.js";
 import type { NetScene } from "../model/net-scene.js";
+import { printedTiles } from "../model/printed-tile.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2, Vec3 } from "../model/route-result.js";
 import { cableMesh } from "./net-cable-mesh.js";
 import {
@@ -52,14 +53,15 @@ function clear(color: string, opacity: number): THREE.MeshStandardMaterial {
   return material;
 }
 
-function buildMaterials() {
-  const cloth = clear(CLOTH_COLOR, 0.2);
+/** Tiles are see-through where there is wiring to be seen */
+function buildMaterials(solid: boolean) {
+  const cloth = solid ? matte(CLOTH_COLOR, 0.9) : clear(CLOTH_COLOR, 0.2);
   cloth.polygonOffset = true;
   cloth.polygonOffsetFactor = 4;
   cloth.polygonOffsetUnits = 4;
   return {
     cloth,
-    tile: clear(TILE_COLOR, 0.28),
+    tile: solid ? matte(TILE_COLOR, 0.6) : clear(TILE_COLOR, 0.28),
     edge: new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.6 }),
     hinge: new THREE.LineBasicMaterial({ color: HINGE_COLOR }),
     rim: matte(HOLE_COLOR, 0.8),
@@ -111,11 +113,12 @@ export class NetModel {
   readonly group = new THREE.Group();
   private readonly tiles: THREE.Group[];
   private readonly layers: Record<keyof ModelLayers, THREE.Object3D[]> = { cables: [], parts: [], connectors: [] };
-  private readonly materials = buildMaterials();
+  private readonly materials: ReturnType<typeof buildMaterials>;
   private readonly netMaterials = new Map<string, THREE.Material>();
   private readonly fabModels = new Map<string, THREE.Group>();
 
   constructor(private readonly scene: NetScene, { cables = true } = {}) {
+    this.materials = buildMaterials(scene.components.length === 0 && !scene.result);
     this.tiles = scene.faces.map(() => {
       const group = new THREE.Group();
       group.matrixAutoUpdate = false;
@@ -123,7 +126,8 @@ export class NetModel {
     });
     this.group.add(...this.tiles);
     const drilled = this.drillings(scene.result);
-    scene.faces.forEach((tile, i) => this.addTile(tile, drilled[i]!));
+    const plates = printedTiles(scene);
+    scene.faces.forEach((tile, i) => this.addTile(tile, plates[i]!, drilled[i]!));
     for (const part of scene.components) this.addPart(part);
     if (scene.result) {
       if (cables) this.addCables(scene.result);
@@ -200,10 +204,10 @@ export class NetModel {
     return out;
   }
 
-  private addTile(tile: Tile, drilled: readonly { pos: Vec2; radius: number }[]): void {
+  private addTile(tile: Tile, plate: readonly Vec2[], drilled: readonly { pos: Vec2; radius: number }[]): void {
     const group = this.tiles[tile.id]!;
     group.add(new THREE.Mesh(new THREE.ShapeGeometry(toShape(tile.flat)), this.materials.cloth));
-    const shape = toShape(insetPolygon(tile.flat, sideGaps(tile, this.scene.joints)));
+    const shape = toShape(plate);
     for (const { pos: [x, y], radius } of drilled) {
       shape.holes.push(new THREE.Path().absarc(x, y, radius, 0, 2 * Math.PI, true));
       for (const z of [-LIFT, TILE_THICK + LIFT]) {

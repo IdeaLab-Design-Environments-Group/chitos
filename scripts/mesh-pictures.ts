@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import type { PolyMesh } from "../src/model/design.js";
+import { printedTiles } from "../src/model/printed-tile.js";
 import type { Tile, Vec2 } from "../src/model/route-result.js";
-import { HINGE_COLOR, OPEN_COLOR, SEAM_COLOR, TILE_COLOR } from "../src/view/net-shapes.js";
+import { FLAT_CLOTH_COLOR, FLAT_TILE_COLOR, HINGE_COLOR, OPEN_COLOR, SEAM_COLOR } from "../src/view/net-shapes.js";
 import { stanceOf } from "../src/view/solid-stance.js";
 
 export interface Pictures {
@@ -53,14 +54,20 @@ function flatPicture(tiles: readonly Tile[]): string {
   const looks = {
     seam: `class="seam" stroke="${SEAM_COLOR}" stroke-width="1.4" stroke-dasharray="4 3.2"`,
     boundary: `class="open" stroke="${OPEN_COLOR}" stroke-width="1.4"`,
-    hinge: `class="hinge" stroke="${HINGE_COLOR}" stroke-width="2.2"`,
+    hinge: `class="hinge" stroke="${HINGE_COLOR}" stroke-width="1"`,
   };
   const lines = tiles.flatMap(({ id, flat, sides }) => sides.flatMap(({ kind, partnerFace }, k) => {
     if (kind === "hinge" && partnerFace < id) return [];
     const [[x1, y1], [x2, y2]] = [at(flat[k]!).split(","), at(flat[(k + 1) % flat.length]!).split(",")];
     return [`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${looks[kind]}/>`];
   }));
-  return svg([...tiles.map((t) => `<polygon points="${t.flat.map(at).join(" ")}" fill="${TILE_COLOR}"/>`), ...lines]);
+  const shape = (kind: string, outline: readonly Vec2[], fill: string): string => `<polygon class="${kind}" points="${outline.map(at).join(" ")}" fill="${fill}"/>`;
+  const plates = printedTiles({ faces: tiles, joints: [], components: [], result: null, colors: {} });
+  return svg([
+    ...tiles.map((t) => shape("cloth", t.flat, FLAT_CLOTH_COLOR)),
+    ...plates.map((plate) => shape("tile", plate, FLAT_TILE_COLOR)),
+    ...lines,
+  ]);
 }
 
 export const meshPictures = (tiles: readonly Tile[], mesh: PolyMesh): Pictures => ({ folded: foldedPicture(tiles, mesh), flat: flatPicture(tiles) });

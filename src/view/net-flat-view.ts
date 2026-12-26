@@ -1,14 +1,15 @@
 import { cableSizes } from "../model/cable-geometry.js";
 import { connectorFootprints } from "../model/export-seats.js";
-import { bodyOutline, courtyard, insetPolygon, jointName, padOutline, sideGaps } from "../model/net-outlines.js";
+import { bodyOutline, courtyard, jointName, padOutline } from "../model/net-outlines.js";
 import type { NetScene } from "../model/net-scene.js";
+import { printedTiles } from "../model/printed-tile.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2 } from "../model/route-result.js";
 import { el } from "./dom.js";
 import { textButton, toggle, type Toggle } from "./net-controls.js";
 import { NAME_SIZE, placeLabels } from "./net-labels.js";
 import {
-  BODY_COLOR, CELL_COLOR, CLOTH_EDGE_COLOR, FEMALE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR, MAGNET_COLOR, netColor,
-  OPEN_COLOR, PAD_COLOR, SEAM_COLOR, TILE_COLOR,
+  BODY_COLOR, CELL_COLOR, FEMALE_COLOR, FLAT_CLOTH_COLOR, FLAT_TILE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR, MAGNET_COLOR, netColor,
+  OPEN_COLOR, PAD_COLOR, SEAM_COLOR,
 } from "./net-shapes.js";
 import { circle, label, line, points, svgEl } from "./net-svg.js";
 
@@ -197,19 +198,20 @@ export class NetFlatView {
     return node;
   }
 
-  private drawTiles({ faces, joints }: NetScene): void {
+  private drawTiles(scene: NetScene): void {
     const layer = svgEl("g", { "data-layer": "tiles" }, this.drawing);
-    for (const tile of faces) {
+    const plates = printedTiles(scene);
+    scene.faces.forEach((tile, i) => {
       const g = svgEl("g", { "data-tile": tile.id }, layer);
-      svgEl("polygon", { points: points(tile.flat), fill: CLOTH_EDGE_COLOR }, g);
-      svgEl("polygon", { points: points(insetPolygon(tile.flat, sideGaps(tile, joints))), fill: TILE_COLOR }, g);
+      svgEl("polygon", { points: points(tile.flat), fill: FLAT_CLOTH_COLOR }, g);
+      svgEl("polygon", { points: points(plates[i]!), fill: FLAT_TILE_COLOR }, g);
       this.drawSides(g, tile);
-    }
+    });
   }
 
   private drawSides(g: Element, { flat, sides }: Tile): void {
     const looks = {
-      hinge: { stroke: HINGE_COLOR, "stroke-width": 0.8 },
+      hinge: { stroke: HINGE_COLOR, "stroke-width": 0.6 },
       seam: { stroke: SEAM_COLOR, "stroke-width": 0.5, "stroke-dasharray": "2 1.2" },
       boundary: { stroke: OPEN_COLOR, "stroke-width": 0.4 },
     };

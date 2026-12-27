@@ -1,4 +1,4 @@
-import type { PolyMesh } from "../model/design.js";
+import type { PatternTile } from "../model/design.js";
 import type { NetScene } from "../model/net-scene.js";
 import { text } from "./design-dom.js";
 import { el } from "./dom.js";
@@ -12,17 +12,17 @@ const loadFoldedView: FoldedLoader = async () => new (await import("./net-folded
 export class FoldedPane {
   readonly element = el("div", "folded-pane");
   private view: Awaited<ReturnType<FoldedLoader>> | null = null;
-  private shown: readonly [NetScene | null, PolyMesh | null] | null = null;
+  private shown: readonly [NetScene | null, readonly PatternTile[] | null] | null = null;
 
   constructor(private readonly load: FoldedLoader = loadFoldedView) {
     this.element.append(text("p", "net-note", "Loading the 3D view…"));
   }
 
-  /** `mesh` is the file the tiles were made from */
-  setScene(scene: NetScene | null, mesh: PolyMesh | null): void {
+  /** `pattern` tells which way up the solid stands */
+  setScene(scene: NetScene | null, pattern: readonly PatternTile[] | null): void {
     const first = this.shown === null;
-    this.shown = [scene, mesh];
-    this.view?.setScene(scene, mesh);
+    this.shown = [scene, pattern];
+    this.view?.setScene(scene, pattern);
     if (!first) return;
     this.load().then(
       (view) => {

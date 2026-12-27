@@ -1,12 +1,10 @@
-import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { importMesh } from "../../../src/pipeline/mesh-import.js";
 import { stanceOf } from "../../../src/view/solid-stance.js";
 import { ThreadingView } from "../../../src/view/threading-view.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import { childrenByClass, type MockElement } from "./mock-dom.js";
-import { button, descendants, installNetDom, type NetDom, routedScene, uninstallNetDom, withAttribute } from "./net-dom.js";
+import { button, descendants, installNetDom, type NetDom, routedScene, stood, uninstallNetDom, withAttribute } from "./net-dom.js";
 import { gpu, resetGpu } from "./three-stub.js";
 
 vi.mock("three", async (original) => (await import("./three-stub.js")).threeStub(original as () => Promise<any>));
@@ -53,12 +51,12 @@ describe("ThreadingView", () => {
     expect(by(view, "threading-panes")[0]!.hidden).toBe(false);
   });
 
-  it("plays the cable on the solid as its file has it, and keeps every cable on its tile", async () => {
-    const mesh = await importMesh("t.stl", new Uint8Array(readFileSync(new URL("../../../public/examples/sample-tetrahedron.stl", import.meta.url))));
+  it("plays the cable on the solid as its pattern stands it, and keeps every cable on its tile", () => {
     const scene = routedScene("tetra");
+    const pattern = stood(scene.faces, new THREE.Quaternion().setFromEuler(new THREE.Euler(2.1, -0.8, 0.6)));
     const view = open();
-    const drawn = (withMesh: boolean): { turn: THREE.Quaternion; tiles: THREE.Matrix4[]; cables: THREE.Matrix4[] } => {
-      view.setScene(scene, withMesh ? mesh : null);
+    const drawn = (upright: boolean): { turn: THREE.Quaternion; tiles: THREE.Matrix4[]; cables: THREE.Matrix4[] } => {
+      view.setScene(scene, upright ? pattern : null);
       scrub(view, 60);
       const root = gpu.lastScene as THREE.Scene;
       root.updateMatrixWorld(true);
@@ -70,7 +68,7 @@ describe("ThreadingView", () => {
     expect(before.cables.length).toBeGreaterThan(0);
     expect(after.cables).toHaveLength(before.cables.length);
     const lying = new THREE.Matrix4().makeRotationX(Math.PI);
-    const moved = new THREE.Matrix4().makeRotationFromQuaternion(stanceOf(scene.faces, mesh)!.turn).multiply(lying.invert());
+    const moved = new THREE.Matrix4().makeRotationFromQuaternion(stanceOf(pattern).turn).multiply(lying.invert());
     for (const key of ["tiles", "cables"] as const) before[key].forEach((matrix, i) => {
       moved.clone().multiply(matrix).elements.forEach((value, k) => expect(after[key][i]!.elements[k]).toBeCloseTo(value, 4));
     });

@@ -9,7 +9,7 @@ import { corners, everyNode, layer, readSvg, type SvgNode, texts } from "../fixt
 import { routedScene } from "../view/net-dom.js";
 
 const design = (name = "lamp"): Design =>
-  ({ version: 1, name, mesh: { vertices: [], faces: [] }, longestEdge: 60, maxTiles: 10, parts: [], nets: [], pads: [], jointPins: [] });
+  ({ version: 1, name, pattern: [], parts: [], nets: [], pads: [], jointPins: [] });
 const draw = (scene: NetScene, name?: string): SvgNode => readSvg(drillSvg({ design: design(name), scene }));
 const circles = (node: SvgNode): Record<string, string>[] => everyNode(node).filter((n) => n.tag === "circle").map((n) => n.attributes);
 const LAYERS = ["tiles", "hinges", "seams", "cable-holes", "tail-holes", "parts", "pads", "housings", "labels", "hole-numbers", "notes"];

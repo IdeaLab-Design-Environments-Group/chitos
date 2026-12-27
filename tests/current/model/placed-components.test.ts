@@ -13,7 +13,7 @@ const read = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../fixture
 
 function designOf(parts: DesignPart[], pads: Design["pads"] = []): Design {
   return {
-    version: 1, name: "t", mesh: { vertices: [], faces: [] }, longestEdge: 70, maxTiles: 12, parts,
+    version: 1, name: "t", pattern: [], parts,
     nets: [{ name: "PWR", color: "#f00" }, { name: "GND", color: "#222" }], pads, jointPins: [],
   };
 }

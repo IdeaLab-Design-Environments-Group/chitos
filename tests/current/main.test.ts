@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RouteResult } from "../../src/model/route-result.js";
-import { all, find, installDesignDom, result, textOf, tiles } from "./view/design-mock.js";
+import { all, emptyDesign, filledDesign, find, installDesignDom, result, textOf, tiles } from "./view/design-mock.js";
+import { serializeDesign } from "../../src/model/design-io.js";
 import { MockElement } from "./view/mock-dom.js";
 import { button, descendants, uninstallNetDom, withAttribute } from "./view/net-dom.js";
 
@@ -10,11 +11,10 @@ vi.mock("../../src/view/layout.js", () => ({ installResizableLayout: vi.fn() }))
 
 vi.mock("../../src/view/net-folded-view.js", () => ({ NetFoldedView: class { element = new MockElement("div"); setScene(): void {} } }));
 
-const client = { tiles: vi.fn(async () => tiles), route: vi.fn(), cancel: vi.fn() };
+const client = { tiles: vi.fn(async () => ({ tiles, pattern: emptyDesign.design.pattern })), route: vi.fn(), cancel: vi.fn() };
 vi.mock("../../src/services/router-client.js", async (original) => ({ ...(await original<object>()), browserRouterClient: () => client }));
 
-const TETRA = "solid t\n" + [[[0, 0, 0], [0, 1, 0], [1, 0, 0]], [[0, 0, 0], [1, 0, 0], [0, 0, 1]], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 0, 0], [0, 0, 1], [0, 1, 0]]]
-  .map((f) => `facet normal 0 0 0\nouter loop\n${f.map((v) => `vertex ${v.join(" ")}`).join("\n")}\nendloop\nendfacet`).join("\n") + "\nendsolid t\n";
+const HOUSE = serializeDesign({ ...filledDesign.design, name: "House" }, tiles);
 
 describe("main.ts", () => {
   let page: Record<string, MockElement>;
@@ -30,7 +30,7 @@ describe("main.ts", () => {
     const items = new Map<string, string>();
     (window as any).localStorage = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => items.set(k, v) };
     vi.stubGlobal("location", { hash: "#/" });
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(TETRA)));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(HOUSE)));
   });
 
   afterEach(() => {
@@ -112,7 +112,7 @@ describe("main.ts", () => {
     await start();
     (window as any).dispatch("pagehide", {});
     const { loadDraft } = await import("../../src/model/design-io.js");
-    expect(loadDraft((window as any).localStorage)?.name).toBe("House");
+    expect(loadDraft((window as any).localStorage)?.design.name).toBe("House");
   });
 
   it("works without storage", async () => {

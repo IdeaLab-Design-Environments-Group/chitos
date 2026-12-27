@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import type { PolyMesh } from "../src/model/design.js";
+import type { PatternTile } from "../src/model/design.js";
 import { printedTiles } from "../src/model/printed-tile.js";
 import type { Tile, Vec2 } from "../src/model/route-result.js";
 import { FLAT_CLOTH_COLOR, FLAT_TILE_COLOR, HINGE_COLOR, OPEN_COLOR, SEAM_COLOR } from "../src/view/net-shapes.js";
-import { LYING, stanceOf } from "../src/view/solid-stance.js";
+import { stanceOf } from "../src/view/solid-stance.js";
 
 export interface Pictures {
   folded: string;
@@ -29,8 +29,8 @@ const svg = (shapes: readonly string[]): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SIZE} ${SIZE}" stroke-linecap="round" stroke-linejoin="round">\n${shapes.join("\n")}\n</svg>\n`;
 
 /** The solid as the folded view first shows it */
-function foldedPicture(tiles: readonly Tile[], mesh: PolyMesh): string {
-  const stance = stanceOf(tiles, mesh) ?? LYING;
+function foldedPicture(tiles: readonly Tile[], pattern: readonly PatternTile[]): string {
+  const stance = stanceOf(pattern);
   const right = new THREE.Vector3(0, 0, 1).cross(stance.from).normalize();
   const up = stance.from.clone().cross(right);
   const toView = (v: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(v.dot(right), v.dot(up), v.dot(stance.from));
@@ -69,4 +69,4 @@ function flatPicture(tiles: readonly Tile[]): string {
   ]);
 }
 
-export const meshPictures = (tiles: readonly Tile[], mesh: PolyMesh): Pictures => ({ folded: foldedPicture(tiles, mesh), flat: flatPicture(tiles) });
+export const modelPictures = (tiles: readonly Tile[], pattern: readonly PatternTile[]): Pictures => ({ folded: foldedPicture(tiles, pattern), flat: flatPicture(tiles) });

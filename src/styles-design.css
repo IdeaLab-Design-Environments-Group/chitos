@@ -45,12 +45,8 @@
 button.dropzone { width: 100%; padding: 1.3rem 1rem; font: inherit; color: inherit; }
 .model-about { margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px solid var(--border); }
 .model-about[hidden] { display: none; }
-.model-name-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.model-name-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.8rem; }
 .model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.model-size { display: flex; gap: 1.4rem; margin: 0.8rem 0; }
-.model-field { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; }
-.model-field-row { display: flex; align-items: center; gap: 0.35rem; }
-.model-unit { color: var(--muted); }
 .model-facts dt { display: flex; align-items: center; gap: 0.45rem; }
 .model-facts .net-swatch { width: 18px; }
 .model-notes { margin: 0 0 0.6rem; padding-left: 1.1rem; font-size: 0.8rem; }

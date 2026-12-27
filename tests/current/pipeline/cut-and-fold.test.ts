@@ -81,7 +81,6 @@ function expectSound(tiles: readonly PatternTile[]): void {
   }
   expect(overlaps(tiles)).toBe(0);
   expect(partMatches(tiles)).toBe(0);
-  tiles[0]!.folded.forEach((p, i) => expect(apart(p, [...tiles[0]!.flat[i]!, 0])).toBeLessThan(1e-6));
 }
 
 const CONVEX = ["cube", "pyramid", "hex-pyramid", "house", "church"];

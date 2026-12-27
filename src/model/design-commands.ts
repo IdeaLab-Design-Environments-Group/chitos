@@ -1,11 +1,12 @@
 /** Edits of a design. Each returns a new design and leaves the old one as it was. */
 import { AppError } from "../core/errors.js";
-import type { Design, DesignPart, PolyMesh } from "./design.js";
+import type { Design, DesignPart, PatternTile } from "./design.js";
 import { GND_COLOUR, nextNetColour, PWR_COLOUR } from "./net-palette.js";
-import type { Tile, TileSet, Vec2 } from "./route-result.js";
-import { matchTiles, oneTurn } from "./tile-match.js";
+import type { Vec2 } from "./route-result.js";
 
+/** mm. Models are made this large */
 export const DEFAULT_LONGEST_EDGE = 70;
+/** Denser models are simplified to this many tiles, so that parts and connectors have room */
 export const DEFAULT_MAX_TILES = 12;
 export const MIN_JOINT_PINS = 2;
 export const MAX_JOINT_PINS = 5;
@@ -30,19 +31,19 @@ const PART_PREFIXES: readonly (readonly [RegExp, string])[] = [
   [/^Q_/, "Q"],
 ];
 
-export function newDesign(name: string, mesh: PolyMesh): Design {
+export function newDesign(name: string, pattern: readonly PatternTile[]): Design {
   return {
     version: 1,
     name,
-    mesh,
-    longestEdge: DEFAULT_LONGEST_EDGE,
-    maxTiles: DEFAULT_MAX_TILES,
+    pattern,
     parts: [],
     nets: SUPPLY_NETS,
     pads: [],
     jointPins: [],
   };
 }
+
+const oneTurn = (degrees: number): number => ((degrees % 360) + 360) % 360;
 
 /** Lowest free id for a footprint, such as D3 */
 export function nextPartId(parts: readonly DesignPart[], footprint: string): string {
@@ -128,38 +129,4 @@ export function setJointPins(design: Design, joint: number, pins: number | null)
   const jointPins = Array.from({ length: count }, (_, i) => (i === joint ? pins : design.jointPins[i] ?? null));
   while (jointPins.at(-1) === null) jointPins.pop();
   return { ...design, jointPins };
-}
-
-/** Keeps the tiles as they are, so that part positions stay valid */
-export function withPattern(design: Design, tiles: TileSet): Design {
-  return { ...design, pattern: tiles.faces.map(({ flat, folded }) => ({ flat, folded })) };
-}
-
-function withoutPattern({ pattern: _, ...design }: Design): Design {
-  return design;
-}
-
-/** The tiles change with it: make them again, then call refitParts. */
-export function setLongestEdge(design: Design, longestEdge: number): Design {
-  if (!(longestEdge > 0) || longestEdge === Infinity) throw new AppError("create", "the longest edge must be more than 0 mm");
-  return { ...withoutPattern(design), longestEdge };
-}
-
-/** The tiles change with it: make them again, then call refitParts. */
-export function setMaxTiles(design: Design, maxTiles: number): Design {
-  if (!Number.isInteger(maxTiles) || maxTiles < 1) throw new AppError("create", "the tile limit must be a whole number from 1");
-  return { ...withoutPattern(design), maxTiles };
-}
-
-/**
- * Moves parts along when the tiles are made again, to the same place of the folded solid. Parts whose place is gone are removed.
- * Where the tiles are numbered another way the joints are too, so their pins go back to the default.
- */
-export function refitParts(design: Design, before: readonly Tile[], after: readonly Tile[]): Design {
-  const match = matchTiles(before, after);
-  const start = match?.sameTiles ? design : { ...design, jointPins: [] };
-  return design.parts.reduce((d, part) => {
-    const place = match?.find(part);
-    return place ? editPart(d, part.id, (p) => ({ ...p, ...place })) : removePart(d, part.id);
-  }, start);
 }

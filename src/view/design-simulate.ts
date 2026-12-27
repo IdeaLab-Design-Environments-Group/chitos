@@ -1,4 +1,4 @@
-import type { PolyMesh } from "../model/design.js";
+import type { PatternTile } from "../model/design.js";
 import type { NetScene } from "../model/net-scene.js";
 import { button, text } from "./design-dom.js";
 import { enterFocusScope } from "./dialog-focus.js";
@@ -12,14 +12,14 @@ export interface SimulateScenes {
   /** The design changed since it was routed */
   outOfDate: boolean;
   /** The file the tiles were made from */
-  mesh: PolyMesh | null;
+  pattern: readonly PatternTile[] | null;
 }
 
 type Tab = "fold" | "threading";
 
 export interface StageView {
   element: HTMLElement;
-  setScene(scene: NetScene | null, mesh: PolyMesh | null): void;
+  setScene(scene: NetScene | null, pattern: readonly PatternTile[] | null): void;
   dispose(): void;
   /** Only a view that folds has it. 0 flat, 1 folded */
   setFold?(t: number): void;
@@ -43,7 +43,7 @@ export class SimulateDialog {
   private readonly note = text("p", "simulate-note", "The design changed after this routing. Route again to thread the design you have now.");
   private readonly stage = el("div", "simulate-stage");
   private leaveFocus: (() => void) | null = null;
-  private scenes: SimulateScenes = { folded: null, threading: null, outOfDate: false, mesh: null };
+  private scenes: SimulateScenes = { folded: null, threading: null, outOfDate: false, pattern: null };
   private tab: Tab = "fold";
   private view: StageView | null = null;
   private shown: NetScene | null = null;
@@ -152,7 +152,7 @@ export class SimulateDialog {
     const scene = this.tab === "fold" ? this.scenes.folded : this.scenes.threading;
     if (!this.view || scene === this.shown) return;
     this.shown = scene;
-    this.view.setScene(scene, this.scenes.mesh);
+    this.view.setScene(scene, this.scenes.pattern);
   }
 
   private showNote(): void {

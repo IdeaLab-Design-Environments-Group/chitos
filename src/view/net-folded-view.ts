@@ -1,4 +1,4 @@
-import type { PolyMesh } from "../model/design.js";
+import type { PatternTile } from "../model/design.js";
 import type { NetScene } from "../model/net-scene.js";
 import { el } from "./dom.js";
 import { prefersReducedMotion, slider, textButton, toggle, type Toggle } from "./net-controls.js";
@@ -60,10 +60,10 @@ export class NetFoldedView {
     this.foldCb = cb;
   }
 
-  /** `mesh` is the file the tiles were made from, to show the solid the same way up */
-  setScene(scene: NetScene | null, mesh: PolyMesh | null = null): void {
+  /** `pattern` tells which way up the solid stands */
+  setScene(scene: NetScene | null, pattern: readonly PatternTile[] | null = null): void {
     this.scene = scene;
-    this.stance = (scene && mesh && stanceOf(scene.faces, mesh)) ?? LYING;
+    this.stance = stanceOf(pattern);
     for (const { item, routed } of this.toggles) item.hidden = routed && !scene?.result;
     this.rebuild();
     if (!scene) return;

@@ -7,7 +7,7 @@ import type { RouteResult, TileSet } from "../../../src/model/route-result.js";
 const read = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), "utf8")) as T;
 const tiles = read<TileSet>("tetra-tiles");
 const result = read<RouteResult>("tetra-result");
-const empty = newDesign("t", { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces: [[0, 1, 2]] });
+const empty = newDesign("t", []);
 const lit = assignPad(addPart(empty, { footprint: "LED_1206", tile: 0, pos: [70, 40], rot: 0 }), "D1", "1", "GND");
 const tiled = (design = lit, set = tiles): TiledDesign => ({ design, tiles: set });
 

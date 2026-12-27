@@ -1,8 +1,9 @@
 /** Page side of the router. The WASM core blocks its worker, so stopping it means ending the worker. */
 import { AppError, toAppError } from "../core/errors.js";
-import type { Design } from "../model/design.js";
-import type { RouteResult, TileSet } from "../model/route-result.js";
+import type { Design, PolyMesh } from "../model/design.js";
+import type { RouteResult } from "../model/route-result.js";
 import { loadFootprints } from "./footprint-files.js";
+import type { MadeTiles } from "./make-tiles.js";
 import type { RouterJob, RouterReply } from "./router-jobs.js";
 
 /** Subset of Worker used here, fakeable in tests. */
@@ -13,8 +14,8 @@ export interface RouterWorker {
   onerror: ((e: { message: string }) => void) | null;
 }
 
-/** The pattern is joined as it is, without one new tiles are made */
-export type TilesInput = Pick<Design, "mesh" | "longestEdge" | "maxTiles" | "pattern">;
+/** A mesh is cut and folded, a pattern is joined as it is */
+export type TilesInput = { mesh: PolyMesh; longestEdge: number; maxTiles: number } | Pick<Design, "pattern">;
 
 /** A job, tiles included, ended by cancel() or by a newer job */
 export class RouteStopped extends AppError {
@@ -30,7 +31,7 @@ export class RouteStopped extends AppError {
 
 export interface RouterClient {
   /** Ends every job before it */
-  tiles(input: TilesInput): Promise<TileSet>;
+  tiles(input: TilesInput): Promise<MadeTiles>;
   route(design: Design, options?: { onSolution?: (result: RouteResult) => void }): Promise<RouteResult>;
   /** Ends the running and waiting jobs, which reject with RouteStopped */
   cancel(): void;
@@ -101,8 +102,7 @@ export function createRouterClient(deps: {
   };
 
   return {
-    tiles: ({ mesh, longestEdge, maxTiles, pattern }) =>
-      begin("tiles", (id) => post({ id, kind: "tiles", coreUrl, input: JSON.stringify(pattern ? { pattern } : { mesh, longestEdge, maxTiles }) })),
+    tiles: (input) => begin("tiles", (id) => post({ id, kind: "tiles", coreUrl, input: JSON.stringify(input) })),
     route: (design, { onSolution } = {}) =>
       begin("route", (id) => {
         deps.loadFootprints(design.parts.map((p) => p.footprint)).then(

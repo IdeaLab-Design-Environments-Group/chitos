@@ -6,8 +6,7 @@ import { tilesStl } from "../../../src/model/export-solid.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 
 const design: Design = {
-  version: 1, name: "Night light", mesh: { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], faces: [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]] },
-  longestEdge: 60, maxTiles: 40, parts: [], nets: [], pads: [], jointPins: [],
+  version: 1, name: "Night light", pattern: mixedRouted.faces.map(({ flat, folded }) => ({ flat, folded })), parts: [], nets: [], pads: [], jointPins: [],
 };
 const names = (scene: typeof mixedRouted) => exportFiles({ design, scene }).map((f) => f.filename);
 
@@ -27,7 +26,7 @@ describe("fileStem", () => {
 describe("exportFiles", () => {
   it("names every file after the design", () => {
     expect(names(mixedRouted)).toEqual([
-      "Night-light-tiles.svg", "Night-light-tiles.stl", "Night-light-parts.csv", "Night-light-cables.csv", "Night-light-threading.html", "Night-light.json",
+      "Night-light-tiles.svg", "Night-light-tiles.stl", "Night-light-parts.csv", "Night-light-cables.csv", "Night-light-threading.html", "Night-light.fkld",
     ]);
   });
 
@@ -38,7 +37,7 @@ describe("exportFiles", () => {
     expect(parts).toMatch(/^\uFEFFKind,/);
     expect(cables).toMatch(/^\uFEFFCable,/);
     expect(guide).toMatch(/^<!doctype html>/);
-    expect(parseDesign(json as string)).toEqual(design);
+    expect(parseDesign(json as string)).toMatchObject({ design, result: mixedRouted.result });
   });
 
   it("holds back what is only cables until there are some", () => {

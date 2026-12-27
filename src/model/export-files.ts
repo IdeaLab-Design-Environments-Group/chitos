@@ -9,6 +9,8 @@ import type { NetScene } from "./net-scene.js";
 export interface ExportSource {
   design: Design;
   scene: NetScene;
+  /** The design changed after it was routed */
+  stale?: boolean;
 }
 
 export interface ExportFile {
@@ -33,7 +35,7 @@ export function fileStem(name: string): string {
 }
 
 export function exportFiles(source: ExportSource): ExportFile[] {
-  const { design, scene } = source;
+  const { design, scene, stale } = source;
   const stem = fileStem(design.name);
   const routed = scene.result !== null;
   const lacking = (what: string): string => (routed ? "" : ` No ${what} until it is routed.`);
@@ -65,9 +67,9 @@ export function exportFiles(source: ExportSource): ExportFile[] {
       content: () => threadingGuideHtml(source),
     },
     {
-      filename: `${stem}.json`, title: "Design", type: "application/json",
-      about: "The design itself, to open here again.",
-      content: () => serializeDesign(design),
+      filename: `${stem}.fkld`, title: "Design", type: "application/json",
+      about: "The pattern with its circuit as an FKLD file, to open here again or in any FOLD program.",
+      content: () => serializeDesign(design, scene, stale ? null : scene.result),
     },
   ];
 }

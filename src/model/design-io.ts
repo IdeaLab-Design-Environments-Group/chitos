@@ -1,143 +1,164 @@
-/** Design files and the autosaved draft. Same rules as schema/design.schema.json, plus the references inside. */
+/** Designs as FKLD files, with the circuit in FKLD's circuit extension, and the autosaved draft */
+import circuit from "fkld/dist/extensions/circuit/index.js";
 import { AppError } from "../core/errors.js";
-import { MAX_JOINT_PINS, MIN_JOINT_PINS } from "./design-commands.js";
-import type { Design, DesignNet, DesignPad, DesignPart, PatternTile, PolyMesh } from "./design.js";
+import { DEFAULT_LONGEST_EDGE, MAX_JOINT_PINS, MIN_JOINT_PINS, newDesign } from "./design-commands.js";
+import type { Design, PatternTile } from "./design.js";
 import { fabFootprint } from "./fab-library.js";
-import type { Vec2, Vec3 } from "./route-result.js";
+import { edgeOfSide, facesWithoutFlatEdges, type FoldFile, foldPattern, sideOfEdge, type TileSideRef, tilesOfFaces, withLongestSide, withoutStraightCorners } from "./fkld-pattern.js";
+import { nextNetColour } from "./net-palette.js";
+import type { Joint, RouteResult, TileSet } from "./route-result.js";
 
-const VERSION = 1;
+const ROUTER = "chitos";
+const RESULT_VERSION = 2;
+const FKLD_VERSION = "0.1.0";
 const DRAFT_KEY = "chitos.draft";
+
+/** File extensions parseDesign reads, without the dot */
+export const DESIGN_EXTENSIONS: readonly string[] = ["fkld", "fold", "json"];
 
 export type DraftStorage = Pick<Storage, "getItem" | "setItem">;
 
-export const serializeDesign = (design: Design): string => JSON.stringify(design);
+export interface OpenedDesign {
+  design: Design;
+  /** Chosen connector sizes, for withConnectors() once the tiles are joined */
+  connectors: readonly (TileSideRef & { pins: number })[];
+  result: RouteResult | null;
+}
 
-/** Throws AppError("parse") naming the first thing wrong. */
-export function parseDesign(text: string): Design {
-  let json: unknown;
+/** `result` is a routing of this very design */
+export function serializeDesign(design: Design, { faces, joints }: Pick<TileSet, "faces" | "joints">, result: RouteResult | null = null): string {
+  const file: FoldFile = {
+    file_spec: 1.2,
+    file_creator: "Traceform 2.0",
+    file_title: design.name,
+    file_classes: ["singleModel"],
+    "fkld:meta_fkldSpec": FKLD_VERSION,
+    ...foldPattern(design.pattern, faces),
+  };
+  return JSON.stringify(circuit.set(file, {
+    ...circuit.empty(),
+    parts: design.parts.map(({ tile, ...part }) => ({ ...part, face: tile })),
+    nets: design.nets,
+    pads: design.pads,
+    connectors: joints.flatMap(({ faceA, sideA }, i) => {
+      const pins = design.jointPins[i] ?? null;
+      return pins === null ? [] : [{ edge: edgeOfSide(file, { tile: faceA, side: sideA }), pins }];
+    }),
+    ...(design.params && { params: design.params }),
+    ...(result && { routing: { router: ROUTER, result } }),
+  }));
+}
+
+/** Reads a design, or a bare FKLD or FOLD pattern with its folded form. Throws AppError("parse") naming the first thing wrong. */
+export function parseDesign(text: string, name = "design"): OpenedDesign {
+  let file: unknown;
   try {
-    json = JSON.parse(text);
+    file = JSON.parse(text);
   } catch (err) {
-    throw new AppError("parse", `The design is not JSON: ${err instanceof Error ? err.message : String(err)}`, err);
+    throw new AppError("parse", `${name} is not JSON: ${err instanceof Error ? err.message : String(err)}`, err);
   }
-  const version = isRecord(json) ? json.version : undefined;
-  if (!Number.isInteger(version)) throw new AppError("parse", "This is not a chitos design: it has no version.");
-  if (version !== VERSION) {
-    const age = (version as number) > VERSION ? "newer" : "older";
-    throw new AppError("parse", `The design has version ${version}, from a ${age} chitos. This one reads version ${VERSION}.`);
+  if (!isRecord(file)) throw new AppError("parse", `${name} is not an FKLD file.`);
+  if ("pattern" in file || "mesh" in file) return readEarlyDesign(file);
+  if (!Array.isArray(file.faces_vertices) || !Array.isArray(file.vertices_coords)) {
+    throw new AppError("parse", `${name} is not an FKLD file: it has no pattern.`);
   }
-  const design = readDesign(json);
-  checkReferences(design);
-  return design;
+  return readFkld(file as FoldFile, name);
+}
+
+function readFkld(file: FoldFile, name: string): OpenedDesign {
+  const flat = file.vertices_coords!;
+  const folded = file.file_frames?.find((f) => f.frame_classes?.includes("foldedForm"))?.vertices_coords;
+  if (!folded || folded.length !== flat.length) fail("it does not say how it looks folded");
+  checkGeometry(file, folded);
+  const title = typeof file.file_title === "string" && file.file_title !== "" ? file.file_title : name;
+  const block = readCircuit(file);
+  if (!block) {
+    const tiles = withoutStraightCorners(tilesOfFaces(facesWithoutFlatEdges(file), flat, folded));
+    return { design: newDesign(title, withLongestSide(tiles, DEFAULT_LONGEST_EDGE)), connectors: [], result: null };
+  }
+  const design = designOf(title, tilesOfFaces(file.faces_vertices!, flat, folded), block);
+  const connectors = block.connectors.map(({ edge, pins }, i) => {
+    if (pins < MIN_JOINT_PINS || pins > MAX_JOINT_PINS) fail(`connectors[${i}] has ${pins} pins, not ${MIN_JOINT_PINS} to ${MAX_JOINT_PINS}`);
+    return { ...(sideOfEdge(file, edge) ?? fail(`connectors[${i}] is on no tile`)), pins };
+  });
+  return { design, connectors, result: resultOf(block, design) };
+}
+
+function checkGeometry({ vertices_coords = [], edges_vertices = [], faces_vertices = [] }: FoldFile, folded: readonly (readonly number[])[]): void {
+  const numbers = (p: unknown, count: number): boolean => Array.isArray(p) && p.length >= count && p.every(Number.isFinite);
+  const vertex = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0 && (v as number) < vertices_coords.length;
+  const check = (list: readonly unknown[], what: string, ok: (item: unknown) => boolean): void => {
+    const bad = list.findIndex((item) => !ok(item));
+    if (bad >= 0) fail(`${what} ${bad} is damaged`);
+  };
+  if (faces_vertices.length === 0) fail("it has no faces");
+  check(vertices_coords, "vertex", (p) => numbers(p, 2));
+  check(folded, "folded vertex", (p) => numbers(p, 3));
+  check(edges_vertices, "edge", (e) => Array.isArray(e) && e.length === 2 && e.every(vertex));
+  check(faces_vertices, "face", (f) => Array.isArray(f) && f.length >= 3 && f.every(vertex));
+}
+
+function readCircuit(file: object): circuit.Circuit | null {
+  const [problem] = circuit.validate(file);
+  if (problem) fail(problem.replace(/^meta_circuit\.?/, "its circuit has "));
+  return circuit.get(file);
+}
+
+function designOf(name: string, pattern: readonly PatternTile[], block: circuit.Circuit): Design {
+  const parts = block.parts.map(({ id, footprint, face, pos, rot }) => ({ id, footprint, tile: face, pos, rot }));
+  const nets = block.nets.reduce<{ name: string; color: string }[]>((all, net) => [...all, { name: net.name, color: net.color ?? nextNetColour(all.map((n) => n.color)) }], []);
+  parts.forEach((p) => {
+    if (!fabFootprint(p.footprint)) fail(`the footprint "${p.footprint}" of ${p.id} is not in the fab library`);
+  });
+  block.pads.forEach(({ part, pad }) => {
+    const { footprint } = parts.find((p) => p.id === part)!;
+    if (!fabFootprint(footprint)!.pads.some((p) => p.name === pad)) fail(`${footprint} (${part}) has no pad "${pad}"`);
+  });
+  return { ...newDesign(name, pattern), parts, nets, pads: block.pads.map(({ part, pad, net }) => ({ part, pad, net })), ...(block.params && { params: block.params }) };
+}
+
+/** Another router's result, or one of another version, is left aside: the design can be routed again */
+function resultOf({ routing }: circuit.Circuit, { pattern }: Design): RouteResult | null {
+  if (routing?.router !== ROUTER) return null;
+  const result = routing.result as RouteResult;
+  const lists = [result.faces, result.joints, result.nets, result.holes, result.pogoPairs, result.pogoConnectors, result.threading];
+  return (result.version as number) === RESULT_VERSION && lists.every(Array.isArray) && result.faces.length === pattern.length ? result : null;
+}
+
+/** Designs saved before they were FKLD files. Their solid lies on its first tile. */
+function readEarlyDesign(json: Record<string, unknown>): OpenedDesign {
+  if (!Array.isArray(json.pattern)) fail("it was saved without its tiles by an early version. Open its model file again");
+  const pattern = (json.pattern as PatternTile[]).map(({ flat, folded }) => ({ flat, folded: folded.map(([x, y, z]) => [x, -y, -z] as const) }));
+  const { parts, nets, pads, params, jointPins } = json as unknown as Design;
+  const block = readCircuit({
+    faces_vertices: pattern,
+    [circuit.KEY]: { ...circuit.empty(), parts: parts.map(({ tile, ...part }) => ({ ...part, face: tile })), nets, pads, ...(params && { params }) },
+  })!;
+  return { design: { ...designOf(String(json.name), pattern, block), jointPins }, connectors: [], result: null };
+}
+
+/** Puts the chosen connector sizes on the joints their sides belong to */
+export function withConnectors({ design, connectors }: OpenedDesign, joints: readonly Joint[]): Design {
+  if (connectors.length === 0) return design;
+  const pinsAt = new Map(connectors.map(({ tile, side, pins }) => [`${tile} ${side}`, pins]));
+  const jointPins = joints.map((j) => pinsAt.get(`${j.faceA} ${j.sideA}`) ?? pinsAt.get(`${j.faceB} ${j.sideB}`) ?? null);
+  while (jointPins.at(-1) === null) jointPins.pop();
+  return { ...design, jointPins };
 }
 
 /** Throws AppError("io") if the browser has no room for it. */
-export function saveDraft(storage: DraftStorage, design: Design): void {
+export function saveDraft(storage: DraftStorage, design: Design, tiles: TileSet): void {
   try {
-    storage.setItem(DRAFT_KEY, serializeDesign(design));
+    storage.setItem(DRAFT_KEY, serializeDesign(design, tiles));
   } catch (err) {
     throw new AppError("io", "The design is too large to autosave in this browser, save it to a file.", err);
   }
 }
 
 /** The autosaved design, or null. Throws like parseDesign if it is damaged. */
-export function loadDraft(storage: DraftStorage): Design | null {
+export function loadDraft(storage: DraftStorage): OpenedDesign | null {
   const text = storage.getItem(DRAFT_KEY);
   return text === null ? null : parseDesign(text);
-}
-
-function readDesign(json: unknown): Design {
-  const d = fields(json, "", ["version", "name", "mesh", "longestEdge", "maxTiles", "parts", "nets", "pads", "jointPins"], ["pattern", "params"]);
-  return {
-    version: VERSION,
-    name: text(d.name, "name"),
-    mesh: readMesh(d.mesh),
-    longestEdge: positive(d.longestEdge, "longestEdge"),
-    maxTiles: whole(d.maxTiles, "maxTiles", 1),
-    parts: list(d.parts, "parts", readPart),
-    nets: list(d.nets, "nets", readNet),
-    pads: list(d.pads, "pads", readPad),
-    jointPins: list(d.jointPins, "jointPins", (v, at) => (v === null ? null : whole(v, at, MIN_JOINT_PINS, MAX_JOINT_PINS))),
-    ...(d.pattern === undefined ? {} : { pattern: list(d.pattern, "pattern", readTile, 1) }),
-    ...(d.params === undefined ? {} : { params: readParams(d.params) }),
-  };
-}
-
-function readMesh(json: unknown): PolyMesh {
-  const m = fields(json, "mesh", ["vertices", "faces"]);
-  return {
-    vertices: list(m.vertices, "mesh.vertices", (v, at) => numbers(v, at, 3) as unknown as Vec3, 3),
-    faces: list(m.faces, "mesh.faces", (f, at) => list(f, at, (v, corner) => whole(v, corner, 0), 3), 1),
-  };
-}
-
-function readTile(json: unknown, at: string): PatternTile {
-  const t = fields(json, at, ["flat", "folded"]);
-  return {
-    flat: list(t.flat, `${at}.flat`, (p, corner) => numbers(p, corner, 2) as unknown as Vec2, 3),
-    folded: list(t.folded, `${at}.folded`, (p, corner) => numbers(p, corner, 3) as unknown as Vec3, 3),
-  };
-}
-
-function readPart(json: unknown, at: string): DesignPart {
-  const p = fields(json, at, ["id", "footprint", "tile", "pos", "rot"]);
-  return {
-    id: filled(p.id, `${at}.id`),
-    footprint: filled(p.footprint, `${at}.footprint`),
-    tile: whole(p.tile, `${at}.tile`, 0),
-    pos: numbers(p.pos, `${at}.pos`, 2) as unknown as Vec2,
-    rot: number(p.rot, `${at}.rot`),
-  };
-}
-
-function readNet(json: unknown, at: string): DesignNet {
-  const n = fields(json, at, ["name", "color"]);
-  return { name: filled(n.name, `${at}.name`), color: text(n.color, `${at}.color`) };
-}
-
-function readPad(json: unknown, at: string): DesignPad {
-  const p = fields(json, at, ["part", "pad", "net"]);
-  return { part: text(p.part, `${at}.part`), pad: filled(p.pad, `${at}.pad`), net: text(p.net, `${at}.net`) };
-}
-
-function readParams(json: unknown): Record<string, number> {
-  if (!isRecord(json)) fail("params must be an object");
-  return Object.fromEntries(Object.entries(json).map(([key, v]) => [key, number(v, `params.${key}`)]));
-}
-
-function checkReferences({ mesh, pattern = [], parts, nets, pads }: Design): void {
-  mesh.faces.forEach((face, i) => {
-    const outside = face.find((v) => v >= mesh.vertices.length);
-    if (outside !== undefined) fail(`mesh.faces[${i}] uses vertex ${outside} but there are ${mesh.vertices.length}`);
-  });
-  pattern.forEach(({ flat, folded }, i) => {
-    if (flat.length !== folded.length) fail(`pattern[${i}] has ${flat.length} corners flat and ${folded.length} folded`);
-  });
-  checkUnique(parts.map((p) => p.id), "parts", "id");
-  checkUnique(nets.map((n) => n.name), "nets", "name");
-  parts.forEach((p, i) => {
-    if (!fabFootprint(p.footprint)) fail(`parts[${i}].footprint "${p.footprint}" is not in the fab library`);
-  });
-  const partById = new Map(parts.map((p) => [p.id, p]));
-  const netNames = new Set(nets.map((n) => n.name));
-  const wired = new Set<string>();
-  pads.forEach(({ part, pad, net }, i) => {
-    const owner = partById.get(part);
-    if (!owner) fail(`pads[${i}].part "${part}" is not in the design`);
-    if (!netNames.has(net)) fail(`pads[${i}].net "${net}" is not in the design`);
-    if (!fabFootprint(owner.footprint)!.pads.some((p) => p.name === pad)) fail(`pads[${i}].pad "${pad}" is not a pad of ${owner.footprint}`);
-    const key = JSON.stringify([part, pad]);
-    if (wired.has(key)) fail(`pads[${i}] puts pad ${pad} of ${part} on a second net`);
-    wired.add(key);
-  });
-}
-
-function checkUnique(values: readonly string[], listName: string, key: string): void {
-  const seen = new Set<string>();
-  values.forEach((v, i) => {
-    if (seen.has(v)) fail(`${listName}[${i}].${key} "${v}" is used twice`);
-    seen.add(v);
-  });
 }
 
 function fail(what: string): never {
@@ -145,51 +166,3 @@ function fail(what: string): never {
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** Checks the keys of an object. `at` is empty for the design itself. */
-function fields(json: unknown, at: string, required: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
-  if (!isRecord(json)) fail(`${at} must be an object`);
-  const missing = required.find((key) => !(key in json));
-  if (missing !== undefined) fail(`${at === "" ? "" : `${at}.`}${missing} is missing`);
-  const unknown = Object.keys(json).find((key) => !required.includes(key) && !optional.includes(key));
-  if (unknown !== undefined) fail(`${at === "" ? "it" : at} has an unknown field "${unknown}"`);
-  return json;
-}
-
-function list<T>(json: unknown, at: string, read: (item: unknown, at: string) => T, atLeast = 0): T[] {
-  if (!Array.isArray(json)) fail(`${at} must be a list`);
-  if (json.length < atLeast) fail(`${at} must have at least ${atLeast} ${atLeast === 1 ? "entry" : "entries"}`);
-  return json.map((item, i) => read(item, `${at}[${i}]`));
-}
-
-function numbers(json: unknown, at: string, count: number): number[] {
-  if (!Array.isArray(json) || json.length !== count || !json.every((v) => typeof v === "number")) fail(`${at} must be ${count} numbers`);
-  return json as number[];
-}
-
-function number(json: unknown, at: string): number {
-  if (typeof json !== "number") fail(`${at} must be a number`);
-  return json;
-}
-
-function positive(json: unknown, at: string): number {
-  if (number(json, at) <= 0) fail(`${at} must be more than 0`);
-  return json as number;
-}
-
-function whole(json: unknown, at: string, min: number, max = Infinity): number {
-  if (!Number.isInteger(json) || (json as number) < min || (json as number) > max) {
-    fail(`${at} must be a whole number from ${min}${max === Infinity ? "" : ` to ${max}`}`);
-  }
-  return json as number;
-}
-
-function text(json: unknown, at: string): string {
-  if (typeof json !== "string") fail(`${at} must be text`);
-  return json;
-}
-
-function filled(json: unknown, at: string): string {
-  if (text(json, at) === "") fail(`${at} must not be empty`);
-  return json as string;
-}

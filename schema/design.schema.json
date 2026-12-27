@@ -2,14 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "chitos/design.schema.json",
   "title": "chitos design",
-  "description": "A saved project and the router's input. Lengths in mm. Part positions are flat-net coordinates of the tiles made from mesh, longestEdge and maxTiles.",
+  "description": "The router's input. Saved designs are FKLD files, from which the app makes this. Lengths in mm. Part positions are flat-net coordinates of the pattern.",
   "type": "object",
   "required": [
     "version",
     "name",
-    "mesh",
-    "longestEdge",
-    "maxTiles",
+    "pattern",
     "parts",
     "nets",
     "pads",
@@ -41,48 +39,8 @@
     "name": {
       "type": "string"
     },
-    "mesh": {
-      "description": "Source surface in file units, faces CCW seen from outside where the file says so",
-      "type": "object",
-      "required": [
-        "vertices",
-        "faces"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "vertices": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/vec3"
-          },
-          "minItems": 3
-        },
-        "faces": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "array",
-            "minItems": 3,
-            "items": {
-              "type": "integer",
-              "minimum": 0
-            }
-          }
-        }
-      }
-    },
-    "longestEdge": {
-      "description": "Longest tile side after scaling, mm",
-      "type": "number",
-      "exclusiveMinimum": 0
-    },
-    "maxTiles": {
-      "description": "Denser meshes are simplified to at most this many tiles",
-      "type": "integer",
-      "minimum": 1
-    },
     "pattern": {
-      "description": "The cut and folded pattern, made from mesh once and kept, so part positions stay valid. One entry per tile: its corners on the flat pattern (mm) and the same corners in the folded pose (mm). Sides that coincide in both are hinges, sides that coincide only when folded are seams, other sides are open edges. Only designs saved by early versions lack it: the app makes new tiles for them, the router refuses them.",
+      "description": "The cut and folded pattern. One entry per tile: its corners on the flat pattern (mm) and the same corners in the folded pose (mm), as the solid stands with z up. Sides that coincide in both are hinges, sides that coincide only when folded are seams, other sides are open edges.",
       "type": "array",
       "minItems": 1,
       "items": {

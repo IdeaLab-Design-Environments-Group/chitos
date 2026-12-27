@@ -8,7 +8,8 @@ import { loadFootprints } from "../../../src/services/footprint-files.js";
 import { createJobRunner, type RouterJob, type RouterReply } from "../../../src/services/router-jobs.js";
 
 const mesh = { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] as const, faces: [[0, 1, 2]] };
-const design = addPart(newDesign("t", mesh), { footprint: "LED_1206", tile: 0, pos: [0, 0], rot: 0 });
+const pattern = [{ flat: [[0, 0], [1, 0], [0, 1]], folded: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] }] as const;
+const design = addPart(newDesign("t", pattern), { footprint: "LED_1206", tile: 0, pos: [0, 0], rot: 0 });
 
 /** What a result says is not read by the client */
 const result = (objective: number) => ({ version: 2, stats: { objective } }) as unknown as RouteResult;
@@ -62,16 +63,9 @@ describe("router client", () => {
     expect(await pending).toEqual(tiles);
   });
 
-  it("sends only mesh, size and tile limit when given a whole design", () => {
+  it("sends a stored pattern alone", () => {
     const { client, workers } = harness();
-    void client.tiles(design);
-    expect(Object.keys(JSON.parse(workers[0]!.jobs[0]!.input))).toEqual(["mesh", "longestEdge", "maxTiles"]);
-  });
-
-  it("sends the pattern alone when the design has one", () => {
-    const { client, workers } = harness();
-    const pattern = [{ flat: [[0, 0], [1, 0], [0, 1]], folded: mesh.vertices }] as const;
-    void client.tiles({ ...design, pattern });
+    void client.tiles({ pattern });
     expect(JSON.parse(workers[0]!.jobs[0]!.input)).toEqual({ pattern });
   });
 
@@ -221,7 +215,7 @@ describe("router jobs", () => {
     await run({ id: 1, kind: "tiles", coreUrl: "u", input: '{"pattern":[1]}' });
     await run({ id: 2, kind: "route", coreUrl: "u", input: '{"b":2}', footprints: '{"L":"t"}' });
     expect(replies).toEqual([
-      { id: 1, kind: "done", json: '{"faces":[],"joined":{"pattern":[1]},"notes":[]}' },
+      { id: 1, kind: "done", json: '{"tiles":{"faces":[],"joined":{"pattern":[1]},"notes":[]},"pattern":[1]}' },
       { id: 2, kind: "solution", json: '{"n":1}' },
       { id: 2, kind: "done", json: '{"d":{"b":2},"f":{"L":"t"}}' },
     ]);

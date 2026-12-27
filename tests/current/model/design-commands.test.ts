@@ -1,16 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../../src/core/errors.js";
 import {
-  addNet, addPart, assignPad, clearPad, movePart, newDesign, nextPartId, recolourNet, refitParts, removeNet, removePart,
-  renameNet, rotatePart, setJointPins, setLongestEdge, setMaxTiles, withPattern,
+  addNet, addPart, assignPad, clearPad, movePart, newDesign, nextPartId, recolourNet, removeNet, removePart,
+  renameNet, rotatePart, setJointPins,
 } from "../../../src/model/design-commands.js";
 import type { Design } from "../../../src/model/design.js";
-import type { Tile, TileSet, Vec2, Vec3 } from "../../../src/model/route-result.js";
-import { matchTiles } from "../../../src/model/tile-match.js";
-import { cutAndFold } from "../../../src/pipeline/cut-and-fold.js";
-import { SURFACES, tilesOf } from "../fixtures/folded-tiles.js";
 
-const mesh = { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] as const, faces: [[0, 1, 2]] };
+const pattern = [{ flat: [[0, 0], [1, 0], [0, 1]], folded: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] }] as const;
 
 function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === "object") Object.values(value).forEach(deepFreeze);
@@ -19,7 +15,7 @@ function deepFreeze<T>(value: T): T {
 
 /** Two LEDs and a resistor, frozen so a command that mutates throws */
 function sample(): Design {
-  let d = newDesign("lamp", mesh);
+  let d = newDesign("lamp", pattern);
   for (const footprint of ["LED_1206", "LED_1206", "R_1206"]) d = addPart(d, { footprint, tile: 0, pos: [1, 2], rot: 0 });
   d = assignPad(d, "D1", "2", "PWR");
   d = assignPad(d, "D1", "1", "GND");
@@ -30,10 +26,10 @@ const ids = (d: Design) => d.parts.map((p) => p.id);
 
 describe("newDesign", () => {
   it("starts empty with the two supply nets", () => {
-    const d = newDesign("lamp", mesh);
-    expect(d).toMatchObject({ version: 1, name: "lamp", longestEdge: 70, maxTiles: 12, parts: [], pads: [], jointPins: [] });
+    const d = newDesign("lamp", pattern);
+    expect(d).toMatchObject({ version: 1, name: "lamp", parts: [], pads: [], jointPins: [] });
     expect(d.nets.map((n) => n.name)).toEqual(["PWR", "GND"]);
-    expect(d.mesh).toBe(mesh);
+    expect(d.pattern).toBe(pattern);
   });
 });
 
@@ -119,7 +115,7 @@ describe("nets", () => {
   });
 });
 
-describe("joint pins, size and tiles", () => {
+describe("joint pins", () => {
   it("leaves earlier joints automatic", () => {
     const d = setJointPins(sample(), 2, 4);
     expect(d.jointPins).toEqual([null, null, 4]);
@@ -136,52 +132,5 @@ describe("joint pins, size and tiles", () => {
 
   it("refuses values the schema does not allow", () => {
     for (const pins of [1, 6, 2.5]) expect(() => setJointPins(sample(), 0, pins)).toThrow(/2 to 5/);
-    for (const mm of [0, -1, NaN, Infinity]) expect(() => setLongestEdge(sample(), mm)).toThrow(/more than 0/);
-    for (const n of [0, 1.5]) expect(() => setMaxTiles(sample(), n)).toThrow(/whole number/);
-  });
-
-  it("sets size and tile limit", () => {
-    expect(setLongestEdge(sample(), 90).longestEdge).toBe(90);
-    expect(setMaxTiles(sample(), 20).maxTiles).toBe(20);
-  });
-
-  it("stores the pattern of its tiles, and drops it when size or tile limit change", () => {
-    const polygon = { flat: [[0, 0], [1, 0], [0, 1]], folded: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] } as const;
-    const tiles = { version: 1, faces: [{ ...polygon, id: 0, sheet: 0, parent: -1 }], joints: [], notes: [] } as unknown as TileSet;
-    const design = deepFreeze(withPattern(sample(), tiles));
-    expect(design).toEqual({ ...sample(), pattern: [polygon] });
-    expect(setLongestEdge(design, 90)).toEqual({ ...sample(), longestEdge: 90 });
-    expect("pattern" in setMaxTiles(design, 20)).toBe(false);
-  });
-});
-
-describe("refitParts", () => {
-  const before = tilesOf(SURFACES.house!);
-  const after = tilesOf(cutAndFold(SURFACES.house!).pattern);
-  const middle = ({ flat }: Tile): Vec2 => [(flat[0]![0] + flat[1]![0] + flat[2]![0]) / 3, (flat[0]![1] + flat[1]![1] + flat[2]![1]) / 3];
-  const design = before.reduce((d, t) => addPart(d, { footprint: "LED_1206", tile: t.id, pos: middle(t), rot: 30 }), newDesign("a", mesh));
-
-  it("moves parts to the same place of the solid on other tiles", () => {
-    const { parts } = refitParts(design, before, after);
-    expect(ids({ ...design, parts })).toEqual(ids(design));
-    parts.forEach((p, i) => expect(p).toMatchObject(matchTiles(before, after)!.find(design.parts[i]!)!));
-    expect(parts.map((p) => p.tile)).not.toEqual(design.parts.map((p) => p.tile));
-  });
-
-  it("forgets joint pins when the tiles are numbered another way", () => {
-    const pinned = setJointPins(design, 0, 4);
-    const grown = tilesOf(SURFACES.house!.map(({ flat, folded }) => ({
-      flat: flat.map(([x, y]): Vec2 => [2 * x, 2 * y]), folded: folded.map(([x, y, z]): Vec3 => [2 * x, 2 * y, 2 * z]),
-    })));
-    expect(refitParts(pinned, before, grown).jointPins).toEqual([4]);
-    expect(refitParts(pinned, before, after).jointPins).toEqual([]);
-  });
-
-  it("removes parts, with their pads, whose place is gone", () => {
-    const wired = assignPad(assignPad(design, "D1", "1", "GND"), "D7", "1", "PWR");
-    const kept = refitParts(wired, before, before.slice(0, -1));
-    expect(ids(kept)).toEqual(["D1", "D2", "D3", "D4", "D5", "D6"]);
-    expect(kept.pads).toEqual([{ part: "D1", pad: "1", net: "GND" }]);
-    expect(refitParts(wired, before, tilesOf(SURFACES.cube!))).toMatchObject({ parts: [], pads: [] });
   });
 });

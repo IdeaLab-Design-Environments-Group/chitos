@@ -6,7 +6,7 @@ import { FAB_NAMES, fabFootprint } from "../../../src/model/fab-library.js";
 import { placeComponents } from "../../../src/model/placed-components.js";
 
 const EMPTY: Design = {
-  version: 1, name: "", mesh: { vertices: [], faces: [] }, longestEdge: 70, maxTiles: 4, parts: [], nets: [], pads: [], jointPins: [],
+  version: 1, name: "", pattern: [], parts: [], nets: [], pads: [], jointPins: [],
 };
 
 const pad = (pos: Vec2, size: Vec2, over: Partial<ComponentPad> = {}): ComponentPad =>

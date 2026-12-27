@@ -75,6 +75,7 @@ export class CutAndFoldError extends Error {}
  * Polygons stay whole, as one rigid tile each, unless cutting through them loses less of the surface to vents.
  * Give the mesh the surface was made of to get the very sheet of kiri: the order and size of its triangles
  * decide between equal cuts and how the sheet lies. It is left aside if its flat faces are not the polygons.
+ * The folded pose is the surface's own.
  * Throws CutAndFoldError if a piece cannot be laid flat in one sheet, or little of the surface would be left.
  */
 export function cutAndFold(surface: readonly PatternTile[], source?: PolyMesh): { pattern: PatternTile[]; notes: string[] } {
@@ -90,7 +91,7 @@ export function cutAndFold(surface: readonly PatternTile[], source?: PolyMesh): 
     right += width;
     return parts.map((p) => p.ring.map(({ flat: [x, y], folded }): Corner => ({ flat: [x + left, y], folded })));
   });
-  const pattern = atRest(rings).map((ring) => ({ flat: ring.map((c) => c.flat), folded: ring.map((c) => c.folded) }));
+  const pattern = rings.map((ring) => ({ flat: ring.map((c) => c.flat), folded: ring.map((c) => c.folded) }));
 
   const lost = layouts.some((l) => l.vents > 0) ? 1 - totalArea(pattern) / totalArea(surface) : 0;
   if (lost > MOST_LOST) throw new CutAndFoldError(`vents would remove ${percent(lost)} of the surface`);
@@ -355,23 +356,6 @@ function placeOn({ folded: a }: Corner, { folded: b }: Corner, { folded: p }: Co
   const size = distance(a, b);
   const t = a.reduce((sum, v, k) => sum + (p[k]! - v) * (b[k]! - v), 0) / size;
   return near(between(a, b, t / size), p) ? t : null;
-}
-
-/** Turns the folded pose so that the first tile stays where it lies flat */
-function atRest(rings: readonly Ring[]): Ring[] {
-  const first = rings[0]!;
-  const [a, b] = first as [Corner, Corner, ...Corner[]];
-  const seen = first.map((c) => sub(pointOf(c.folded), pointOf(a.folded)));
-  const up = normalize(sidesOf(seen).reduce((sum, [p, q]) => add(sum, cross(p, q)), { x: 0, y: 0, z: 0 }));
-  const along = normalize(seen[1]!);
-  const left = cross(up, along);
-  const size = distance(a.flat, b.flat);
-  const [ux, uy] = [(b.flat[0] - a.flat[0]) / size, (b.flat[1] - a.flat[1]) / size];
-  return rings.map((ring) => ring.map(({ flat, folded }) => {
-    const p = sub(pointOf(folded), pointOf(a.folded));
-    const [s, t] = [dot(p, along), dot(p, left)];
-    return { flat, folded: [a.flat[0] + s * ux - t * uy, a.flat[1] + s * uy + t * ux, dot(p, up)] };
-  }));
 }
 
 const percent = (share: number): string => `${(100 * share).toFixed(share < 0.1 ? 1 : 0)}%`;

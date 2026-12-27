@@ -1,104 +1,121 @@
 import { readFileSync } from "node:fs";
-import Ajv from "ajv";
+import circuit from "fkld/dist/extensions/circuit/index.js";
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../../src/core/errors.js";
 import { addPart, assignPad, newDesign, setJointPins } from "../../../src/model/design-commands.js";
-import { type DraftStorage, loadDraft, parseDesign, saveDraft, serializeDesign } from "../../../src/model/design-io.js";
 import type { Design } from "../../../src/model/design.js";
+import { type DraftStorage, loadDraft, parseDesign, saveDraft, serializeDesign, withConnectors } from "../../../src/model/design-io.js";
+import type { RouteResult, TileSet } from "../../../src/model/route-result.js";
 
-const mesh = { vertices: [[0, 0, 0], [1.5, 0, 0], [0, 1, -2e-7]], faces: [[0, 1, 2]] } as const;
+/** On the grid the app stores patterns on */
+const fixture = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), "utf8"), (_, v: unknown) => (typeof v === "number" ? Number(v.toFixed(6)) + 0 : v)) as T;
+const tiles = fixture<TileSet>("tetra-tiles");
+const result = fixture<RouteResult>("tetra-result");
+const pattern = tiles.faces.map(({ flat, folded }) => ({ flat, folded }));
 
 function sample(): Design {
-  const part = { footprint: "LED_1206", tile: 0, pos: [12.25, -3], rot: 90 } as const;
-  const design = assignPad(addPart(newDesign("lamp", mesh), part), "D1", "2", "PWR");
-  const pattern = [{ flat: [[0, 0], [1, 0], [0, 1]], folded: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] }] as const;
-  return { ...setJointPins(design, 1, 3), pattern, params: { wHole: 9 } };
+  const design = assignPad(addPart(newDesign("lamp", pattern), { footprint: "LED_1206", tile: 0, pos: [30.25, 20], rot: 90 }), "D1", "2", "PWR");
+  return { ...setJointPins(setJointPins(design, 1, 3), 4, 5), params: { wHole: 9 } };
 }
 
 type Json = Record<string, any>;
 
-/** The sample as JSON with one thing changed */
-function broken(change: (json: Json) => void): string {
-  const json = JSON.parse(serializeDesign(sample())) as Json;
-  change(json);
-  return JSON.stringify(json);
+/** The sample's file with one thing changed */
+function broken(change: (file: Json, block: Json) => void): string {
+  const file = JSON.parse(serializeDesign(sample(), tiles)) as Json;
+  change(file, file[circuit.KEY] as Json);
+  return JSON.stringify(file);
 }
 
-const SCHEMA_ERRORS: [string, (d: Json) => void, string][] = [
-  ["missing field", (d) => delete d.maxTiles, "maxTiles is missing"],
-  ["unknown field", (d) => (d.extra = 1), 'unknown field "extra"'],
-  ["unknown part field", (d) => (d.parts[0].flip = true), 'parts[0] has an unknown field "flip"'],
-  ["wrong name", (d) => (d.name = 5), "name must be text"],
-  ["short vertex", (d) => (d.mesh.vertices[1] = [1, 2]), "mesh.vertices[1] must be 3 numbers"],
-  ["too few vertices", (d) => (d.mesh.vertices = [[0, 0, 0]]), "mesh.vertices must have at least 3 entries"],
-  ["no faces", (d) => (d.mesh.faces = []), "mesh.faces must have at least 1 entry"],
-  ["two-cornered face", (d) => (d.mesh.faces[0] = [0, 1]), "mesh.faces[0] must have at least 3 entries"],
-  ["fractional index", (d) => (d.mesh.faces[0] = [0, 1, 1.5]), "mesh.faces[0][2] must be a whole number from 0"],
-  ["zero size", (d) => (d.longestEdge = 0), "longestEdge must be more than 0"],
-  ["no tiles", (d) => (d.maxTiles = 0), "maxTiles must be a whole number from 1"],
-  ["parts not a list", (d) => (d.parts = {}), "parts must be a list"],
-  ["empty id", (d) => (d.parts[0].id = ""), "parts[0].id must not be empty"],
-  ["text position", (d) => (d.parts[0].pos = ["1", 2]), "parts[0].pos must be 2 numbers"],
-  ["text rotation", (d) => (d.parts[0].rot = "90"), "parts[0].rot must be a number"],
-  ["negative tile", (d) => (d.parts[0].tile = -1), "parts[0].tile must be a whole number from 0"],
-  ["null net", (d) => (d.nets[1] = null), "nets[1] must be an object"],
-  ["six pins", (d) => (d.jointPins = [2, 6]), "jointPins[1] must be a whole number from 2 to 5"],
-  ["zero pins", (d) => (d.jointPins = [null, 0]), "jointPins[1] must be a whole number from 2 to 5"],
-  ["empty pattern", (d) => (d.pattern = []), "pattern must have at least 1 entry"],
-  ["two-cornered tile", (d) => (d.pattern[0].flat = [[0, 0], [1, 0]]), "pattern[0].flat must have at least 3 entries"],
-  ["flat fold", (d) => (d.pattern[0].folded[2] = [0, 1]), "pattern[0].folded[2] must be 3 numbers"],
-  ["tile without fold", (d) => delete d.pattern[0].folded, "pattern[0].folded is missing"],
-  ["text param", (d) => (d.params.wHole = "9"), "params.wHole must be a number"],
-];
+const reopened = (text: string): Design => withConnectors(parseDesign(text), tiles.joints);
 
-const REFERENCE_ERRORS: [string, (d: Json) => void, string][] = [
-  ["face index past the end", (d) => (d.mesh.faces[0] = [0, 1, 7]), "mesh.faces[0] uses vertex 7 but there are 3"],
-  ["tile with more corners flat than folded", (d) => d.pattern[0].flat.push([0, 0.5]), "pattern[0] has 4 corners flat and 3 folded"],
-  ["repeated part id", (d) => d.parts.push(d.parts[0]), 'parts[1].id "D1" is used twice'],
-  ["repeated net", (d) => d.nets.push(d.nets[0]), 'nets[2].name "PWR" is used twice'],
-  ["unknown footprint", (d) => (d.parts[0].footprint = "LED_9999"), 'parts[0].footprint "LED_9999" is not in the fab library'],
-  ["pad of no part", (d) => (d.pads[0].part = "D7"), 'pads[0].part "D7" is not in the design'],
-  ["pad on no net", (d) => (d.pads[0].net = "VCC"), 'pads[0].net "VCC" is not in the design'],
-  ["pad the part lacks", (d) => (d.pads[0].pad = "3"), 'pads[0].pad "3" is not a pad of LED_1206'],
-  ["unnamed pad", (d) => ((d.parts[0].footprint = "Header_JST_PH_1x02_P2mm_Vertical_SMD"), (d.pads[0].pad = "")), "pads[0].pad must not be empty"],
-  ["pad on two nets", (d) => d.pads.push({ part: "D1", pad: "2", net: "GND" }), "pads[1] puts pad 2 of D1 on a second net"],
+const DAMAGED: [string, (file: Json, block: Json) => void, string][] = [
+  ["no pattern", (f) => delete f.faces_vertices, "it has no pattern"],
+  ["no faces", (f) => (f.faces_vertices = []), "it has no faces"],
+  ["no folded form", (f) => delete f.file_frames, "it does not say how it looks folded"],
+  ["a folded form of another pattern", (f) => f.file_frames[0].vertices_coords.pop(), "it does not say how it looks folded"],
+  ["a flat folded form", (f) => (f.file_frames[0].vertices_coords[2] = [0, 1]), "folded vertex 2 is damaged"],
+  ["a text vertex", (f) => (f.vertices_coords[1] = ["1", 2]), "vertex 1 is damaged"],
+  ["a face past the last vertex", (f) => (f.faces_vertices[0] = [0, 1, 99]), "face 0 is damaged"],
+  ["a two-cornered face", (f) => (f.faces_vertices[1] = [0, 1]), "face 1 is damaged"],
+  ["an edge with one end", (f) => (f.edges_vertices[3] = [0]), "edge 3 is damaged"],
+  ["a part on no face", (_, c) => (c.parts[0].face = 4), "parts[0].face"],
+  ["a pad on no net", (_, c) => (c.pads[0].net = "VCC"), 'no net is called "VCC"'],
+  ["an unknown footprint", (_, c) => (c.parts[0].footprint = "LED_9999"), 'the footprint "LED_9999" of D1 is not in the fab library'],
+  ["a pad the part lacks", (_, c) => (c.pads[0].pad = "3"), 'LED_1206 (D1) has no pad "3"'],
+  ["six pins", (_, c) => (c.connectors[0].pins = 6), "connectors[0] has 6 pins, not 2 to 5"],
+  ["a circuit of a later version", (_, c) => (c.circuitSpec = "0.2.0"), "this reader knows"],
 ];
 
 describe("design files", () => {
-  const matchesSchema = new Ajv({ strict: false }).compile(
-    JSON.parse(readFileSync(new URL("../../../schema/design.schema.json", import.meta.url), "utf8")) as object);
-
-  it("come back as they were saved and match the schema", () => {
-    expect(parseDesign(serializeDesign(sample()))).toEqual(sample());
-    expect(matchesSchema(JSON.parse(serializeDesign(sample())))).toBe(true);
-    const { params: _, pattern: _made, ...plain } = sample();
-    expect(parseDesign(serializeDesign(plain))).toEqual(plain);
+  it("come back as they were saved", () => {
+    expect(reopened(serializeDesign(sample(), tiles))).toEqual(sample());
+    const plain = newDesign("plain", pattern);
+    expect(reopened(serializeDesign(plain, tiles))).toEqual(plain);
   });
 
-  it("keep numbers and automatic joints", () => {
-    for (const jointPins of [[], [2, 5], [null, null, 4]]) {
-      const design = { ...sample(), jointPins };
-      expect(parseDesign(serializeDesign(design))).toEqual(design);
-      expect(matchesSchema(JSON.parse(serializeDesign(design)))).toBe(true);
-    }
+  it("are valid for the circuit extension", () => {
+    const file = JSON.parse(serializeDesign(sample(), tiles, result)) as object;
+    expect(circuit.validate(file)).toEqual([]);
+    expect(circuit.get(file)!.connectors.map((c) => c.pins)).toEqual([3, 5]);
   });
 
-  it.each(SCHEMA_ERRORS)("with a %s are refused, as by the schema", (_, change, message) => {
+  it("carry the routing, which is left aside if another router made it", () => {
+    const text = serializeDesign(sample(), tiles, result);
+    expect(parseDesign(text).result).toEqual(result);
+    expect(parseDesign(serializeDesign(sample(), tiles)).result).toBeNull();
+    const file = JSON.parse(text) as Json;
+    file[circuit.KEY].routing.router = "other";
+    expect(parseDesign(JSON.stringify(file)).result).toBeNull();
+    file[circuit.KEY].routing = { router: "chitos", result: { version: 1 } };
+    expect(parseDesign(JSON.stringify(file)).result).toBeNull();
+  });
+
+  it.each(DAMAGED)("with %s are refused", (_, change, message) => {
     const text = broken(change);
-    expect(matchesSchema(JSON.parse(text))).toBe(false);
     expect(() => parseDesign(text)).toThrow(AppError);
     expect(() => parseDesign(text)).toThrow(message);
   });
 
-  it.each(REFERENCE_ERRORS)("with a %s are refused", (_, change, message) => {
-    expect(() => parseDesign(broken(change))).toThrow(message);
+  it("from another program are refused by name", () => {
+    expect(() => parseDesign("[]", "a.json")).toThrow(/a\.json is not an FKLD file/);
+    expect(() => parseDesign("{}", "a.json")).toThrow(/a\.json is not an FKLD file/);
+    expect(() => parseDesign("{ nope", "a.json")).toThrow(/a\.json is not JSON/);
   });
 
-  it("from another version or program are refused", () => {
-    expect(() => parseDesign(broken((d) => (d.version = 2)))).toThrow(/version 2.*newer.*reads version 1/);
-    expect(() => parseDesign(broken((d) => delete d.version))).toThrow(/not a chitos design/);
-    expect(() => parseDesign("[]")).toThrow(/not a chitos design/);
-    expect(() => parseDesign("{ nope")).toThrow(/not JSON/);
+  it("are named after the file when they have no title", () => {
+    expect(parseDesign(broken((f) => delete f.file_title), "night light").design.name).toBe("night light");
+  });
+});
+
+describe("a bare pattern", () => {
+  it("opens without parts, 70 mm along its longest side", () => {
+    const text = broken((f) => {
+      delete f[circuit.KEY];
+      f.vertices_coords = f.vertices_coords.map((p: number[]) => p.map((v) => v / 10));
+      f.file_frames[0].vertices_coords = f.file_frames[0].vertices_coords.map((p: number[]) => p.map((v) => v / 10));
+    });
+    const { design } = parseDesign(text);
+    expect(design.parts).toEqual([]);
+    design.pattern.forEach(({ flat }, i) => flat.forEach((p, k) => p.forEach((v, axis) => expect(v).toBeCloseTo(pattern[i]!.flat[k]![axis]!, 4))));
+  });
+});
+
+describe("designs saved before they were FKLD files", () => {
+  const early = (): Json => {
+    const { pattern: tilesThen, ...rest } = sample();
+    return { ...rest, mesh: { vertices: [], faces: [] }, longestEdge: 70, maxTiles: 12, pattern: tilesThen };
+  };
+
+  it("still open, turned off their first tile", () => {
+    const { design } = parseDesign(JSON.stringify(early()));
+    expect({ ...design, pattern }).toEqual(sample());
+    expect(design.pattern[1]!.folded[1]).toEqual(pattern[1]!.folded[1]!.map((v, k) => (k === 0 ? v : -v)));
+  });
+
+  it("say so when they have no tiles", () => {
+    const { pattern: _, ...rest } = early();
+    expect(() => parseDesign(JSON.stringify(rest))).toThrow(/saved without its tiles/);
   });
 });
 
@@ -118,21 +135,21 @@ describe("draft", () => {
   it("is kept", () => {
     const storage = memory();
     expect(loadDraft(storage)).toBeNull();
-    saveDraft(storage, sample());
-    expect(loadDraft(storage)).toEqual(sample());
+    saveDraft(storage, sample(), tiles);
+    expect(withConnectors(loadDraft(storage)!, tiles.joints)).toEqual(sample());
   });
 
   it("says so when the browser has no room, and keeps the last one", () => {
-    const storage = memory(serializeDesign(sample()).length);
-    saveDraft(storage, sample());
+    const storage = memory(serializeDesign(sample(), tiles).length);
+    saveDraft(storage, sample(), tiles);
     const bigger = { ...sample(), name: "a longer name than before" };
-    expect(() => saveDraft(storage, bigger)).toThrow(/too large to autosave.*save it to a file/);
-    expect(loadDraft(storage)).toEqual(sample());
+    expect(() => saveDraft(storage, bigger, tiles)).toThrow(/too large to autosave.*save it to a file/);
+    expect(loadDraft(storage)!.design.name).toBe("lamp");
   });
 
   it("throws on a damaged one", () => {
     const storage = memory();
-    saveDraft(storage, sample());
+    saveDraft(storage, sample(), tiles);
     storage.items.forEach((v, k) => storage.items.set(k, v.slice(0, 50)));
     expect(() => loadDraft(storage)).toThrow(AppError);
   });

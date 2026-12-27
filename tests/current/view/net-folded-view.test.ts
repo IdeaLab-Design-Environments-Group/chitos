@@ -1,11 +1,9 @@
-import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NetFoldedView } from "../../../src/view/net-folded-view.js";
-import { importMesh } from "../../../src/pipeline/mesh-import.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import type { MockElement } from "./mock-dom.js";
-import { button, descendants, installNetDom, type NetDom, tilesScene, uninstallNetDom, withAttribute } from "./net-dom.js";
+import { button, descendants, installNetDom, type NetDom, stood, tilesScene, uninstallNetDom, withAttribute } from "./net-dom.js";
 import { gpu, OrbitControls, resetGpu } from "./three-stub.js";
 
 vi.mock("three", async (original) => (await import("./three-stub.js")).threeStub(original as () => Promise<any>));
@@ -88,26 +86,27 @@ describe("NetFoldedView", () => {
     expect(view.fold).toBe(0);
   });
 
-  it("shows the solid the way its file has it", async () => {
-    const mesh = await importMesh("t.stl", new Uint8Array(readFileSync(new URL("../../../public/examples/sample-tetrahedron.stl", import.meta.url))));
+  it("shows the solid the way its pattern stands it", () => {
     const view = open();
     dom.resize(600, 400);
-    view.setScene(tilesScene("tetra"));
+    const scene = tilesScene("tetra");
+    view.setScene(scene);
     settle();
-    const onItsFace = height();
-    view.setScene(tilesScene("tetra"), mesh);
+    expect(height()).toBeGreaterThan(56);
+    // on an edge, so it is lower: edge / sqrt(2) and not edge * sqrt(2/3)
+    const [a, b, c, d] = [scene.faces[0]!.folded[0]!, scene.faces[0]!.folded[1]!, scene.faces[0]!.folded[2]!, scene.faces[1]!.folded.find(([, , z]) => Math.abs(z) > 1)!].map((p) => new THREE.Vector3(...p));
+    const up = a!.add(b!).sub(c!).sub(d!).normalize();
+    view.setScene(scene, stood(scene.faces, new THREE.Quaternion().setFromUnitVectors(up, new THREE.Vector3(0, 0, 1))));
     settle();
-    // the file has it on an edge, so it is lower: edge / sqrt(2) and not edge * sqrt(2/3)
-    expect(onItsFace).toBeGreaterThan(56);
     expect(height()).toBeGreaterThan(48);
     expect(height()).toBeLessThan(52);
   });
 
-  it.each([["tetra", "sample-tetrahedron.stl"], ["cube", "sample-cube.stl"]] as const)("keeps the camera and the base of the %s still while it folds, and the solid fills the view", async (name, file) => {
-    const mesh = await importMesh(file, new Uint8Array(readFileSync(new URL(`../../../public/examples/${file}`, import.meta.url))));
+  it.each([["tetra", 2.5], ["cube", Math.PI / 2]] as const)("keeps the camera and the base of the %s still while it folds, and the solid fills the view", (name, angle) => {
     const view = open();
     dom.resize(600, 400);
-    view.setScene(tilesScene(name), mesh);
+    const scene = tilesScene(name);
+    view.setScene(scene, stood(scene.faces, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), angle)));
     const at = (fold: number): { camera: number[]; tiles: THREE.Matrix4[]; reach: number } => {
       view.setFold(fold);
       settle();

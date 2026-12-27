@@ -58,10 +58,9 @@ describe("JointList", () => {
 
 describe("ModelPanel", () => {
   const setup = () => {
-    const on = spies<ModelHandlers>("openFile", "save", "setLongestEdge", "setMaxTiles", "undo", "redo");
-    const panel = new ModelPanel(on, ["stl", "obj"]);
-    const [edge, max] = all(panel.element, "input").filter((n) => n.type === "number") as [MockElement, MockElement];
-    return { on, panel, edge, max };
+    const on = spies<ModelHandlers>("openFile", "save", "undo", "redo");
+    const panel = new ModelPanel(on, ["stl", "obj"], ["fkld", "fold", "json"]);
+    return { on, panel };
   };
 
   it("shows only the way in until there is a model", () => {
@@ -69,15 +68,15 @@ describe("ModelPanel", () => {
     panel.update(stateWith({ current: null, busy: "Opening the model" }));
     expect(find(panel.element, ".model-about").hidden).toBe(true);
     expect(find(panel.element, ".status").textContent).toBe("Opening the model…");
-    expect(textOf(panel.element)).toContain("STL, OBJ, or a saved design");
+    expect(textOf(panel.element)).toContain("FKLD, STL, OBJ");
     expect(find(panel.element, ".status").className).toContain("is-busy");
   });
 
-  it("shows the size, the facts and what the tiler noted", () => {
-    const { panel, edge, max } = setup();
+  it("shows the facts and what the tiler noted", () => {
+    const { panel } = setup();
     const hinges = tiles.joints.filter((j) => j.hinge).length;
     panel.update(stateWith({ current: { ...filledDesign, tiles: { ...tiles, notes: ["merged two faces"] } } }));
-    expect([edge.value, max.value]).toEqual(["70", String(design.maxTiles)]);
+    expect(all(panel.element, "input").filter((n) => n.type === "number")).toHaveLength(0);
     expect(find(panel.element, ".model-notes").children.map((n) => n.textContent)).toEqual(["Merged two faces"]);
     expect(textOf(find(panel.element, ".model-facts"))).toBe(`Tiles 4 Sheets 1 Joints 6 Hinges ${hinges} Seams ${6 - hinges}`);
     expect(all(panel.element, "table")).toHaveLength(0);
@@ -87,21 +86,8 @@ describe("ModelPanel", () => {
     const { panel } = setup();
     panel.update(stateWith({ current: { ...filledDesign, tiles: { ...tiles, notes: ["vents removed 23%"] } } }));
     const text = textOf(find(panel.element, ".model-about"));
-    expect(text.indexOf("Vents removed 23%")).toBeGreaterThan(text.indexOf("Maximum tiles"));
+    expect(text).toContain("Vents removed 23%");
     expect(text.indexOf("Vents removed 23%")).toBeLessThan(text.indexOf("Joints"));
-  });
-
-  it("asks for another size, and puts a refused one back", () => {
-    const { on, panel, edge } = setup();
-    panel.update(stateWith());
-    change(edge, "90");
-    expect(on.setLongestEdge).toHaveBeenCalledWith(90);
-    panel.update(stateWith({ busy: "Making the tiles" }));
-    expect(edge.value).toBe("90");
-    panel.update(stateWith({ status: { msg: "Too large.", kind: "bad" } }));
-    expect(edge.value).toBe("70");
-    change(edge, " ");
-    expect(on.setLongestEdge).toHaveBeenLastCalledWith(Number.NaN);
   });
 
   it("opens a file dropped anywhere on the page", () => {

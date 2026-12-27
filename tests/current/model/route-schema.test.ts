@@ -17,8 +17,7 @@ describe("router contracts", () => {
   it("rejects a design with an unknown key", () => {
     const validate = compile("design");
     const design = {
-      version: 1, name: "t", mesh: { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces: [[0, 1, 2]] },
-      longestEdge: 70, maxTiles: 12, parts: [], nets: [], pads: [], jointPins: [],
+      version: 1, name: "t", pattern: [{ flat: [[0, 0], [1, 0], [0, 1]], folded: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] }], parts: [], nets: [], pads: [], jointPins: [],
     };
     expect(validate(design)).toBe(true);
     expect(validate({ ...design, extra: 1 })).toBe(false);

@@ -7,7 +7,7 @@ import { fitsOnTile, placeComponents } from "../../../src/model/placed-component
 import type { ComponentPad, RouteResult, Tile, TileSet, Vec2 } from "../../../src/model/route-result.js";
 
 const read = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), "utf8")) as T;
-const empty = newDesign("t", { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces: [[0, 1, 2]] });
+const empty = newDesign("t", []);
 const tile = (id: number, flat: Vec2[]) => ({ id, flat }) as unknown as Tile;
 const square = (id: number, x: number, side: number) => tile(id, [[x, 0], [x + side, 0], [x + side, side], [x, side]]);
 

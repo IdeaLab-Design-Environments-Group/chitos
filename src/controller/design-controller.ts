@@ -1,13 +1,13 @@
-import { fitJointPins, partProblems, routeBlocker } from "../model/design-checks.js";
+import { fitJointPins, routeBlocker } from "../model/design-checks.js";
 import {
-  addNet, addPart, assignPad, clearPad, movePart, newDesign, refitParts, removePart, renameNet, rotatePart, setLongestEdge, setMaxTiles, withPattern,
+  addNet, addPart, assignPad, clearPad, DEFAULT_LONGEST_EDGE, DEFAULT_MAX_TILES, movePart, newDesign, removePart, renameNet, rotatePart,
 } from "../model/design-commands.js";
 import { quickFill } from "../model/design-fill.js";
-import { type DraftStorage, loadDraft, parseDesign, saveDraft, serializeDesign } from "../model/design-io.js";
+import { DESIGN_EXTENSIONS, type DraftStorage, loadDraft, type OpenedDesign, parseDesign, saveDraft, serializeDesign, withConnectors } from "../model/design-io.js";
 import { turned, turnToFit } from "../model/design-placement.js";
-import type { DesignState, DesignStore, Routing, TiledDesign } from "../model/design-store.js";
-import type { Design, DesignPart } from "../model/design.js";
-import { type ExampleMesh, FIRST_EXAMPLE } from "../model/example-meshes.js";
+import { type DesignState, type DesignStore, type Routing, shownRoute, type TiledDesign } from "../model/design-store.js";
+import type { Design, DesignPart, PolyMesh } from "../model/design.js";
+import { type Example, FIRST_EXAMPLE } from "../model/examples.js";
 import { COIN_CELL_HOLDER } from "../model/fab-library.js";
 import { fitsOnTile } from "../model/placed-components.js";
 import type { RouteResult } from "../model/route-result.js";
@@ -28,10 +28,8 @@ export interface DesignControllerDeps {
 }
 
 export class DesignController {
-  /** Newest opening or resizing; older ones that finish later are dropped */
+  /** Newest opening; older ones that finish later are dropped */
   private latest = 0;
-  /** Sizes asked for since the tiles were last made, so that a newer one does not undo an older one still being made */
-  private resizes: readonly ((design: Design) => Design)[] = [];
   private keepBest = false;
   private unsaved: ReturnType<typeof setTimeout> | null = null;
   private saved: Design | null = null;
@@ -47,108 +45,54 @@ export class DesignController {
 
   /** The last draft, or the first example */
   async start(): Promise<void> {
-    let draft: Design | null = null;
+    let draft: OpenedDesign | null = null;
     let damaged = false;
     try {
       draft = loadDraft(this.deps.storage);
     } catch {
       damaged = true;
     }
-    if (draft) await this.open(async () => draft, { saved: true });
+    if (draft) await this.open(async () => draft);
     else await this.openExample(FIRST_EXAMPLE);
     if (damaged && this.deps.store.getState().current) {
       this.deps.store.setStatus("The last draft could not be opened, so here is an example.");
     }
   }
 
-  async openExample({ title, file, maxTiles }: ExampleMesh): Promise<void> {
-    await this.open(async () => {
-      const design = newDesign(title, await importMesh(file, await this.deps.fetchFile(`examples/${file}`)));
-      return maxTiles === undefined ? design : { ...design, maxTiles };
-    }, { filled: maxTiles === undefined });
+  async openExample({ slug, title }: Example): Promise<void> {
+    await this.open(async () => parseDesign(new TextDecoder().decode(await this.deps.fetchFile(`examples/${slug}.fkld`)), title));
   }
 
   async openFile(file: File): Promise<void> {
-    const saved = /\.json$/i.test(file.name);
+    const [, name, ext] = /^(.*?)(?:\.([^.]+))?$/.exec(file.name)!;
     await this.open(async () => {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (saved) return parseDesign(new TextDecoder().decode(bytes));
-      return newDesign(file.name.replace(/\.[^.]+$/, ""), await importMesh(file.name, bytes));
-    }, { saved });
-  }
-
-  private async open(read: () => Promise<Design>, { filled = false, saved = false } = {}): Promise<void> {
-    const { store, client } = this.deps;
-    this.resizes = [];
-    await this.work("Opening the model", async (isLatest) => {
-      const design = await read();
-      if (!isLatest()) return;
-      const tiles = await client.tiles(design);
-      if (!isLatest()) return;
-      const fitting = withPattern(fitJointPins(design, tiles.joints), tiles);
-      store.open({ design: filled ? quickFill(fitting, tiles.faces).design : fitting, tiles });
-      if (saved && !design.pattern && design.parts.length > 0) {
-        store.setStatus(`${design.name} was saved without its tiles, so they were made again. Check where its parts are.`, "bad");
-      } else store.setStatus(`Opened ${design.name}.`, "ok");
+      if (DESIGN_EXTENSIONS.includes(ext?.toLowerCase() ?? "")) return parseDesign(new TextDecoder().decode(bytes), name);
+      return { name: name!, mesh: await importMesh(file.name, bytes) };
     });
   }
 
-  async setLongestEdge(mm: number): Promise<void> {
-    await this.retile((design) => setLongestEdge(design, mm));
-  }
-
-  async setMaxTiles(count: number): Promise<void> {
-    await this.retile((design) => setMaxTiles(design, count));
-  }
-
-  private async retile(resize: (design: Design) => Design): Promise<void> {
+  private async open(read: () => Promise<OpenedDesign | { name: string; mesh: PolyMesh }>): Promise<void> {
     const { store, client } = this.deps;
-    const resizes = [...this.resizes, resize];
-    this.resizes = resizes;
-    const change = (design: Design): Design => resizes.reduce((d, next) => next(d), design);
-    await this.work("Making the tiles", async (isLatest) => {
-      const { current } = store.getState();
-      if (!current) return;
-      const tiles = await client.tiles(change(current.design));
-      if (!isLatest()) return;
-      // parts may have been edited while the tiles were being made
-      const now = store.getState().current!;
-      const moved = refitParts(change(now.design), now.tiles.faces, tiles.faces);
-      const next = { design: withPattern(fitJointPins(moved, tiles.joints), tiles), tiles };
-      store.commit(next);
-      this.reportRefit(now, next);
-    });
-  }
-
-  private reportRefit(before: TiledDesign, after: TiledDesign): void {
-    const kept = new Set(after.design.parts.map((p) => p.id));
-    const removed = before.design.parts.map((p) => p.id).filter((id) => !kept.has(id));
-    const wasBad = partProblems(before.design, before.tiles.faces);
-    const unfit = [...partProblems(after.design, after.tiles.faces)].filter(([id]) => !wasBad.has(id));
-    const count = `${removed.length} ${removed.length === 1 ? "part" : "parts"}`;
-    const says = [
-      ...(removed.length > 0 ? [`Removed ${count} whose place is gone: ${listed(removed)}. Undo brings them back.`] : []),
-      ...(unfit.length > 0 ? [`${listed(unfit.map(([id]) => id))} no longer ${unfit.length === 1 ? "fits: move or remove it" : "fit: move or remove them"} in Electronics.`] : []),
-    ];
-    if (says.length > 0) this.deps.store.setStatus(says.join(" "), "bad");
-    else this.deps.store.setStatus(`Made ${after.tiles.faces.length} tiles.`, "ok");
-  }
-
-  /** Runs one opening or resizing at a time as far as the page can tell */
-  private async work(what: string, job: (isLatest: () => boolean) => Promise<void>): Promise<void> {
-    const { store } = this.deps;
     const mine = ++this.latest;
     const isLatest = (): boolean => mine === this.latest;
-    store.update({ busy: what });
+    store.update({ busy: "Opening the model" });
     try {
-      await job(isLatest);
+      const source = await read();
+      if (!isLatest()) return;
+      const { tiles, pattern } = await client.tiles("mesh" in source
+        ? { mesh: source.mesh, longestEdge: DEFAULT_LONGEST_EDGE, maxTiles: DEFAULT_MAX_TILES }
+        : { pattern: source.design.pattern });
+      if (!isLatest()) return;
+      const opened = "mesh" in source ? { design: newDesign(source.name, pattern), connectors: [], result: null } : source;
+      const current = { design: fitJointPins(withConnectors(opened, tiles.joints), tiles.joints), tiles };
+      store.open(current);
+      if (opened.result) store.update({ routed: { ...current, result: opened.result, stoppedEarly: false } });
+      store.setStatus(`Opened ${current.design.name}.`, "ok");
     } catch (err) {
       if (isLatest() && !(err instanceof RouteStopped)) store.setStatus(sentence(err), "bad");
     } finally {
-      if (isLatest()) {
-        this.resizes = [];
-        store.update({ busy: null });
-      }
+      if (isLatest()) store.update({ busy: null });
     }
   }
 
@@ -287,20 +231,24 @@ export class DesignController {
     this.deps.client.cancel();
   }
 
+  /** With its routing, unless that is out of date */
   save(): void {
-    const design = this.deps.store.getState().current?.design;
-    if (design) this.deps.saveFile(`${exportBaseName(design.name, "design")}.json`, serializeDesign(design));
+    const state = this.deps.store.getState();
+    if (!state.current) return;
+    const { design, tiles } = state.current;
+    const route = shownRoute(state);
+    this.deps.saveFile(`${exportBaseName(design.name, "design")}.fkld`, serializeDesign(design, tiles, route?.outOfDate ? null : route?.result));
   }
 
   saveDraftNow(): void {
     if (this.unsaved === null) return;
     clearTimeout(this.unsaved);
     this.unsaved = null;
-    const design = this.deps.store.getState().current?.design;
-    if (!design) return;
-    this.saved = design;
+    const { current } = this.deps.store.getState();
+    if (!current) return;
+    this.saved = current.design;
     try {
-      saveDraft(this.deps.storage, design);
+      saveDraft(this.deps.storage, current.design, current.tiles);
       this.autosaveFailed = false;
     } catch (err) {
       if (!this.autosaveFailed) this.deps.store.setStatus(sentence(err), "bad");
@@ -315,8 +263,4 @@ function sentence(err: unknown): string {
   // a file name or a part's id stays as it is
   const start = /^[a-z]+[ ,:]/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
   return /[.!?)]$/.test(start) ? start : `${start}.`;
-}
-
-function listed(ids: readonly string[]): string {
-  return ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
 }

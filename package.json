@@ -17,7 +17,7 @@
     "test:view": "vitest run tests/current/view",
     "parts": "cmake -S core -B core/build -G Ninja && cmake --build core/build --target chitos_cli && core/build/chitos parts src/model/fab-parts.generated.json",
     "wasm": "sh scripts/build-wasm.sh",
-    "pictures": "vite-node scripts/gen-mesh-pictures.ts",
+    "examples": "vite-node scripts/make-examples.ts",
     "models": "node scripts/convert-models.mjs"
   },
   "devDependencies": {
@@ -30,6 +30,7 @@
     "vitest": "^3.2.6"
   },
   "dependencies": {
+    "fkld": "github:IdeaLab-Design-Environments-Group/FKLD#4378b587b40efa3d681686bd0a50949220ed00fa",
     "three": "^0.169.0"
   }
 }

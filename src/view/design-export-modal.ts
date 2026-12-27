@@ -3,11 +3,6 @@ import { enterFocusScope } from "./dialog-focus.js";
 import { downloadBlob, el } from "./dom.js";
 import { padsLeftOut, type Verdict, verdictOf } from "./route-verdict.js";
 
-export interface DesignExportState extends ExportSource {
-  /** The design changed after it was routed */
-  stale?: boolean;
-}
-
 /** Browsers drop downloads that start in the same instant */
 const DOWNLOAD_GAP_MS = 250;
 
@@ -25,7 +20,7 @@ function line(className: string, text: string): HTMLElement {
   return node;
 }
 
-function warningsFor({ scene: { result }, stale }: DesignExportState): string[] {
+function warningsFor({ scene: { result }, stale }: ExportSource): string[] {
   if (!result) return [];
   const { shorts, messages } = result.verification;
   const unfit: Record<Verdict, string[]> = {
@@ -45,7 +40,7 @@ export class DesignExportModal {
   private readonly warnings = el("div", "export-warnings");
   private readonly list = el("div", "file-list");
   private readonly status = el("span", "sim-status");
-  private state: DesignExportState | null = null;
+  private state: ExportSource | null = null;
   private files: ExportFile[] = [];
   private leaveFocus: (() => void) | null = null;
 
@@ -81,7 +76,7 @@ export class DesignExportModal {
   }
 
   /** Null while there is no design */
-  update(state: DesignExportState | null): void {
+  update(state: ExportSource | null): void {
     this.state = state;
     this.trigger.disabled = state === null;
     if (!state) this.close();

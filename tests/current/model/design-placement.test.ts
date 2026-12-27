@@ -7,7 +7,7 @@ import type { Tile, Vec2 } from "../../../src/model/route-result.js";
 
 const square = (id: number, x: number, side = 50) => ({ id, flat: [[x, 0], [x + side, 0], [x + side, side], [x, side]] }) as unknown as Tile;
 const faces = [square(0, 0), square(1, 50)];
-const empty = newDesign("t", { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces: [[0, 1, 2]] });
+const empty = newDesign("t", []);
 const led: DesignPart = { id: "D1", footprint: "LED_1206", tile: 0, pos: [25, 25], rot: 0 };
 const USB = "Conn_USB_A_Plain";
 const near = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);

@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
-import { EXAMPLE_MESHES } from "../../../src/model/example-meshes.js";
+import { CIRCUIT_EXAMPLES } from "../../../src/model/examples.js";
 import { area } from "../../../src/model/polygon.js";
 import { hingeGapDepth } from "../../../src/model/printed-tile.js";
 import type { TileSet, Vec2, Vec3 } from "../../../src/model/route-result.js";
 import { importMesh } from "../../../src/pipeline/mesh-import.js";
 import type { CoreFactory, CoreModule } from "../../../src/services/core-module.js";
-import { makeTiles } from "../../../src/services/make-tiles.js";
+import { type MadeTiles, makeTiles } from "../../../src/services/make-tiles.js";
 
 const CORE = new URL("../../../public/core/chitos.mjs", import.meta.url);
 const LONGEST_EDGE = 70;
@@ -75,9 +75,10 @@ describe.skipIf(!existsSync(CORE))("a tile set, made with the core that `npm run
   });
 
   const tilesOf = async (file: string) => {
-    const bytes = new Uint8Array(readFileSync(new URL(`../../../public/examples/${file}`, import.meta.url)));
+    const bytes = new Uint8Array(readFileSync(new URL(`../../../models/${file}`, import.meta.url)));
     const mesh = await importMesh(file, bytes);
-    return { mesh, tiles: JSON.parse(makeTiles(core, JSON.stringify({ mesh, longestEdge: LONGEST_EDGE, maxTiles: 12 }))) as TileSet };
+    const made = JSON.parse(makeTiles(core, JSON.stringify({ mesh, longestEdge: LONGEST_EDGE, maxTiles: 12 }))) as MadeTiles;
+    return { mesh, tiles: made.tiles, pattern: made.pattern };
   };
 
   it("keeps whole the two end walls of the church tower, which kiri cuts at the eaves", async () => {
@@ -89,8 +90,8 @@ describe.skipIf(!existsSync(CORE))("a tile set, made with the core that `npm run
     expect(tiles.notes).toEqual([]);
   });
 
-  it.each(EXAMPLE_MESHES.filter((m) => m.slug !== "church-tower"))("is the sheet that kiri cuts from the $title, as it lies there", async ({ slug, file }) => {
-    const { mesh, tiles } = await tilesOf(file);
+  it.each(CIRCUIT_EXAMPLES.filter((m) => m.slug !== "church-tower"))("is the sheet that kiri cuts from the $title, as it lies there", async ({ slug }) => {
+    const { mesh, tiles } = await tilesOf(`${slug}.stl`);
     const kiri = kirisSheet(slug);
     const scale = Math.sqrt(tiles.faces.reduce((sum, f) => sum + area(f.flat), 0) / kiri.area);
     const ours = ourEdges(tiles);

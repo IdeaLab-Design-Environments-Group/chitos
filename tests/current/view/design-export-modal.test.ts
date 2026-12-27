@@ -8,7 +8,7 @@ import { childByClass, childrenByClass, MockElement } from "./mock-dom.js";
 import { button, descendants, installNetDom, uninstallNetDom } from "./net-dom.js";
 
 const design = {
-  version: 1, name: "Night light", mesh: { vertices: [], faces: [] }, longestEdge: 60, maxTiles: 40, parts: [], nets: [], pads: [], jointPins: [],
+  version: 1, name: "Night light", pattern: mixedRouted.faces.map(({ flat, folded }) => ({ flat, folded })), parts: [], nets: [], pads: [], jointPins: [],
 } as Design;
 const passed: NetScene = { ...mixedRouted, result: { ...mixedRouted.result!, verification: { ...mixedRouted.result!.verification, ok: true, shorts: [], messages: [] } } };
 
@@ -82,7 +82,7 @@ describe("DesignExportModal", () => {
     button(overlay(), "Download all").click();
     vi.runAllTimers();
     expect(saved.map((s) => s.filename)).toEqual([
-      "Night-light-tiles.svg", "Night-light-tiles.stl", "Night-light-parts.csv", "Night-light-cables.csv", "Night-light-threading.html", "Night-light.json",
+      "Night-light-tiles.svg", "Night-light-tiles.stl", "Night-light-parts.csv", "Night-light-cables.csv", "Night-light-threading.html", "Night-light.fkld",
     ]);
   });
 

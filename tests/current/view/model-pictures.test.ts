@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { meshPictures, type Pictures } from "../../../scripts/mesh-pictures.js";
-import { CORE, examplePictures } from "../../../scripts/example-pictures.js";
-import { EXAMPLE_MESHES, TRACEFORM_1_MESHES } from "../../../src/model/example-meshes.js";
-import type { TileSet, Vec2 } from "../../../src/model/route-result.js";
-import { importMesh } from "../../../src/pipeline/mesh-import.js";
+import { CORE } from "../../../scripts/load-core.js";
+import { makeExample } from "../../../scripts/make-example.js";
+import { modelPictures } from "../../../scripts/model-pictures.js";
+import { CIRCUIT_EXAMPLES, TRACEFORM_1_EXAMPLES } from "../../../src/model/examples.js";
+import type { Vec2 } from "../../../src/model/route-result.js";
+import { stood, tilesScene } from "./net-dom.js";
 
 const at = (path: string): URL => new URL(`../../../${path}`, import.meta.url);
 const shapes = (svg: string): Vec2[][] =>
@@ -12,14 +14,14 @@ const shapes = (svg: string): Vec2[][] =>
 const area = (p: readonly Vec2[]): number => p.reduce((sum, [x, y], i) => sum + (x * p[(i + 1) % p.length]![1] - y * p[(i + 1) % p.length]![0]) / 2, 0);
 const spread = (values: number[]): number => Math.max(...values) - Math.min(...values);
 
-const drawn = async (fixture: string, file: string): Promise<{ tiles: TileSet; pictures: Pictures }> => {
-  const tiles = JSON.parse(readFileSync(at(`tests/current/fixtures/${fixture}-tiles.json`), "utf8")) as TileSet;
-  return { tiles, pictures: meshPictures(tiles.faces, await importMesh(file, new Uint8Array(readFileSync(at(`public/examples/${file}`))))) };
+const drawnCube = () => {
+  const { faces } = tilesScene("cube");
+  return { faces, pictures: modelPictures(faces, stood(faces, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2))) };
 };
 
-describe("meshPictures", () => {
-  it("draws the net as the flat view does: every tile, y up, not turned", async () => {
-    const { tiles: { faces }, pictures } = await drawn("cube", "sample-cube.stl");
+describe("modelPictures", () => {
+  it("draws the net as the flat view does: every tile, y up, not turned", () => {
+    const { faces, pictures } = drawnCube();
     const polygons = shapes(pictures.flat);
     expect(polygons).toHaveLength(faces.length);
     const scale = spread(polygons.flat().map((p) => p[0])) / spread(faces.flatMap((f) => f.flat.map((p) => p[0])));
@@ -32,8 +34,8 @@ describe("meshPictures", () => {
     expect(pictures.flat.match(/class="hinge"/g)).toHaveLength(faces.filter((f) => f.hinge).length);
   });
 
-  it("draws the folded solid from outside, whole and in the middle", async () => {
-    const { pictures } = await drawn("cube", "sample-cube.stl");
+  it("draws the folded solid from outside, whole and in the middle", () => {
+    const { pictures } = drawnCube();
     const polygons = shapes(pictures.folded);
     expect(polygons).toHaveLength(3);
     // clockwise on a page whose y points down, so nothing is seen from behind
@@ -45,11 +47,12 @@ describe("meshPictures", () => {
   });
 });
 
-describe("the pictures of the examples", () => {
-  it.skipIf(!existsSync(CORE)).each([...EXAMPLE_MESHES, ...TRACEFORM_1_MESHES])("$title: are what the app makes of the file", async (example) => {
-    const { folded, flat } = await examplePictures(example);
-    const file = (name: string): string => readFileSync(at(`public/examples/pictures/${name}.svg`), "utf8");
-    expect(file(example.slug)).toBe(folded);
-    expect(file(`${example.slug}-flat`)).toBe(flat);
-  });
+describe("the examples", () => {
+  it.skipIf(!existsSync(CORE)).each([...CIRCUIT_EXAMPLES, ...TRACEFORM_1_EXAMPLES])("$title: file and pictures are what `npm run examples` makes of the model", async (example) => {
+    const { fkld, folded, flat } = await makeExample(example);
+    const file = (name: string): string => readFileSync(at(`public/examples/${name}`), "utf8");
+    expect(file(`${example.slug}.fkld`)).toBe(fkld);
+    expect(file(`pictures/${example.slug}.svg`)).toBe(folded);
+    expect(file(`pictures/${example.slug}-flat.svg`)).toBe(flat);
+  }, 30_000);
 });

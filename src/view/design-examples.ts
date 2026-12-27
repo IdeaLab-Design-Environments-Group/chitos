@@ -1,4 +1,4 @@
-import type { ExampleMesh } from "../model/example-meshes.js";
+import type { Example } from "../model/examples.js";
 import { button, text } from "./design-dom.js";
 import { DesignPage } from "./design-page.js";
 import { el } from "./dom.js";
@@ -6,14 +6,14 @@ import { el } from "./dom.js";
 export interface ExampleGroup {
   title: string;
   intro: string;
-  examples: readonly ExampleMesh[];
+  examples: readonly Example[];
 }
 
 /** The Examples page: each model, its flat net while it is pointed at or has the focus, opened with a click */
 export class DesignExamples {
   readonly page = new DesignPage("examples", "Examples");
 
-  constructor(groups: readonly ExampleGroup[], onPick: (example: ExampleMesh) => void) {
+  constructor(groups: readonly ExampleGroup[], onPick: (example: Example) => void) {
     for (const { title, intro, examples } of groups) {
       const grid = el("div", "examples-grid");
       grid.append(...examples.map((example) => this.card(example, onPick)));
@@ -21,7 +21,7 @@ export class DesignExamples {
     }
   }
 
-  private card(example: ExampleMesh, onPick: (example: ExampleMesh) => void): HTMLElement {
+  private card(example: Example, onPick: (example: Example) => void): HTMLElement {
     const card = button("examples-card", "", () => {
       this.page.close();
       onPick(example);

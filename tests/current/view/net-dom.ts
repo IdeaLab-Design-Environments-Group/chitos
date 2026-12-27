@@ -1,7 +1,9 @@
 /** The mock DOM plus what the net views need of it: SVG elements, sizes, frames. */
 import { readFileSync } from "node:fs";
+import * as THREE from "three";
+import type { PatternTile } from "../../../src/model/design.js";
 import type { NetScene } from "../../../src/model/net-scene.js";
-import type { RouteResult, TileSet } from "../../../src/model/route-result.js";
+import type { RouteResult, Tile, TileSet, Vec3 } from "../../../src/model/route-result.js";
 import { installDom, MockElement } from "./mock-dom.js";
 
 export interface NetDom {
@@ -81,3 +83,7 @@ export function tilesScene(name: "tetra" | "cube"): NetScene {
   const { faces, joints } = JSON.parse(readFileSync(new URL(`../fixtures/${name}-tiles.json`, import.meta.url), "utf8")) as TileSet;
   return { faces, joints, components: [], result: null, colors: {} };
 }
+
+/** The pattern of some tiles, with their solid turned the way it should stand */
+export const stood = (faces: readonly Tile[], turn: THREE.Quaternion): PatternTile[] =>
+  faces.map(({ flat, folded }) => ({ flat, folded: folded.map((p) => new THREE.Vector3(...p).applyQuaternion(turn).toArray() as Vec3) }));

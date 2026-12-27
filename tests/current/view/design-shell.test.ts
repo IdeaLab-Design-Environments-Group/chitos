@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DesignState, sceneOf } from "../../../src/model/design-store.js";
-import { EXAMPLE_MESHES, TRACEFORM_1_MESHES } from "../../../src/model/example-meshes.js";
+import { CIRCUIT_EXAMPLES, TRACEFORM_1_EXAMPLES } from "../../../src/model/examples.js";
 import { DesignEditor, type EditorHandlers } from "../../../src/view/design-editor.js";
 import { DesignExamples } from "../../../src/view/design-examples.js";
 import { FoldedPane } from "../../../src/view/design-folded.js";
@@ -13,8 +13,8 @@ import { MockElement } from "./mock-dom.js";
 import { button, type NetDom, uninstallNetDom } from "./net-dom.js";
 
 const GROUPS = [
-  { title: "Circuits", intro: "", examples: EXAMPLE_MESHES },
-  { title: "Traceform 1.0 examples", intro: "", examples: TRACEFORM_1_MESHES },
+  { title: "Circuits", intro: "", examples: CIRCUIT_EXAMPLES },
+  { title: "Traceform 1.0 examples", intro: "", examples: TRACEFORM_1_EXAMPLES },
 ];
 
 let dom: NetDom;
@@ -169,7 +169,7 @@ describe("DesignEditor", () => {
     editor.page.open();
     await settled();
     expect(folded.setScene.mock.calls[0]![0]).toMatchObject({ result, components: { length: 13 } });
-    expect(folded.setScene.mock.calls[0]![1]).toBe(filledDesign.design.mesh);
+    expect(folded.setScene.mock.calls[0]![1]).toBe(filledDesign.design.pattern);
   });
 
   it("catches up with a routing that went on while it was closed", async () => {
@@ -252,23 +252,23 @@ describe("DesignExamples", () => {
     page.mount(header(), header());
     page.open();
     all(page.element, ".examples-card")[1]!.click();
-    expect(onPick).toHaveBeenCalledWith(EXAMPLE_MESHES[1]);
+    expect(onPick).toHaveBeenCalledWith(CIRCUIT_EXAMPLES[1]);
     expect(page.isOpen).toBe(false);
   });
 
   it("shows each folded and flat", () => {
     const { page } = new DesignExamples(GROUPS, vi.fn());
     const cards = all(page.element, ".examples-card");
-    expect(cards.map((card) => textOf(card))).toEqual([...EXAMPLE_MESHES, ...TRACEFORM_1_MESHES].map((e) => e.title));
+    expect(cards.map((card) => textOf(card))).toEqual([...CIRCUIT_EXAMPLES, ...TRACEFORM_1_EXAMPLES].map((e) => e.title));
     expect(all(page.element, ".examples-heading").map((heading) => textOf(heading))).toEqual(["Circuits", "Traceform 1.0 examples"]);
     const pictures = (card: MockElement): string[] => [".examples-folded", ".examples-flat"].map((name) => (find(card, name) as any).src);
     expect(pictures(cards[0]!)).toEqual(["examples/pictures/tetrahedron.svg", "examples/pictures/tetrahedron-flat.svg"]);
   });
 
-  it("has both pictures and a mesh for each", () => {
-    for (const { slug, file } of [...EXAMPLE_MESHES, ...TRACEFORM_1_MESHES]) {
+  it("has both pictures and an FKLD file for each", () => {
+    for (const { slug } of [...CIRCUIT_EXAMPLES, ...TRACEFORM_1_EXAMPLES]) {
       for (const name of [slug, `${slug}-flat`]) expect(existsSync(`public/examples/pictures/${name}.svg`), name).toBe(true);
-      expect(existsSync(`public/examples/${file}`), file).toBe(true);
+      expect(existsSync(`public/examples/${slug}.fkld`), slug).toBe(true);
     }
   });
 });
@@ -285,7 +285,7 @@ describe("FoldedPane", () => {
 describe("SimulateDialog", () => {
   const scenes = () => {
     const folded = sceneOf(stateWith())!;
-    return { folded, threading: { ...folded, result }, outOfDate: false, mesh: filledDesign.design.mesh };
+    return { folded, threading: { ...folded, result }, outOfDate: false, pattern: filledDesign.design.pattern };
   };
   const setup = (reduced = true) => {
     (window as any).matchMedia = () => ({ matches: reduced });
@@ -311,11 +311,11 @@ describe("SimulateDialog", () => {
     dialog.update(both);
     open();
     await settled();
-    expect(fold.setScene).toHaveBeenCalledWith(both.folded, both.mesh);
+    expect(fold.setScene).toHaveBeenCalledWith(both.folded, both.pattern);
     button(overlay, "Threading").click();
     await settled();
     expect(fold.dispose).toHaveBeenCalledOnce();
-    expect(threading.setScene).toHaveBeenCalledWith(both.threading, both.mesh);
+    expect(threading.setScene).toHaveBeenCalledWith(both.threading, both.pattern);
     press("Escape");
     expect(dialog.isOpen).toBe(false);
     expect(threading.dispose).toHaveBeenCalledOnce();

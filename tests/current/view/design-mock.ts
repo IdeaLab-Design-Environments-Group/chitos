@@ -2,7 +2,6 @@ import { vi } from "vitest";
 import { quickFill } from "../../../src/model/design-fill.js";
 import { newDesign } from "../../../src/model/design-commands.js";
 import { type DesignState, DesignStore, type TiledDesign } from "../../../src/model/design-store.js";
-import type { PolyMesh } from "../../../src/model/design.js";
 import type { RouteResult, TileSet } from "../../../src/model/route-result.js";
 import { readFileSync } from "node:fs";
 import { MockElement } from "./mock-dom.js";
@@ -11,9 +10,8 @@ import { descendants, installNetDom, type NetDom } from "./net-dom.js";
 const fixture = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), "utf8")) as T;
 export const tiles = fixture<TileSet>("tetra-tiles");
 export const result = fixture<RouteResult>("tetra-result");
-const mesh: PolyMesh = { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], faces: [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]] };
 
-export const emptyDesign: TiledDesign = { design: newDesign("Tetra", mesh), tiles };
+export const emptyDesign: TiledDesign = { design: newDesign("Tetra", tiles.faces.map(({ flat, folded }) => ({ flat, folded }))), tiles };
 export const filledDesign: TiledDesign = { design: quickFill(emptyDesign.design, tiles.faces).design, tiles };
 
 export function stateWith(partial: Partial<DesignState> = {}): DesignState {

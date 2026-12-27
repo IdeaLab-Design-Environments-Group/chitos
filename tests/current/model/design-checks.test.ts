@@ -5,7 +5,7 @@ import type { Joint, Tile } from "../../../src/model/route-result.js";
 
 const faces = [{ id: 0, flat: [[0, 0], [50, 0], [50, 50], [0, 50]] }] as unknown as Tile[];
 const joint = (maxPins: number) => ({ maxPins }) as Joint;
-const empty = newDesign("t", { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces: [[0, 1, 2]] });
+const empty = newDesign("t", []);
 const led = { footprint: "LED_1206", tile: 0, rot: 0 };
 const pair = addPart(addPart(empty, { ...led, pos: [10, 10] }), { ...led, pos: [30, 10] });
 const wired = assignPad(assignPad(pair, "D1", "1", "GND"), "D2", "1", "GND");

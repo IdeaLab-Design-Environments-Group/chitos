@@ -1,6 +1,8 @@
+import type { DesignState } from "../model/design-store.js";
 import type { PatternTile } from "../model/design.js";
 import type { NetScene } from "../model/net-scene.js";
 import { button, text } from "./design-dom.js";
+import { RouteBar, type RouteHandlers } from "./design-route-bar.js";
 import { enterFocusScope } from "./dialog-focus.js";
 import { el } from "./dom.js";
 import { prefersReducedMotion } from "./net-controls.js";
@@ -11,7 +13,7 @@ export interface SimulateScenes {
   threading: NetScene | null;
   /** The design changed since it was routed */
   outOfDate: boolean;
-  /** The file the tiles were made from */
+  /** Which way up the solid stands */
   pattern: readonly PatternTile[] | null;
 }
 
@@ -40,15 +42,19 @@ export class SimulateDialog {
   private readonly dialog = el("div", "sim-modal simulate");
   private readonly trigger: HTMLButtonElement;
   private readonly tabs: Readonly<Record<Tab, HTMLButtonElement>>;
-  private readonly note = text("p", "simulate-note", "The design changed after this routing. Route again to thread the design you have now.");
+  private readonly routeBar: RouteBar;
+  private readonly routePane = el("div", "simulate-route");
   private readonly stage = el("div", "simulate-stage");
   private leaveFocus: (() => void) | null = null;
   private scenes: SimulateScenes = { folded: null, threading: null, outOfDate: false, pattern: null };
+  private routing = false;
   private tab: Tab = "fold";
   private view: StageView | null = null;
   private shown: NetScene | null = null;
 
-  constructor(private readonly loaders = LOADERS) {
+  constructor(routing: RouteHandlers, private readonly loaders = LOADERS) {
+    this.routeBar = new RouteBar(routing);
+    this.routePane.append(this.routeBar.element);
     this.trigger = button("sim-trigger", "Simulate", () => this.open());
     this.trigger.title = "Fold the model and see how to thread its cables";
     this.trigger.disabled = true;
@@ -69,7 +75,7 @@ export class SimulateDialog {
     this.dialog.setAttribute("role", "dialog");
     this.dialog.setAttribute("aria-modal", "true");
     this.dialog.setAttribute("aria-label", "Simulate");
-    this.dialog.append(header, tabs, this.note, this.stage);
+    this.dialog.append(header, tabs, this.routePane, this.stage);
     this.overlay.append(this.dialog);
     this.overlay.hidden = true;
     this.overlay.addEventListener("pointerdown", (e) => {
@@ -89,7 +95,9 @@ export class SimulateDialog {
     return !this.overlay.hidden;
   }
 
-  update(scenes: SimulateScenes): void {
+  update(scenes: SimulateScenes, state: DesignState): void {
+    this.routeBar.update(state);
+    this.routing = state.routing !== null;
     this.scenes = scenes;
     this.trigger.disabled = !scenes.folded;
     this.showScene();
@@ -129,7 +137,7 @@ export class SimulateDialog {
       node.tabIndex = key === tab ? 0 : -1;
     }
     this.clearStage();
-    this.showNote();
+    this.showRouting();
     this.stage.append(text("p", "net-note", "Loading the 3D view…"));
     this.loaders[tab]().then(
       (view) => {
@@ -148,15 +156,17 @@ export class SimulateDialog {
   }
 
   private showScene(): void {
-    this.showNote();
+    this.showRouting();
     const scene = this.tab === "fold" ? this.scenes.folded : this.scenes.threading;
     if (!this.view || scene === this.shown) return;
     this.shown = scene;
     this.view.setScene(scene, this.scenes.pattern);
   }
 
-  private showNote(): void {
-    this.note.hidden = this.tab !== "threading" || !this.scenes.outOfDate || !this.scenes.threading?.result;
+  /** Threading needs a routing of the design as it is now */
+  private showRouting(): void {
+    const ready = this.scenes.threading?.result && !this.scenes.outOfDate && !this.routing;
+    this.routePane.hidden = this.tab !== "threading" || Boolean(ready);
   }
 
   /** Folds up from flat, until the user takes over */

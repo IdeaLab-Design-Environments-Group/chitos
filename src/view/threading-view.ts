@@ -2,7 +2,7 @@ import { cableSizes } from "../model/cable-geometry.js";
 import type { PatternTile } from "../model/design.js";
 import type { NetScene } from "../model/net-scene.js";
 import type { NetThreading, ThreadCable, Vec2 } from "../model/route-result.js";
-import { cableTitle, stepText } from "../model/threading-steps.js";
+import { cableTitle, netTotal, stepText } from "../model/threading-steps.js";
 import { el } from "./dom.js";
 import { prefersReducedMotion, slider, textButton } from "./net-controls.js";
 import { NetFlatView } from "./net-flat-view.js";
@@ -26,6 +26,7 @@ export class ThreadingView {
   private readonly note = el("p", "net-note");
   private readonly panes = el("div", "threading-panes");
   private readonly nets = el("div", "threading-nets");
+  private readonly total = el("p", "threading-total");
   private readonly list = el("ol", "threading-cables");
   private readonly caption = el("p", "threading-caption");
   private readonly captionStep = el("strong");
@@ -46,9 +47,9 @@ export class ThreadingView {
   private stepRows: HTMLElement[] = [];
 
   constructor() {
-    this.note.textContent = "Route the nets first. How to thread each cable then shows here.";
+    this.note.textContent = "How to thread each cable shows here once the nets are routed.";
     const side = el("div", "threading-list");
-    side.append(this.nets, this.list);
+    side.append(this.nets, this.total, this.list);
     const flatPane = el("div", "threading-flat");
     this.flat.setLayers({ cables: false });
     this.caption.append(this.captionStep, this.captionText);
@@ -63,7 +64,7 @@ export class ThreadingView {
       this.speed.append(option);
     }
     this.speed.value = NORMAL;
-    player.append(this.playButton, this.scrubber, this.speed);
+    player.append(this.playButton, textButton("Restart", () => this.restart()), this.scrubber, this.speed);
     foldedPane.append(this.stage.element, player);
     this.panes.append(side, flatPane, foldedPane);
     this.element.append(this.note, this.panes);
@@ -125,6 +126,7 @@ export class ThreadingView {
     this.animator = null;
     const { scene, model } = this;
     this.nets.replaceChildren(...this.threading().map(({ net }) => this.netButton(net)));
+    this.total.textContent = netTotal(this.cables());
     if (scene?.result && model) {
       this.animator = new ThreadAnimator(model, this.net, this.cables(), cableSizes(scene.result.params).wireRadius);
       this.scrubber.max = String(this.animator.total);
@@ -153,6 +155,11 @@ export class ThreadingView {
   private togglePlay(): void {
     if (!this.playing && this.animator && this.run >= this.animator.total) this.seek(0);
     this.setPlaying(!this.playing);
+  }
+
+  private restart(): void {
+    this.seek(0);
+    this.setPlaying(true);
   }
 
   private setPlaying(playing: boolean): void {

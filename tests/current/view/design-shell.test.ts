@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DesignState, sceneOf } from "../../../src/model/design-store.js";
-import { CIRCUIT_EXAMPLES, TRACEFORM_1_EXAMPLES } from "../../../src/model/examples.js";
+import { BOARD_EXAMPLES, CIRCUIT_EXAMPLES, modelOf, TRACEFORM_1_EXAMPLES } from "../../../src/model/examples.js";
 import { DesignEditor, type EditorHandlers } from "../../../src/view/design-editor.js";
 import { DesignExamples } from "../../../src/view/design-examples.js";
 import { FoldedPane } from "../../../src/view/design-folded.js";
@@ -14,6 +14,7 @@ import { button, type NetDom, uninstallNetDom } from "./net-dom.js";
 
 const GROUPS = [
   { title: "Circuits", intro: "", examples: CIRCUIT_EXAMPLES },
+  { title: "Microcontrollers", intro: "", examples: BOARD_EXAMPLES },
   { title: "Traceform 1.0 examples", intro: "", examples: TRACEFORM_1_EXAMPLES },
 ];
 
@@ -259,15 +260,18 @@ describe("DesignExamples", () => {
   it("shows each folded and flat", () => {
     const { page } = new DesignExamples(GROUPS, vi.fn());
     const cards = all(page.element, ".examples-card");
-    expect(cards.map((card) => textOf(card))).toEqual([...CIRCUIT_EXAMPLES, ...TRACEFORM_1_EXAMPLES].map((e) => e.title));
-    expect(all(page.element, ".examples-heading").map((heading) => textOf(heading))).toEqual(["Circuits", "Traceform 1.0 examples"]);
+    expect(cards.map((card) => textOf(find(card, ".examples-title") as any))).toEqual([...CIRCUIT_EXAMPLES, ...BOARD_EXAMPLES, ...TRACEFORM_1_EXAMPLES].map((e) => e.title));
+    expect(all(page.element, ".examples-about").map((about) => textOf(about))).toEqual(BOARD_EXAMPLES.map((e) => e.about));
+    expect(all(page.element, ".examples-heading").map((heading) => textOf(heading))).toEqual(["Circuits", "Microcontrollers", "Traceform 1.0 examples"]);
     const pictures = (card: MockElement): string[] => [".examples-folded", ".examples-flat"].map((name) => (find(card, name) as any).src);
     expect(pictures(cards[0]!)).toEqual(["examples/pictures/tetrahedron.svg", "examples/pictures/tetrahedron-flat.svg"]);
+    expect(pictures(cards[CIRCUIT_EXAMPLES.length]!)).toEqual([`examples/pictures/${modelOf(BOARD_EXAMPLES[0]!)}.svg`, `examples/pictures/${modelOf(BOARD_EXAMPLES[0]!)}-flat.svg`]);
   });
 
   it("has both pictures and an FKLD file for each", () => {
-    for (const { slug } of [...CIRCUIT_EXAMPLES, ...TRACEFORM_1_EXAMPLES]) {
-      for (const name of [slug, `${slug}-flat`]) expect(existsSync(`public/examples/pictures/${name}.svg`), name).toBe(true);
+    for (const example of [...CIRCUIT_EXAMPLES, ...BOARD_EXAMPLES, ...TRACEFORM_1_EXAMPLES]) {
+      const { slug } = example;
+      for (const name of [modelOf(example), `${modelOf(example)}-flat`]) expect(existsSync(`public/examples/pictures/${name}.svg`), name).toBe(true);
       expect(existsSync(`public/examples/${slug}.fkld`), slug).toBe(true);
     }
   });
@@ -291,24 +295,25 @@ describe("SimulateDialog", () => {
     (window as any).matchMedia = () => ({ matches: reduced });
     const fold = stageView(true);
     const threading = stageView();
-    const dialog = new SimulateDialog({ fold: async () => fold, threading: async () => threading });
+    const routing = { route: vi.fn(), stopRouting: vi.fn() };
+    const dialog = new SimulateDialog(routing, { fold: async () => fold, threading: async () => threading });
     const top = header();
     dialog.mountTrigger(top);
     const overlay = (document.body as any as MockElement).children.at(-1)!;
-    return { dialog, fold, threading, overlay, open: () => button(top, "Simulate").click(), trigger: button(top, "Simulate") };
+    return { dialog, routing, fold, threading, overlay, open: () => button(top, "Simulate").click(), trigger: button(top, "Simulate") };
   };
 
   it("waits for a model", () => {
     const { dialog, trigger } = setup();
     expect(trigger.disabled).toBe(true);
-    dialog.update(scenes());
+    dialog.update(scenes(), stateWith());
     expect(trigger.disabled).toBe(false);
   });
 
   it("shows the fold, then the threading with the parts as routed, and lets go of both", async () => {
     const { dialog, fold, threading, overlay, open } = setup();
     const both = scenes();
-    dialog.update(both);
+    dialog.update(both, stateWith());
     open();
     await settled();
     expect(fold.setScene).toHaveBeenCalledWith(both.folded, both.pattern);
@@ -323,13 +328,13 @@ describe("SimulateDialog", () => {
 
   it("folds once by itself until it is touched, and not at all with reduced motion", async () => {
     const still = setup();
-    still.dialog.update(scenes());
+    still.dialog.update(scenes(), stateWith());
     still.open();
     await settled();
     expect(still.fold.setFold).not.toHaveBeenCalled();
 
     const { dialog, fold, open } = setup(false);
-    dialog.update(scenes());
+    dialog.update(scenes(), stateWith());
     open();
     await settled();
     dom.frame(0);
@@ -342,7 +347,7 @@ describe("SimulateDialog", () => {
 
   it("drops a view that arrives after closing", async () => {
     const { dialog, fold, open } = setup();
-    dialog.update(scenes());
+    dialog.update(scenes(), stateWith());
     open();
     press("Escape");
     await settled();
@@ -350,12 +355,20 @@ describe("SimulateDialog", () => {
     expect(fold.setScene).not.toHaveBeenCalled();
   });
 
-  it("warns on the threading when the design changed", async () => {
-    const { dialog, overlay, open } = setup();
-    dialog.update({ ...scenes(), outOfDate: true });
+  it("offers to route on the threading alone, until the routing is that of the design", () => {
+    const { dialog, routing, overlay, open } = setup();
+    const { threading, ...rest } = scenes();
+    const pane = () => find(overlay, ".simulate-route");
+    dialog.update({ ...rest, threading: { ...threading, result: null } }, stateWith());
     open();
-    expect(find(overlay, ".simulate-note").hidden).toBe(true);
+    expect(pane().hidden).toBe(true);
     button(overlay, "Threading").click();
-    expect(find(overlay, ".simulate-note").hidden).toBe(false);
+    expect(pane().hidden).toBe(false);
+    button(overlay, "Route").click();
+    expect(routing.route).toHaveBeenCalledOnce();
+    dialog.update(scenes(), stateWith());
+    expect(pane().hidden).toBe(true);
+    dialog.update({ ...scenes(), outOfDate: true }, stateWith());
+    expect(pane().hidden).toBe(false);
   });
 });

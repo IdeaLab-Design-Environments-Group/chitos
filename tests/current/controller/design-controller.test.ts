@@ -88,14 +88,15 @@ describe("DesignController", () => {
   afterEach(() => void vi.useRealTimers());
 
   describe("opening", () => {
-    it("starts with the filled house, unrouted", async () => {
+    it("starts with the filled house, routed", async () => {
       const { controller, store, fetched, design } = harness();
       await controller.start();
       expect(fetched).toEqual(["examples/house.fkld"]);
       expect(design()).toMatchObject({ name: "House" });
       expect(design().parts[0]!.id).toBe("BT1");
       expect(design().parts.length).toBeGreaterThan(1);
-      expect(store.getState()).toMatchObject({ canUndo: false, routed: null, busy: null, status: { kind: "ok" } });
+      expect(store.getState()).toMatchObject({ canUndo: false, busy: null, status: { kind: "ok" } });
+      expect(shownRoute(store.getState())).toMatchObject({ outOfDate: false, result: { verification: { ok: true } } });
     });
 
     it("restores the draft without a word about it", async () => {
@@ -358,9 +359,10 @@ describe("DesignController", () => {
 
     it("keeps the router's message when it fails", async () => {
       const { client, store, done } = await routing();
+      const { routed } = store.getState();
       client.running!.reject(new Error("no way from D1 to BT1"));
       await done;
-      expect(store.getState()).toMatchObject({ routing: null, routed: null, routeError: "No way from D1 to BT1." });
+      expect(store.getState()).toMatchObject({ routing: null, routed, routeError: "No way from D1 to BT1." });
     });
 
     it("ends when another model is opened", async () => {
@@ -368,7 +370,8 @@ describe("DesignController", () => {
       client.solution(result);
       await controller.openExample(CIRCUIT_EXAMPLES[1]!);
       await done;
-      expect(store.getState()).toMatchObject({ routing: null, routed: null });
+      expect(store.getState().routing).toBeNull();
+      expect(shownRoute(store.getState())).toMatchObject({ outOfDate: false, result: { faces: store.getState().current!.tiles.faces.map(({ id }) => ({ id })) } });
     });
 
     it("does not start what cannot be routed, nor twice", async () => {
@@ -394,7 +397,24 @@ describe("DesignController", () => {
       expect(loadDraft(storage)!.design.nets.at(-1)!.name).toBe("A");
       controller.edit((d) => addNet(d, "B"));
       controller.saveDraftNow();
-      expect(loadDraft(storage)).toEqual(parseDesign(serializeDesign(design(), store.getState().current!.tiles)));
+      const { current, routed } = store.getState();
+      expect(loadDraft(storage)).toEqual(parseDesign(serializeDesign(design(), current!.tiles, routed!.result)));
+    });
+
+    it("keeps a routing, until it is out of date", async () => {
+      const { controller, client, storage } = harness();
+      await controller.openFile(file("tetra.obj", TETRA_OBJ));
+      controller.fill();
+      await vi.runAllTimersAsync();
+      expect(loadDraft(storage)!.result).toBeNull();
+      const done = controller.route();
+      client.running!.resolve(result);
+      await done;
+      await vi.runAllTimersAsync();
+      expect(loadDraft(storage)!.result).toEqual(result);
+      controller.turnPart("D1", 90);
+      await vi.runAllTimersAsync();
+      expect(loadDraft(storage)!.result).toBeNull();
     });
 
     it("says once that the browser has no room", async () => {

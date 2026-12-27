@@ -99,6 +99,7 @@
   cursor: pointer;
 }
 .threading-net[aria-pressed="true"] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.threading-total { margin: 0; padding: 0.55rem 0.9rem 0; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .threading-cables { flex: 1; min-height: 0; margin: 0; padding: 0.4rem; overflow-y: auto; list-style: none; }
 .threading-cable,
 .threading-step {

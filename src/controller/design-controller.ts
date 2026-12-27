@@ -32,12 +32,12 @@ export class DesignController {
   private latest = 0;
   private keepBest = false;
   private unsaved: ReturnType<typeof setTimeout> | null = null;
-  private saved: Design | null = null;
+  private saved: readonly unknown[] = [];
   private autosaveFailed = false;
 
   constructor(private readonly deps: DesignControllerDeps) {
-    deps.store.subscribe(({ current }) => {
-      if (current && current.design !== this.saved && this.unsaved === null) {
+    deps.store.subscribe(({ current, routed }) => {
+      if (current && (current.design !== this.saved[0] || routed !== this.saved[1]) && this.unsaved === null) {
         this.unsaved = setTimeout(() => this.saveDraftNow(), AUTOSAVE_MS);
       }
     });
@@ -244,11 +244,13 @@ export class DesignController {
     if (this.unsaved === null) return;
     clearTimeout(this.unsaved);
     this.unsaved = null;
-    const { current } = this.deps.store.getState();
+    const state = this.deps.store.getState();
+    const { current, routed } = state;
     if (!current) return;
-    this.saved = current.design;
+    this.saved = [current.design, routed];
+    const route = shownRoute({ ...state, routing: null });
     try {
-      saveDraft(this.deps.storage, current.design, current.tiles);
+      saveDraft(this.deps.storage, current.design, current.tiles, route?.outOfDate ? null : route?.result);
       this.autosaveFailed = false;
     } catch (err) {
       if (!this.autosaveFailed) this.deps.store.setStatus(sentence(err), "bad");

@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
+import { CIRCUITS } from "../../../scripts/example-circuits.js";
 import { CORE } from "../../../scripts/load-core.js";
 import { makeExample } from "../../../scripts/make-example.js";
 import { modelPictures } from "../../../scripts/model-pictures.js";
-import { CIRCUIT_EXAMPLES, TRACEFORM_1_EXAMPLES } from "../../../src/model/examples.js";
+import { parseDesign, serializeDesign } from "../../../src/model/design-io.js";
+import { BOARD_EXAMPLES, CIRCUIT_EXAMPLES, modelOf, TRACEFORM_1_EXAMPLES } from "../../../src/model/examples.js";
 import type { Vec2 } from "../../../src/model/route-result.js";
 import { stood, tilesScene } from "./net-dom.js";
 
@@ -48,11 +50,19 @@ describe("modelPictures", () => {
 });
 
 describe("the examples", () => {
-  it.skipIf(!existsSync(CORE)).each([...CIRCUIT_EXAMPLES, ...TRACEFORM_1_EXAMPLES])("$title: file and pictures are what `npm run examples` makes of the model", async (example) => {
-    const { fkld, folded, flat } = await makeExample(example);
+  it.skipIf(!existsSync(CORE)).each([...CIRCUIT_EXAMPLES, ...BOARD_EXAMPLES, ...TRACEFORM_1_EXAMPLES])("$title: files are what `npm run examples` makes of the model, circuits with a routing of all their pads", async (example) => {
+    const { design, tiles, pictures } = await makeExample(example);
     const file = (name: string): string => readFileSync(at(`public/examples/${name}`), "utf8");
-    expect(file(`${example.slug}.fkld`)).toBe(fkld);
-    expect(file(`pictures/${example.slug}.svg`)).toBe(folded);
-    expect(file(`pictures/${example.slug}-flat.svg`)).toBe(flat);
+    const text = file(`${example.slug}.fkld`);
+    const { result } = parseDesign(text);
+    expect(text).toBe(`${serializeDesign(design, tiles, result)}\n`);
+    expect(result?.verification.ok ?? false).toBe(design.parts.length > 0);
+    expect(file(`pictures/${modelOf(example)}.svg`)).toBe(pictures.folded);
+    expect(file(`pictures/${modelOf(example)}-flat.svg`)).toBe(pictures.flat);
   }, 30_000);
+
+  it.each(BOARD_EXAMPLES)("$title: every net joins two parts or more", ({ slug }) => {
+    const pads = CIRCUITS[slug]!.flatMap((part, i) => Object.values(part.pads).map((net) => ({ net, i })));
+    for (const net of new Set(pads.map((p) => p.net))) expect(new Set(pads.filter((p) => p.net === net).map((p) => p.i)).size, net).toBeGreaterThan(1);
+  });
 });

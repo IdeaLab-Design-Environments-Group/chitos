@@ -7,13 +7,13 @@ import type { DraftStorage } from "./model/design-io.js";
 import { DesignStore, sceneOf, shownRoute, threadingScene } from "./model/design-store.js";
 import { recolourNet, removeNet, setJointPins } from "./model/design-commands.js";
 import { DESIGN_EXTENSIONS } from "./model/design-io.js";
-import { CIRCUIT_EXAMPLES, TRACEFORM_1_EXAMPLES } from "./model/examples.js";
+import { BOARD_EXAMPLES, CIRCUIT_EXAMPLES, TRACEFORM_1_EXAMPLES } from "./model/examples.js";
 import { MESH_EXTENSIONS } from "./pipeline/mesh-import.js";
 import { browserRouterClient } from "./services/router-client.js";
 import { DesignEditor, isTyping } from "./view/design-editor.js";
 import { DesignExamples } from "./view/design-examples.js";
 import { DesignExportModal } from "./view/design-export-modal.js";
-import { SimulateDialog } from "./view/design-simulate.js";
+import { SimulateDialog, type SimulateScenes } from "./view/design-simulate.js";
 import { DesignWorkspace } from "./view/design-workspace.js";
 import { downloadBlob } from "./view/dom.js";
 import { HeaderActions } from "./view/header-actions.js";
@@ -91,10 +91,11 @@ const editor = new DesignEditor({
   // what was said about the electronics stays there
   closed: () => store.setStatus(""),
 });
-const simulate = new SimulateDialog();
+const simulate = new SimulateDialog(routing);
 const exporting = new DesignExportModal();
 const examples = new DesignExamples([
-  { title: "Circuits", intro: "Each opens filled with LEDs and a coin cell, ready to route. Point at one to see its flat net. Undo brings your last design back.", examples: CIRCUIT_EXAMPLES },
+  { title: "Circuits", intro: "Each opens routed, with LEDs and a coin cell. Simulate shows how to thread it. Point at one to see its flat net. Undo brings your last design back.", examples: CIRCUIT_EXAMPLES },
+  { title: "Microcontrollers", intro: "Each opens routed. The board plugs into a socket and is powered through its USB port.", examples: BOARD_EXAMPLES },
   { title: "Traceform 1.0 examples", intro: "Each opens in full detail and without parts. Many of their tiles are too small for connectors.", examples: TRACEFORM_1_EXAMPLES },
 ], (example) => void controller.openExample(example));
 
@@ -107,6 +108,7 @@ examples.page.mount(header.library, app);
 
 let drawn: readonly unknown[] = [];
 let scene: ReturnType<typeof sceneOf> = null;
+let simulated: SimulateScenes = { folded: null, threading: null, outOfDate: false, pattern: null };
 store.subscribe((state) => {
   const parts = [state.current, state.routing?.best, state.routed];
   if (parts.some((part, i) => part !== drawn[i]) || drawn.length === 0) {
@@ -114,9 +116,10 @@ store.subscribe((state) => {
     scene = sceneOf(state);
     const threading = threadingScene(state);
     const outOfDate = shownRoute(state)?.outOfDate ?? false;
-    simulate.update({ folded: scene, threading, outOfDate, pattern: state.current?.design.pattern ?? null });
+    simulated = { folded: scene, threading, outOfDate, pattern: state.current?.design.pattern ?? null };
     exporting.update(state.current && threading && { design: state.current.design, scene: threading, stale: outOfDate });
   }
+  simulate.update(simulated, state);
   model.update(state);
   workspace.update(state);
   editor.update(state, scene);

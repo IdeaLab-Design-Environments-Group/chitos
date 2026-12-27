@@ -140,6 +140,16 @@ describe("ThreadingView", () => {
     expect(dom.pendingFrames()).toBe(0);
   });
 
+  it("restarts from the first cable and says how much there is to thread", () => {
+    const view = open();
+    view.setScene(mixedRouted);
+    expect(text(by(view, "threading-total"))).toEqual(["1 cable, 61 mm"]);
+    scrub(view, 20);
+    button(view.element, "Restart").click();
+    expect(Number(descendants(view.element).find((n) => n.type === "range")!.value)).toBe(0);
+    expect(button(view.element, "Pause")).toBeTruthy();
+  });
+
   it("plays on its own unless motion is unwanted", () => {
     const view = open(false);
     view.setScene(mixedRouted);

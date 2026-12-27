@@ -147,9 +147,9 @@ export function withConnectors({ design, connectors }: OpenedDesign, joints: rea
 }
 
 /** Throws AppError("io") if the browser has no room for it. */
-export function saveDraft(storage: DraftStorage, design: Design, tiles: TileSet): void {
+export function saveDraft(storage: DraftStorage, design: Design, tiles: TileSet, result: RouteResult | null = null): void {
   try {
-    storage.setItem(DRAFT_KEY, serializeDesign(design, tiles));
+    storage.setItem(DRAFT_KEY, serializeDesign(design, tiles, result));
   } catch (err) {
     throw new AppError("io", "The design is too large to autosave in this browser, save it to a file.", err);
   }

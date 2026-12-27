@@ -329,8 +329,7 @@ h3.el-side-title { margin: 0; }
 /* Simulate */
 .sim-modal.simulate { display: flex; flex-direction: column; width: min(1360px, 96vw); height: min(860px, 94vh); }
 .simulate .sim-modal-title { margin: 0; font-size: 1rem; }
-.simulate-note { margin: 0; padding: 0.4rem 1rem; font-size: 0.82rem; color: #6b4500; background: #fff8e8; }
-.simulate-note[hidden] { display: none; }
+.simulate-route[hidden] { display: none; }
 .simulate-stage { flex: 1; min-height: 0; }
 
 /* Examples */
@@ -349,3 +348,4 @@ h3.el-side-title { margin: 0; }
   .examples-art img { transition: none; }
 }
 .examples-title { padding: 0.55rem 0.8rem; font-weight: 600; }
+.examples-about { margin-top: -0.35rem; padding: 0 0.8rem 0.6rem; font-size: 0.8rem; color: var(--muted); }

@@ -26,3 +26,9 @@ export function cableTitle(cable: ThreadCable): string {
   const { from, to } = cableEnds(cable);
   return cable.steps.length === 0 ? "" : `${from} to ${to}`;
 }
+
+/** How much there is to thread for a net */
+export function netTotal(cables: readonly ThreadCable[]): string {
+  const length = cables.reduce((sum, c) => sum + c.length, 0);
+  return `${cables.length} ${cables.length === 1 ? "cable" : "cables"}, ${length.toFixed(0)} mm`;
+}

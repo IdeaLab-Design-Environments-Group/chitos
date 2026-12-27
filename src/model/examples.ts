@@ -1,7 +1,10 @@
-/** public/examples/<slug>.fkld with pictures/<slug>.svg and <slug>-flat.svg, made from models/<slug>.stl by `npm run examples` */
+/** public/examples/<slug>.fkld with pictures/<model>.svg and <model>-flat.svg, made from models/<model>.stl by `npm run examples` */
 export interface Example {
   slug: string;
   title: string;
+  /** The model's name, if it is not the slug */
+  model?: string;
+  about?: string;
 }
 
 export const CIRCUIT_EXAMPLES: readonly Example[] = [
@@ -13,6 +16,17 @@ export const CIRCUIT_EXAMPLES: readonly Example[] = [
   { slug: "house", title: "House" },
   { slug: "church", title: "Church" },
   { slug: "church-tower", title: "Church tower" },
+];
+
+/** Their circuits are in scripts/example-circuits.ts */
+export const BOARD_EXAMPLES: readonly Example[] = [
+  { slug: "mood-light", title: "Mood light", model: "tetrahedron", about: "XIAO board and three WS2812B pixels" },
+  { slug: "pixel-cube", title: "Pixel cube", model: "cube", about: "XIAO board, button and five WS2812B pixels, one a side" },
+  { slug: "pixel-octahedron", title: "Pixel octahedron", model: "octahedron", about: "XIAO board and a chain of seven WS2812B pixels" },
+  { slug: "traffic-light", title: "Traffic light", model: "church-tower", about: "XIAO board, button, and three LEDs on pins of their own" },
+  { slug: "night-light", title: "Night light", model: "house", about: "XIAO board, light sensor and two LEDs" },
+  { slug: "dimmer", title: "Dimmer", model: "square-pyramid", about: "XIAO board, knob and two LEDs" },
+  { slug: "weather-cube", title: "Weather cube", model: "cube", about: "Raspberry Pi Pico W, temperature sensor and two LEDs" },
 ];
 
 export const TRACEFORM_1_EXAMPLES: readonly Example[] = [
@@ -41,3 +55,5 @@ export const TRACEFORM_1_EXAMPLES: readonly Example[] = [
 
 /** What a first visit opens */
 export const FIRST_EXAMPLE = CIRCUIT_EXAMPLES.find((e) => e.slug === "house")!;
+
+export const modelOf = ({ slug, model = slug }: Example): string => model;

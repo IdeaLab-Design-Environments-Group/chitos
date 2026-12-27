@@ -1,4 +1,4 @@
-import type { Example } from "../model/examples.js";
+import { type Example, modelOf } from "../model/examples.js";
 import { button, text } from "./design-dom.js";
 import { DesignPage } from "./design-page.js";
 import { el } from "./dom.js";
@@ -27,8 +27,10 @@ export class DesignExamples {
       onPick(example);
     });
     const art = el("span", "examples-art");
-    art.append(picture("examples-folded", example.slug), picture("examples-flat", `${example.slug}-flat`));
+    const model = modelOf(example);
+    art.append(picture("examples-folded", model), picture("examples-flat", `${model}-flat`));
     card.append(art, text("span", "examples-title", example.title));
+    if (example.about) card.append(text("span", "examples-about", example.about));
     return card;
   }
 }

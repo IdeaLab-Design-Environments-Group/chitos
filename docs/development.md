@@ -19,7 +19,7 @@ npm run dev
 | `npm run build` | type check, then the site into `dist/` |
 | `npm test` | app tests. Those that need the core are skipped until `npm run wasm` has run |
 | `npm run parts` | writes `src/model/fab-parts.generated.json` from `footprints/fab/*.kicad_mod` |
-| `npm run examples` | makes `public/examples/*.fkld` and their pictures from `models/*.stl` |
+| `npm run examples` | makes `public/examples/*.fkld` and their pictures from `models/*.stl`. Circuits that changed are routed with `core/build/chitos` |
 | `npm run models` | converts the 3D models of the parts |
 
 The core on its own:
@@ -36,6 +36,8 @@ core/build/chitos route design.json result.json
 Designs are [FKLD](https://github.com/IdeaLab-Design-Environments-Group/FKLD) files: the flat pattern, its folded form, and the circuit in FKLD's [circuit extension](https://github.com/IdeaLab-Design-Environments-Group/FKLD/blob/main/extensions/circuit/README.md), with the routing once there is one. `src/model/fkld-pattern.ts` and `src/model/design-io.ts` read and write them. FKLD is a dependency pinned to a commit in `package.json`, it is not copied here.
 
 An FKLD or FOLD file without a circuit opens too if it has a folded form, scaled to 70 mm along its longest side. A mesh is made that large and cut into at most 12 tiles.
+
+The circuits of the microcontroller examples are listed in `scripts/example-circuits.ts`.
 
 ## Layout
 

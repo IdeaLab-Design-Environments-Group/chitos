@@ -94,8 +94,8 @@ const editor = new DesignEditor({
 const simulate = new SimulateDialog(routing);
 const exporting = new DesignExportModal();
 const examples = new DesignExamples([
-  { title: "Circuits", intro: "Each opens routed, with LEDs and a coin cell. Simulate shows how to thread it. Point at one to see its flat net. Undo brings your last design back.", examples: CIRCUIT_EXAMPLES },
   { title: "Microcontrollers", intro: "Each opens routed. The board plugs into a socket and is powered through its USB port.", examples: BOARD_EXAMPLES },
+  { title: "Circuits", intro: "Each opens routed, with LEDs and a coin cell. Simulate shows how to thread it. Point at one to see its flat net. Undo brings your last design back.", examples: CIRCUIT_EXAMPLES },
   { title: "Traceform 1.0 examples", intro: "Each opens in full detail and without parts. Many of their tiles are too small for connectors.", examples: TRACEFORM_1_EXAMPLES },
 ], (example) => void controller.openExample(example));
 

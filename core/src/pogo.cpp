@@ -57,6 +57,9 @@ vec3 hinge_velocity(const net& net, const face& f, const vec3& x)
     return axis.cross(x - h0);
 }
 
+// mm a housing set right against a tile may dip into it, for tiles whose corners were rounded
+constexpr double flush = 0.01;
+
 std::optional<pogo_pair> make_pair(const net& net, int pin_face, int pin_side, int pad_face, int pad_side, double t,
                                    int closing_face, const joint_geometry& jg, const params& p)
 {
@@ -78,7 +81,7 @@ std::optional<pogo_pair> make_pair(const net& net, int pin_face, int pin_side, i
     const vec3 across = qf.rotation * lift(inward_normal(qf, pad_side)) * (p.pogoHousingWidth / 2);
     const vec3 back = q.base + axis * p.pogoMaleHeight;
     for (const vec3& corner : {vec3{back + across}, vec3{back - across}})
-        if (-pin_normal.dot(corner - pf.folded[0]) < -1e-9) return std::nullopt;
+        if (-pin_normal.dot(corner - pf.folded[0]) < -flush) return std::nullopt;
     q.riser = -pin_normal.dot(back - pf.folded[0]);
     const vec3 foot = back + pin_normal * q.riser;
     q.lead = jg.hole_setback - jg.tail_setback;

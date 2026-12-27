@@ -610,6 +610,23 @@ TEST(PogoMaxPins, CubeJointHoldsWhatItsLengthAllows)
     }
 }
 
+// Files keep few decimals; on a sharp joint the housing lies right against the tile, with nothing to spare.
+TEST(PogoMaxPins, DoesNotDependOnTheRoundingOfAFile)
+{
+    const chitos::params p;
+    for (const double decimals : {1e6, 1e4, 1e3}) {
+        std::vector<chitos::pattern_tile> pattern;
+        for (const auto& f : chitos::make_tet_net(70).faces) pattern.push_back({f.flat, f.folded});
+        const auto rounded = [&](double v) { return std::round(v * decimals) / decimals; };
+        for (auto& t : pattern) {
+            for (auto& c : t.flat) c = c.unaryExpr(rounded);
+            for (auto& c : t.folded) c = c.unaryExpr(rounded);
+        }
+        const auto net = chitos::net_from_pattern(pattern);
+        for (const auto& j : chitos::net_joints(net)) EXPECT_EQ(chitos::max_pins(net, j, p), 5) << decimals;
+    }
+}
+
 TEST(PogoMaxPins, IgnoresTheChosenPinCounts)
 {
     chitos::params p;

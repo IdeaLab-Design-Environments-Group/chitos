@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { PolyMesh } from "../model/design.js";
+import { area } from "../model/polygon.js";
 import type { Tile, Vec3 } from "../model/route-result.js";
 
 /** How the tiles are shown */
@@ -18,7 +19,7 @@ interface Side {
 }
 
 /** Lying outside down on the first tile, from which a net folds */
-const LYING: Stance = { turn: new THREE.Quaternion(1, 0, 0, 0), from: new THREE.Vector3(0.75, -1, 0.75).normalize() };
+export const LYING: Stance = { turn: new THREE.Quaternion(1, 0, 0, 0), from: new THREE.Vector3(0.75, -1, 0.75).normalize() };
 
 /** Cosine from which two sides face the same way */
 const SAME_WAY = 0.9999;
@@ -115,8 +116,9 @@ export function stanceOf(tiles: readonly Tile[], mesh: PolyMesh): Stance | null 
   return stance;
 }
 
-/** On the way from the flat sheet at 0 to the folded solid at 1 */
-export function stanceAt(folded: Stance | null, fold: number): Stance {
-  const { turn, from } = folded ?? LYING;
-  return { turn: LYING.turn.clone().slerp(turn, fold), from: LYING.from.clone().lerp(from, fold).normalize() };
+/** The tile that the solid stands on: the largest downward area */
+export function baseOf(tiles: readonly Tile[], { turn }: Stance): number {
+  const down = tiles.map(({ flat, rotation }) => -area(flat) * new THREE.Vector3(...rotation.map((row) => row[2])).applyQuaternion(turn).z);
+  // on a tie the first, whatever the rounding
+  return Math.max(0, down.findIndex((d) => d > Math.max(...down) * 0.999));
 }

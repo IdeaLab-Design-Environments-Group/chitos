@@ -19,9 +19,11 @@ export async function threeStub(original: () => Promise<any>): Promise<any> {
     setSize = vi.fn();
     setClearColor = vi.fn();
     forceContextLoss = vi.fn();
-    render(scene: unknown) {
+    render(scene: { updateMatrixWorld(): void }) {
       gpu.draws++;
       gpu.lastScene = scene;
+      // as the real renderer does
+      scene.updateMatrixWorld();
     }
     dispose() { gpu.disposed++; }
   }

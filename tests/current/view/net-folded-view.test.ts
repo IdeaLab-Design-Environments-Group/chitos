@@ -89,7 +89,7 @@ describe("NetFoldedView", () => {
     expect(view.fold).toBe(0);
   });
 
-  it("shows the solid the way its file has it, and the sheet lying flat", async () => {
+  it("shows the solid the way its file has it", async () => {
     const mesh = await importMesh("t.stl", new Uint8Array(readFileSync(new URL("../../../public/examples/sample-tetrahedron.stl", import.meta.url))));
     const view = open();
     dom.resize(600, 400);
@@ -102,37 +102,39 @@ describe("NetFoldedView", () => {
     expect(onItsFace).toBeGreaterThan(56);
     expect(height()).toBeGreaterThan(48);
     expect(height()).toBeLessThan(52);
-    view.setFold(0);
-    settle();
-    expect(height()).toBeCloseTo(1.5, 6);
   });
 
-  it("shows the flat sheet the same with and without a file, and moves on from it without a jump", async () => {
-    const mesh = await importMesh("t.stl", new Uint8Array(readFileSync(new URL("../../../public/examples/sample-tetrahedron.stl", import.meta.url))));
+  it.each([["tetra", "sample-tetrahedron.stl"], ["cube", "sample-cube.stl"]] as const)("keeps the camera and the base of the %s still while it folds, with everything in view", async (name, file) => {
+    const mesh = await importMesh(file, new Uint8Array(readFileSync(new URL(`../../../public/examples/${file}`, import.meta.url))));
     const view = open();
     dom.resize(600, 400);
-    const seen = (fold: number): THREE.Vector3[] => {
+    view.setScene(tilesScene(name), mesh);
+    const at = (fold: number): { camera: number[]; tiles: THREE.Matrix4[]; reach: number } => {
       view.setFold(fold);
       settle();
       const { camera, target } = OrbitControls.last!;
       camera.lookAt(target);
       camera.updateMatrixWorld();
-      const points: THREE.Vector3[] = [];
-      (gpu.lastScene as THREE.Scene).traverse((o) => { if (o.name === "tile") points.push(new THREE.Vector3(5, 5, 0).applyMatrix4(o.matrixWorld).project(camera)); });
-      return points;
+      const tiles: THREE.Matrix4[] = [];
+      let reach = 0;
+      (gpu.lastScene as THREE.Scene).traverse((o) => {
+        if (o.name !== "tile") return;
+        tiles.push(o.matrixWorld.clone());
+        const corners = (o as THREE.Mesh).geometry.getAttribute("position");
+        for (let i = 0; i < corners.count; i++) {
+          const p = new THREE.Vector3().fromBufferAttribute(corners, i).applyMatrix4(o.matrixWorld).project(camera);
+          reach = Math.max(reach, Math.abs(p.x), Math.abs(p.y));
+        }
+      });
+      return { camera: [...camera.position.toArray(), ...target.toArray()], tiles, reach };
     };
-    const apart = (a: THREE.Vector3[], b: THREE.Vector3[]): number => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i]!.x, p.y - b[i]!.y)));
-    view.setScene(tilesScene("tetra"));
-    const before = seen(0);
-    expect(before).toHaveLength(4);
-    view.setScene(tilesScene("tetra"), mesh);
-    expect(apart(seen(0), before)).toBeLessThan(1e-6);
-    let last = seen(0);
-    for (let fold = 1; fold <= 100; fold++) {
-      const now = seen(fold / 100);
-      expect(apart(now, last), `at ${fold} %`).toBeLessThan(0.08);
-      last = now;
+    const folds = Array.from({ length: 41 }, (_, i) => at(1 - i / 40));
+    for (const { camera, reach } of folds) {
+      expect(camera).toEqual(folds[0]!.camera);
+      expect(reach).toBeLessThan(1);
     }
+    const drift = (k: number): number => Math.max(...folds.flatMap(({ tiles }) => tiles[k]!.elements.map((v, i) => Math.abs(v - folds[0]!.tiles[k]!.elements[i]!))));
+    expect(folds[0]!.tiles.filter((_, k) => drift(k) < 1e-6)).toHaveLength(1);
   });
 
   it("eases between flat and folded with the button", () => {
@@ -179,41 +181,39 @@ describe("NetFoldedView", () => {
     expect(count("part")).toBe(3);
   });
 
-  it("follows the model until the camera is taken, and again after a double click", () => {
+  it("leaves the camera where the user puts it, and frames the model again after a double click", () => {
     const view = open();
     dom.resize(600, 400);
     view.setScene(mixedUnrouted);
-    view.setFold(0);
     settle();
     const controls = OrbitControls.last!;
-    const flat = controls.camera.position.clone() as THREE.Vector3;
+    const framed = controls.camera.position.clone() as THREE.Vector3;
     controls.fire("start");
-    view.setFold(1);
+    const taken = controls.camera.position.addScalar(30).clone() as THREE.Vector3;
+    view.setScene(mixedRouted);
+    view.setFold(0);
     settle();
-    expect(controls.camera.position.distanceTo(flat)).toBe(0);
+    expect(controls.camera.position.distanceTo(taken)).toBe(0);
     (controls.domElement as MockElement).dispatch("dblclick");
-    expect(controls.camera.position.distanceTo(flat)).toBeGreaterThan(1);
+    expect(controls.camera.position.distanceTo(framed)).toBeLessThan(1e-6);
   });
 
-  it("frames the whole model, filling the picture", () => {
+  it("frames the whole way from flat to folded, filling the picture", () => {
     const view = open();
     dom.resize(600, 400);
-    for (const [scene, t] of [[mixedUnrouted, 0], [mixedUnrouted, 1], [mixedUnrouted, 0.5]] as const) {
-      view.setScene(scene);
-      view.setFold(t);
-      const { camera, target } = OrbitControls.last!;
-      camera.lookAt(target);
-      camera.updateMatrixWorld();
-      const poses = foldPoses(scene.faces, t);
-      // the stage turns the model over
-      const seen = scene.faces.flatMap((f, i) => f.flat.map((p) => {
+    view.setScene(mixedUnrouted);
+    const { camera, target } = OrbitControls.last!;
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    const reach = Math.max(...Array.from({ length: 41 }, (_, k) => foldPoses(mixedUnrouted.faces, k / 40)).flatMap((poses) =>
+      mixedUnrouted.faces.flatMap((f, i) => f.flat.flatMap((p) => {
         const [x, y, z] = applyPose(poses[i]!, p);
-        return new THREE.Vector3(x, -y, -z).project(camera);
-      }));
-      const reach = Math.max(...seen.flatMap((p) => [Math.abs(p.x), Math.abs(p.y)]));
-      expect(reach).toBeLessThan(0.95);
-      expect(reach).toBeGreaterThan(0.8);
-    }
+        // the stage turns the model over
+        const seen = new THREE.Vector3(x, -y, -z).project(camera);
+        return [Math.abs(seen.x), Math.abs(seen.y)];
+      }))));
+    expect(reach).toBeLessThan(0.95);
+    expect(reach).toBeGreaterThan(0.8);
   });
 
   it("says so when 3D cannot start", () => {

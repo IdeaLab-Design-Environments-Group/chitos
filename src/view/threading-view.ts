@@ -11,7 +11,7 @@ import { netColor } from "./net-shapes.js";
 import { NetStage } from "./net-stage.js";
 import { circle, line } from "./net-svg.js";
 import { loadPartModels } from "./part-models.js";
-import { type Stance, stanceAt, stanceOf } from "./solid-stance.js";
+import { LYING, type Stance, stanceOf } from "./solid-stance.js";
 import { ThreadAnimator, type ThreadPosition } from "./threading-anim.js";
 
 /** mm of cable per second */
@@ -114,7 +114,7 @@ export class ThreadingView {
     this.model = this.scene && this.threading().length > 0 ? new NetModel(this.scene, { cables: false }) : null;
     if (this.model) {
       this.stage.content.add(this.model.group);
-      this.stage.pose(stanceAt(this.stance, 1));
+      this.stage.pose(this.stance ?? LYING);
       this.stage.fit(this.model.corners(1));
     }
     this.showNet();

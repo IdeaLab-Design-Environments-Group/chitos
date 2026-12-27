@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { el } from "./dom.js";
-import { type Stance, stanceAt } from "./solid-stance.js";
+import { LYING, type Stance } from "./solid-stance.js";
 
 const BACKGROUND = 0xf4f4f6;
 const FIELD_OF_VIEW = 35;
@@ -31,7 +31,7 @@ export class NetStage {
   /** `onFrame` runs before each drawing with the seconds since the last one; true asks for another frame */
   constructor(private readonly onFrame: (seconds: number) => boolean) {
     this.scene.background = new THREE.Color(BACKGROUND);
-    this.pose(stanceAt(null, 0));
+    this.pose(LYING);
     const key = new THREE.DirectionalLight(0xffffff, 1.6);
     key.position.set(1, -1, 2);
     const fill = new THREE.DirectionalLight(0xffffff, 0.7);

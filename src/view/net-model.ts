@@ -117,7 +117,13 @@ export class NetModel {
   private readonly netMaterials = new Map<string, THREE.Material>();
   private readonly fabModels = new Map<string, THREE.Group>();
 
-  constructor(private readonly scene: NetScene, { cables = true } = {}) {
+  private readonly base: number;
+  private readonly basePose: THREE.Matrix4;
+
+  /** `base` is the tile that stays in its folded place while the others move */
+  constructor(private readonly scene: NetScene, { cables = true, base = 0 } = {}) {
+    this.base = base;
+    this.basePose = scene.faces[base] ? toMatrix(scene.faces[base]) : new THREE.Matrix4();
     this.materials = buildMaterials(scene.components.length === 0 && !scene.result);
     this.tiles = scene.faces.map(() => {
       const group = new THREE.Group();
@@ -142,8 +148,8 @@ export class NetModel {
   }
 
   setFold(t: number): void {
-    foldPoses(this.scene.faces, t).forEach((pose, i) => {
-      this.tiles[i]!.matrix.copy(toMatrix(pose));
+    this.poses(t).forEach((pose, i) => {
+      this.tiles[i]!.matrix.copy(pose);
       this.tiles[i]!.matrixWorldNeedsUpdate = true;
     });
   }
@@ -156,8 +162,15 @@ export class NetModel {
 
   /** Every tile corner at fold fraction t, to frame the view with */
   corners(t: number): THREE.Vector3[] {
-    const poses = foldPoses(this.scene.faces, t);
-    return this.scene.faces.flatMap((f, i) => f.flat.map((p) => new THREE.Vector3(...applyPose(poses[i]!, p))));
+    const poses = this.poses(t);
+    return this.scene.faces.flatMap((f, i) => f.flat.map(([x, y]) => new THREE.Vector3(x, y, 0).applyMatrix4(poses[i]!)));
+  }
+
+  private poses(t: number): THREE.Matrix4[] {
+    const poses = foldPoses(this.scene.faces, t).map(toMatrix);
+    if (poses.length === 0) return poses;
+    const back = this.basePose.clone().multiply(poses[this.base]!.clone().invert());
+    return poses.map((pose) => back.clone().multiply(pose));
   }
 
   netMaterial(net: string): THREE.Material {

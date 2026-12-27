@@ -5,7 +5,7 @@ import { prefersReducedMotion, slider, textButton, toggle, type Toggle } from ".
 import { NetModel, type ModelLayers } from "./net-model.js";
 import { NetStage } from "./net-stage.js";
 import { loadPartModels } from "./part-models.js";
-import { type Stance, stanceAt, stanceOf } from "./solid-stance.js";
+import { baseOf, LYING, type Stance, stanceOf } from "./solid-stance.js";
 
 const LAYERS: readonly { key: keyof ModelLayers; text: string; routed: boolean }[] = [
   { key: "cables", text: "Cables", routed: true },
@@ -16,6 +16,8 @@ const LAYERS: readonly { key: keyof ModelLayers; text: string; routed: boolean }
 /** Share of the remaining fold closed in one second is 1 - e^-FOLD_RATE */
 const FOLD_RATE = 3;
 const FOLD_SNAP = 2e-3;
+/** The camera stands still, so it has to see all of these */
+const FRAMED_FOLDS = Array.from({ length: 21 }, (_, i) => i / 20);
 
 /** The net in 3D with a slider from flat to folded. Drag turns it, the wheel zooms, a double click frames it again. */
 export class NetFoldedView {
@@ -28,7 +30,7 @@ export class NetFoldedView {
   private layers: ModelLayers = { cables: true, connectors: true, parts: true };
   private scene: NetScene | null = null;
   private model: NetModel | null = null;
-  private stance: Stance | null = null;
+  private stance: Stance = LYING;
   private current = 1;
   private target = 1;
   private foldCb: ((t: number) => void) | null = null;
@@ -63,7 +65,7 @@ export class NetFoldedView {
   /** `mesh` is the file the tiles were made from, to show the solid the same way up */
   setScene(scene: NetScene | null, mesh: PolyMesh | null = null): void {
     this.scene = scene;
-    this.stance = scene && mesh && stanceOf(scene.faces, mesh);
+    this.stance = (scene && mesh && stanceOf(scene.faces, mesh)) ?? LYING;
     for (const { item, routed } of this.toggles) item.hidden = routed && !scene?.result;
     this.rebuild();
     if (!scene) return;
@@ -95,10 +97,12 @@ export class NetFoldedView {
 
   private rebuild(): void {
     this.model?.dispose();
-    this.model = this.scene && new NetModel(this.scene);
+    this.model = this.scene && new NetModel(this.scene, { base: baseOf(this.scene.faces, this.stance) });
     if (this.model) {
       this.stage.content.add(this.model.group);
       this.model.setLayers(this.layers);
+      this.stage.pose(this.stance);
+      this.stage.fit(FRAMED_FOLDS.flatMap((t) => this.model!.corners(t)));
     }
     this.applyFold();
   }
@@ -123,11 +127,7 @@ export class NetFoldedView {
   }
 
   private applyFold(): void {
-    if (this.model) {
-      this.model.setFold(this.current);
-      this.stage.pose(stanceAt(this.stance, this.current));
-      this.stage.fit(this.model.corners(this.current));
-    }
+    this.model?.setFold(this.current);
     this.stage.invalidate();
     this.showFold();
   }

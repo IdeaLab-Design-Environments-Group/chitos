@@ -5,7 +5,8 @@ import type { PolyMesh } from "../../../src/model/design.js";
 import type { Tile, Vec3 } from "../../../src/model/route-result.js";
 import { EXAMPLE_MESHES } from "../../../src/model/example-meshes.js";
 import { importMesh } from "../../../src/pipeline/mesh-import.js";
-import { stanceAt, stanceOf } from "../../../src/view/solid-stance.js";
+import { baseOf, LYING, stanceOf } from "../../../src/view/solid-stance.js";
+import { tilesScene } from "./net-dom.js";
 
 const load = (file: string): Promise<PolyMesh> =>
   importMesh(file, new Uint8Array(readFileSync(new URL(`../../../public/examples/${file}`, import.meta.url))));
@@ -85,29 +86,18 @@ describe("stanceOf", () => {
   });
 });
 
-describe("stanceAt", () => {
-  const FLAT = { turn: new THREE.Quaternion(1, 0, 0, 0), from: new THREE.Vector3(0.75, -1, 0.75).normalize() };
+describe("baseOf", () => {
+  const down = (tile: Tile, turn: THREE.Quaternion): number => new THREE.Vector3(...tile.rotation.map((row) => row[2])).applyQuaternion(turn).z;
 
-  it("keeps lying on the first tile without a file to go by", () => {
-    for (const fold of [0, 0.5, 1]) {
-      const { turn, from } = stanceAt(null, fold);
-      expect(turn.angleTo(FLAT.turn)).toBeLessThan(1e-6);
-      expect(from.distanceTo(FLAT.from)).toBeLessThan(1e-9);
-    }
+  it("is the first tile for a solid lying on it", () => {
+    for (const name of ["tetra", "cube"] as const) expect(baseOf(tilesScene(name).faces, LYING)).toBe(0);
   });
 
-  it.each(EXAMPLE_MESHES)("turns $title little by little from the flat sheet to the file's pose", async ({ file }) => {
-    const mesh = await load(file);
-    const stance = stanceOf(tilesOf(mesh, turned), mesh)!;
-    const steps = Array.from({ length: 101 }, (_, i) => stanceAt(stance, i / 100));
-    expect(steps[0]!.turn.angleTo(FLAT.turn)).toBeLessThan(1e-6);
-    expect(steps[0]!.from.distanceTo(FLAT.from)).toBeLessThan(1e-9);
-    expect(steps[100]!.turn.angleTo(stance.turn)).toBeLessThan(1e-6);
-    expect(steps[100]!.from.distanceTo(stance.from)).toBeLessThan(1e-9);
-    const even = FLAT.turn.angleTo(stance.turn) / 100;
-    for (let i = 1; i < steps.length; i++) {
-      expect(steps[i]!.turn.angleTo(steps[i - 1]!.turn)).toBeCloseTo(even, 5);
-      expect(steps[i]!.from.distanceTo(steps[i - 1]!.from)).toBeLessThan(0.03);
-    }
+  it("is the floor of a solid stood as its file has it", async () => {
+    const { faces } = tilesScene("cube");
+    const { turn, from } = stanceOf(faces, await load("sample-cube.stl"))!;
+    expect(down(faces[baseOf(faces, { turn, from })]!, turn)).toBeCloseTo(-1);
   });
+
+  it("does not fail without tiles", () => expect(baseOf([], LYING)).toBe(0));
 });

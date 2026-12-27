@@ -16,8 +16,6 @@ const LAYERS: readonly { key: keyof ModelLayers; text: string; routed: boolean }
 /** Share of the remaining fold closed in one second is 1 - e^-FOLD_RATE */
 const FOLD_RATE = 3;
 const FOLD_SNAP = 2e-3;
-/** The camera stands still, so it has to see all of these */
-const FRAMED_FOLDS = Array.from({ length: 21 }, (_, i) => i / 20);
 
 /** The net in 3D with a slider from flat to folded. Drag turns it, the wheel zooms, a double click frames it again. */
 export class NetFoldedView {
@@ -102,7 +100,7 @@ export class NetFoldedView {
       this.stage.content.add(this.model.group);
       this.model.setLayers(this.layers);
       this.stage.pose(this.stance);
-      this.stage.fit(FRAMED_FOLDS.flatMap((t) => this.model!.corners(t)));
+      this.stage.fit(this.model.corners(1));
     }
     this.applyFold();
   }

@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NetFoldedView } from "../../../src/view/net-folded-view.js";
-import { applyPose, foldPoses } from "../../../src/model/fold-pose.js";
 import { importMesh } from "../../../src/pipeline/mesh-import.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import type { MockElement } from "./mock-dom.js";
@@ -104,7 +103,7 @@ describe("NetFoldedView", () => {
     expect(height()).toBeLessThan(52);
   });
 
-  it.each([["tetra", "sample-tetrahedron.stl"], ["cube", "sample-cube.stl"]] as const)("keeps the camera and the base of the %s still while it folds, with everything in view", async (name, file) => {
+  it.each([["tetra", "sample-tetrahedron.stl"], ["cube", "sample-cube.stl"]] as const)("keeps the camera and the base of the %s still while it folds, and the solid fills the view", async (name, file) => {
     const mesh = await importMesh(file, new Uint8Array(readFileSync(new URL(`../../../public/examples/${file}`, import.meta.url))));
     const view = open();
     dom.resize(600, 400);
@@ -129,10 +128,9 @@ describe("NetFoldedView", () => {
       return { camera: [...camera.position.toArray(), ...target.toArray()], tiles, reach };
     };
     const folds = Array.from({ length: 41 }, (_, i) => at(1 - i / 40));
-    for (const { camera, reach } of folds) {
-      expect(camera).toEqual(folds[0]!.camera);
-      expect(reach).toBeLessThan(1);
-    }
+    for (const { camera } of folds) expect(camera).toEqual(folds[0]!.camera);
+    expect(folds[0]!.reach).toBeLessThan(0.98);
+    expect(folds[0]!.reach).toBeGreaterThan(0.8);
     const drift = (k: number): number => Math.max(...folds.flatMap(({ tiles }) => tiles[k]!.elements.map((v, i) => Math.abs(v - folds[0]!.tiles[k]!.elements[i]!))));
     expect(folds[0]!.tiles.filter((_, k) => drift(k) < 1e-6)).toHaveLength(1);
   });
@@ -198,20 +196,19 @@ describe("NetFoldedView", () => {
     expect(controls.camera.position.distanceTo(framed)).toBeLessThan(1e-6);
   });
 
-  it("frames the whole way from flat to folded, filling the picture", () => {
+  it("frames the folded solid and turns about its middle, also when it opens flat", () => {
     const view = open();
     dom.resize(600, 400);
+    view.setFold(0);
     view.setScene(mixedUnrouted);
     const { camera, target } = OrbitControls.last!;
     camera.lookAt(target);
     camera.updateMatrixWorld();
-    const reach = Math.max(...Array.from({ length: 41 }, (_, k) => foldPoses(mixedUnrouted.faces, k / 40)).flatMap((poses) =>
-      mixedUnrouted.faces.flatMap((f, i) => f.flat.flatMap((p) => {
-        const [x, y, z] = applyPose(poses[i]!, p);
-        // the stage turns the model over
-        const seen = new THREE.Vector3(x, -y, -z).project(camera);
-        return [Math.abs(seen.x), Math.abs(seen.y)];
-      }))));
+    // the stage turns the model over
+    const corners = mixedUnrouted.faces.flatMap((f) => f.folded.map(([x, y, z]) => new THREE.Vector3(x, -y, -z)));
+    const solid = new THREE.Box3().setFromPoints(corners);
+    expect(solid.containsPoint(target)).toBe(true);
+    const reach = Math.max(...corners.map((p) => p.clone().project(camera)).flatMap((p) => [Math.abs(p.x), Math.abs(p.y)]));
     expect(reach).toBeLessThan(0.95);
     expect(reach).toBeGreaterThan(0.8);
   });

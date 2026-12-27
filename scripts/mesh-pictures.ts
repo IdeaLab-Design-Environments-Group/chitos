@@ -3,7 +3,7 @@ import type { PolyMesh } from "../src/model/design.js";
 import { printedTiles } from "../src/model/printed-tile.js";
 import type { Tile, Vec2 } from "../src/model/route-result.js";
 import { FLAT_CLOTH_COLOR, FLAT_TILE_COLOR, HINGE_COLOR, OPEN_COLOR, SEAM_COLOR } from "../src/view/net-shapes.js";
-import { stanceOf } from "../src/view/solid-stance.js";
+import { stanceAt, stanceOf } from "../src/view/solid-stance.js";
 
 export interface Pictures {
   folded: string;
@@ -30,8 +30,7 @@ const svg = (shapes: readonly string[]): string =>
 
 /** The solid as the folded view first shows it */
 function foldedPicture(tiles: readonly Tile[], mesh: PolyMesh): string {
-  const stance = stanceOf(tiles, mesh);
-  if (!stance) throw new Error("the tiles do not fit the file");
+  const stance = stanceAt(stanceOf(tiles, mesh), 1);
   const right = new THREE.Vector3(0, 0, 1).cross(stance.from).normalize();
   const up = stance.from.clone().cross(right);
   const toView = (v: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(v.dot(right), v.dot(up), v.dot(stance.from));

@@ -339,8 +339,9 @@ h3.el-side-title { margin: 0; }
 .simulate-stage { flex: 1; min-height: 0; }
 
 /* Examples */
+.examples-heading { margin: 0.6rem 0 0; font-size: 1.05rem; }
 .examples-intro { margin: 0.3rem 0; color: var(--muted); }
-.examples-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(13rem, 22%), 1fr)); gap: 0.9rem; padding: 5px; overflow-y: auto; }
+.examples-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(13rem, 22%), 1fr)); gap: 0.9rem; padding: 5px; }
 .examples-card { display: flex; flex-direction: column; padding: 0; overflow: hidden; font: inherit; color: inherit; text-align: left; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
 .examples-card:hover { border-color: var(--accent); }
 .examples-art { position: relative; display: block; aspect-ratio: 4 / 3; background: var(--surface-soft); }

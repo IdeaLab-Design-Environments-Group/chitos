@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DesignState, sceneOf } from "../../../src/model/design-store.js";
-import { EXAMPLE_MESHES } from "../../../src/model/example-meshes.js";
+import { EXAMPLE_MESHES, TRACEFORM_1_MESHES } from "../../../src/model/example-meshes.js";
 import { DesignEditor, type EditorHandlers } from "../../../src/view/design-editor.js";
 import { DesignExamples } from "../../../src/view/design-examples.js";
 import { SimulateDialog, type StageView } from "../../../src/view/design-simulate.js";
@@ -10,6 +10,11 @@ import { existsSync } from "node:fs";
 import { all, emptyDesign, event, filledDesign, find, installDesignDom, result, spies, stateWith, textOf, tiles } from "./design-mock.js";
 import { MockElement } from "./mock-dom.js";
 import { button, type NetDom, uninstallNetDom } from "./net-dom.js";
+
+const GROUPS = [
+  { title: "Circuits", intro: "", examples: EXAMPLE_MESHES },
+  { title: "Traceform 1.0 examples", intro: "", examples: TRACEFORM_1_MESHES },
+];
 
 let dom: NetDom;
 const header = (): any => new MockElement("div");
@@ -228,7 +233,7 @@ describe("DesignEditor", () => {
 describe("DesignPage", () => {
   it("opens from its header button, takes the focus and gives it back", () => {
     const top = header();
-    const page = new DesignExamples(EXAMPLE_MESHES, vi.fn()).page;
+    const page = new DesignExamples(GROUPS, vi.fn()).page;
     page.mount(top, header());
     const trigger = button(top, "Examples") as any;
     trigger.isConnected = true;
@@ -245,7 +250,7 @@ describe("DesignPage", () => {
 
   it("opens at once when the address names it, and follows the back button", () => {
     (location as any).hash = "#/examples";
-    const page = new DesignExamples(EXAMPLE_MESHES, vi.fn()).page;
+    const page = new DesignExamples(GROUPS, vi.fn()).page;
     page.mount(header(), header());
     expect(page.isOpen).toBe(true);
     (location as any).hash = "#/";
@@ -257,7 +262,7 @@ describe("DesignPage", () => {
 describe("DesignExamples", () => {
   it("opens the one that is clicked and leaves the page", () => {
     const onPick = vi.fn();
-    const { page } = new DesignExamples(EXAMPLE_MESHES, onPick);
+    const { page } = new DesignExamples(GROUPS, onPick);
     page.mount(header(), header());
     page.open();
     all(page.element, ".examples-card")[1]!.click();
@@ -266,15 +271,16 @@ describe("DesignExamples", () => {
   });
 
   it("shows each folded and flat", () => {
-    const { page } = new DesignExamples(EXAMPLE_MESHES, vi.fn());
+    const { page } = new DesignExamples(GROUPS, vi.fn());
     const cards = all(page.element, ".examples-card");
-    expect(cards.map((card) => textOf(card))).toEqual(EXAMPLE_MESHES.map((e) => e.title));
+    expect(cards.map((card) => textOf(card))).toEqual([...EXAMPLE_MESHES, ...TRACEFORM_1_MESHES].map((e) => e.title));
+    expect(all(page.element, ".examples-heading").map((heading) => textOf(heading))).toEqual(["Circuits", "Traceform 1.0 examples"]);
     const pictures = (card: MockElement): string[] => [".examples-folded", ".examples-flat"].map((name) => (find(card, name) as any).src);
     expect(pictures(cards[0]!)).toEqual(["examples/pictures/tetrahedron.svg", "examples/pictures/tetrahedron-flat.svg"]);
   });
 
   it("has both pictures and a mesh for each", () => {
-    for (const { slug, file } of EXAMPLE_MESHES) {
+    for (const { slug, file } of [...EXAMPLE_MESHES, ...TRACEFORM_1_MESHES]) {
       for (const name of [slug, `${slug}-flat`]) expect(existsSync(`public/examples/pictures/${name}.svg`), name).toBe(true);
       expect(existsSync(`public/examples/${file}`), file).toBe(true);
     }

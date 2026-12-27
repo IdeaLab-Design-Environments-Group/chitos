@@ -6,7 +6,7 @@ import { DesignController } from "./controller/design-controller.js";
 import type { DraftStorage } from "./model/design-io.js";
 import { DesignStore, sceneOf, shownRoute, threadingScene } from "./model/design-store.js";
 import { recolourNet, removeNet, setJointPins } from "./model/design-commands.js";
-import { EXAMPLE_MESHES } from "./model/example-meshes.js";
+import { EXAMPLE_MESHES, TRACEFORM_1_MESHES } from "./model/example-meshes.js";
 import { MESH_EXTENSIONS } from "./pipeline/mesh-import.js";
 import { browserRouterClient } from "./services/router-client.js";
 import { DesignEditor, isTyping } from "./view/design-editor.js";
@@ -94,7 +94,10 @@ const editor = new DesignEditor({
 });
 const simulate = new SimulateDialog();
 const exporting = new DesignExportModal();
-const examples = new DesignExamples(EXAMPLE_MESHES, (example) => void controller.openExample(example));
+const examples = new DesignExamples([
+  { title: "Circuits", intro: "Each opens filled with LEDs and a coin cell, ready to route. Point at one to see its flat net. Undo brings your last design back.", examples: EXAMPLE_MESHES },
+  { title: "Traceform 1.0 examples", intro: "Each opens in full detail and without parts. Many of their tiles are too small for connectors.", examples: TRACEFORM_1_MESHES },
+], (example) => void controller.openExample(example));
 
 const header = new HeaderActions();
 document.querySelector(".app-header")?.append(header.element);

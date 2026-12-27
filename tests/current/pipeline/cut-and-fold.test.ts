@@ -136,6 +136,16 @@ describe("cutAndFold", () => {
     expect(notes).toEqual([]);
   });
 
+  it("keeps to the surface where a face of the mesh is not quite flat, as a rigid tile is", () => {
+    const nudged = (by: number) => ({
+      vertices: SURFACES.cube!.flatMap((t, i) => t.folded.map(([x, y, z], k): Vec3 => [x, y, i === 0 && k === 0 ? z + by : z])),
+      faces: SURFACES.cube!.map((_, i) => [0, 1, 2, 3].map((k) => 4 * i + k)).reverse(),
+    });
+    const surface = cutAndFold(SURFACES.cube!).pattern;
+    expect(cutAndFold(SURFACES.cube!, nudged(0)).pattern).not.toEqual(surface);
+    expect(cutAndFold(SURFACES.cube!, nudged(0.003)).pattern).toEqual(surface);
+  });
+
   it("keeps to the surface where the mesh has other flat faces", () => {
     const { pattern } = cutAndFold(SURFACES.house!);
     expect(cutAndFold(SURFACES.house!, fileOf("church").file).pattern).toEqual(pattern);

@@ -61,8 +61,11 @@ export class DesignController {
     }
   }
 
-  async openExample({ title, file }: ExampleMesh): Promise<void> {
-    await this.open(async () => newDesign(title, await importMesh(file, await this.deps.fetchFile(`examples/${file}`))), { filled: true });
+  async openExample({ title, file, maxTiles }: ExampleMesh): Promise<void> {
+    await this.open(async () => {
+      const design = newDesign(title, await importMesh(file, await this.deps.fetchFile(`examples/${file}`)));
+      return maxTiles === undefined ? design : { ...design, maxTiles };
+    }, { filled: maxTiles === undefined });
   }
 
   async openFile(file: File): Promise<void> {

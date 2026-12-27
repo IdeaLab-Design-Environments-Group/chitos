@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { meshPictures, type Pictures } from "../../../scripts/mesh-pictures.js";
 import { CORE, examplePictures } from "../../../scripts/example-pictures.js";
-import { EXAMPLE_MESHES } from "../../../src/model/example-meshes.js";
+import { EXAMPLE_MESHES, TRACEFORM_1_MESHES } from "../../../src/model/example-meshes.js";
 import type { TileSet, Vec2 } from "../../../src/model/route-result.js";
 import { importMesh } from "../../../src/pipeline/mesh-import.js";
 
@@ -46,7 +46,7 @@ describe("meshPictures", () => {
 });
 
 describe("the pictures of the examples", () => {
-  it.skipIf(!existsSync(CORE)).each(EXAMPLE_MESHES)("$title: are what the app makes of the file", async (example) => {
+  it.skipIf(!existsSync(CORE)).each([...EXAMPLE_MESHES, ...TRACEFORM_1_MESHES])("$title: are what the app makes of the file", async (example) => {
     const { folded, flat } = await examplePictures(example);
     const file = (name: string): string => readFileSync(at(`public/examples/pictures/${name}.svg`), "utf8");
     expect(file(example.slug)).toBe(folded);

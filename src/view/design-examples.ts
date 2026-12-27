@@ -3,23 +3,33 @@ import { button, text } from "./design-dom.js";
 import { DesignPage } from "./design-page.js";
 import { el } from "./dom.js";
 
-/** The Examples page: each solid, its flat net while it is pointed at or has the focus, opened with a click */
+export interface ExampleGroup {
+  title: string;
+  intro: string;
+  examples: readonly ExampleMesh[];
+}
+
+/** The Examples page: each model, its flat net while it is pointed at or has the focus, opened with a click */
 export class DesignExamples {
   readonly page = new DesignPage("examples", "Examples");
 
-  constructor(examples: readonly ExampleMesh[], onPick: (example: ExampleMesh) => void) {
-    const grid = el("div", "examples-grid");
-    grid.append(...examples.map((example) => {
-      const card = button("examples-card", "", () => {
-        this.page.close();
-        onPick(example);
-      });
-      const art = el("span", "examples-art");
-      art.append(picture("examples-folded", example.slug), picture("examples-flat", `${example.slug}-flat`));
-      card.append(art, text("span", "examples-title", example.title));
-      return card;
-    }));
-    this.page.body.append(text("p", "examples-intro", "Point at one to see its flat net. It opens filled with LEDs and a coin cell, ready to route; Undo brings your last design back."), grid);
+  constructor(groups: readonly ExampleGroup[], onPick: (example: ExampleMesh) => void) {
+    for (const { title, intro, examples } of groups) {
+      const grid = el("div", "examples-grid");
+      grid.append(...examples.map((example) => this.card(example, onPick)));
+      this.page.body.append(text("h2", "examples-heading", title), text("p", "examples-intro", intro), grid);
+    }
+  }
+
+  private card(example: ExampleMesh, onPick: (example: ExampleMesh) => void): HTMLElement {
+    const card = button("examples-card", "", () => {
+      this.page.close();
+      onPick(example);
+    });
+    const art = el("span", "examples-art");
+    art.append(picture("examples-folded", example.slug), picture("examples-flat", `${example.slug}-flat`));
+    card.append(art, text("span", "examples-title", example.title));
+    return card;
   }
 }
 
@@ -27,5 +37,6 @@ function picture(className: string, name: string): HTMLImageElement {
   const image = el("img", className) as HTMLImageElement;
   image.src = `examples/pictures/${name}.svg`;
   image.alt = "";
+  image.loading = "lazy";
   return image;
 }

@@ -142,6 +142,13 @@ describe("DesignController", () => {
       expect(design()).toEqual(before);
     });
 
+    it("opens a Traceform 1.0 example in full detail and without parts", async () => {
+      const { controller, client, design } = harness();
+      await controller.openExample({ ...TETRAHEDRON, maxTiles: 120 });
+      expect(client.asked.at(-1)!.maxTiles).toBe(120);
+      expect(design()).toMatchObject({ maxTiles: 120, parts: [], pads: [] });
+    });
+
     it.each([
       ["notes.txt", "hello", /notes\.txt is not a mesh file/],
       ["broken.json", "{}", /not a chitos design/],

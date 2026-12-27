@@ -21,10 +21,10 @@ const loadCore = async (): Promise<CoreModule> => {
 };
 
 /** An example as the app opens it, folded and flat */
-export async function examplePictures({ title, file }: ExampleMesh): Promise<Pictures> {
+export async function examplePictures({ title, file, maxTiles: most }: ExampleMesh): Promise<Pictures> {
   const mesh = await importMesh(file, new Uint8Array(readFileSync(resolve(PUBLIC, "examples", file))));
   const { longestEdge, maxTiles } = newDesign(title, mesh);
-  const tiles = JSON.parse(makeTiles(await (core ??= loadCore()), JSON.stringify({ mesh, longestEdge, maxTiles }))) as TileSet | { error: string };
+  const tiles = JSON.parse(makeTiles(await (core ??= loadCore()), JSON.stringify({ mesh, longestEdge, maxTiles: most ?? maxTiles }))) as TileSet | { error: string };
   if ("error" in tiles) throw new Error(`${title}: ${tiles.error}`);
   return meshPictures(tiles.faces, mesh);
 }

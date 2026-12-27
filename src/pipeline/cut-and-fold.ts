@@ -28,6 +28,8 @@ const PLANNING_TIME = 3000;
 const MARGIN = 5;
 /** Share of a mesh's extent by which the corners of a flat face may be off its plane, as in the core */
 const OFF_PLANE = 1e-4;
+/** mm. A tile's corners may be this far off its plane, within what the core takes for a flat tile */
+const FLAT = 5e-4;
 /** Share of the surface by which one tile may differ between a mesh and the tiles made of it */
 const SAME_AREA = 1e-3;
 
@@ -126,12 +128,13 @@ function trianglesOf(surface: readonly PatternTile[]): TiledMesh {
   return { mesh: weldVertices({ vertices, faces }).mesh, tileOf, scale: 1 };
 }
 
-/** The triangles of a mesh as its file has them, grouped into the tiles of a surface, or null if they are other tiles */
+/** The triangles of a mesh as its file has them, grouped into the tiles of a surface, or null if they are other tiles or not flat */
 function tilesOf({ vertices, faces }: PolyMesh, surface: readonly PatternTile[]): TiledMesh | null {
   const soup = { vertices: vertices.map(pointOf), faces: faces.flatMap(([a, ...rest]) => rest.slice(1).map((c, i): Triangle => [a!, rest[i]!, c])) };
   const { mesh } = dropDegenerates(weldVertices(soup).mesh);
-  const tileOf = flatFaces(mesh);
+  const { tileOf, off } = flatFaces(mesh);
   const scale = Math.sqrt(totalArea(surface) / meshArea(mesh));
+  if (off * scale > FLAT) return null;
   const sizes = [...new Set(tileOf)].map((tile) => scale ** 2 * meshArea({ vertices: mesh.vertices, faces: mesh.faces.filter((_, f) => tileOf[f] === tile) }));
   sizes.sort((a, b) => a - b);
   const wanted = surface.map((t) => area(t.flat)).sort((a, b) => a - b);
@@ -139,33 +142,35 @@ function tilesOf({ vertices, faces }: PolyMesh, surface: readonly PatternTile[])
   return same ? { mesh, tileOf, scale } : null;
 }
 
-/** Numbers the flat faces of a mesh: triangles that join and lie in the plane of the largest of them */
-function flatFaces({ vertices, faces }: TriMesh): number[] {
+/** Numbers the flat faces of a mesh: triangles that join and lie in the plane of the largest of them, `off` it by at most so much */
+function flatFaces({ vertices, faces }: TriMesh): { tileOf: number[]; off: number } {
   const planes = faces.map((face) => {
     const [a, b, c] = face.map((v) => vertices[v]!) as [Point, Point, Point];
     const normal = cross(sub(b, a), sub(c, a));
     return { a, size: length(normal), normal: normalize(normal) };
   });
   const spans = (["x", "y", "z"] as const).map((k) => vertices.reduce(([low, high], v) => [Math.min(low!, v[k]), Math.max(high!, v[k])], [Infinity, -Infinity]));
-  const off = OFF_PLANE * Math.hypot(...spans.map(([low, high]) => high! - low!));
+  const most = OFF_PLANE * Math.hypot(...spans.map(([low, high]) => high! - low!));
   const neighbours = neighboursOf(faces);
   const tileOf = faces.map(() => -1);
   let count = 0;
+  let off = 0;
   for (const seed of [...faces.keys()].sort((f, g) => planes[g]!.size - planes[f]!.size)) {
     if (tileOf[seed] !== -1) continue;
     const { a, normal } = planes[seed]!;
-    const inPlane = (f: number): boolean =>
-      dot(normal, planes[f]!.normal) > 0 && faces[f]!.every((v) => Math.abs(dot(normal, sub(vertices[v]!, a))) <= off);
+    const height = (f: number): number => Math.max(...faces[f]!.map((v) => Math.abs(dot(normal, sub(vertices[v]!, a)))));
+    const inPlane = (f: number): boolean => dot(normal, planes[f]!.normal) > 0 && height(f) <= most;
     const group = [seed];
     tileOf[seed] = count;
     for (const f of group) for (const g of neighbours[f]!) {
       if (tileOf[g] !== -1 || !inPlane(g)) continue;
       tileOf[g] = count;
+      off = Math.max(off, height(g));
       group.push(g);
     }
     count++;
   }
-  return tileOf;
+  return { tileOf, off };
 }
 
 function piecesOf({ mesh, tileOf, scale }: TiledMesh): TiledMesh[] {

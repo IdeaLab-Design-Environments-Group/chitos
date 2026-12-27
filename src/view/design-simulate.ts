@@ -26,7 +26,7 @@ export interface StageView {
 }
 
 const LOADERS: Readonly<Record<Tab, () => Promise<StageView>>> = {
-  fold: async () => new (await import("./net-folded-view.js")).NetFoldedView(),
+  fold: async () => new (await import("./net-folded-view.js")).NetFoldedView({ viewCube: true }),
   threading: async () => new (await import("./threading-view.js")).ThreadingView(),
 };
 

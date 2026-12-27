@@ -31,7 +31,7 @@ export class ThreadingView {
   private readonly captionStep = el("strong");
   private readonly captionText = el("span");
   private readonly flat = new NetFlatView({ toolbar: false });
-  private readonly stage = new NetStage((seconds) => this.advance(seconds));
+  private readonly stage = new NetStage((seconds) => this.advance(seconds), { viewCube: true });
   private readonly playButton = textButton("Play", () => this.togglePlay());
   private readonly scrubber = slider("Position", (run) => this.seek(run));
   private readonly speed = el("select", "net-select") as HTMLSelectElement;

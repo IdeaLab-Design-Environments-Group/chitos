@@ -1,13 +1,31 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { Vec3 } from "../model/route-result.js";
 import { el } from "./dom.js";
+import { prefersReducedMotion } from "./net-controls.js";
 import { LYING, type Stance } from "./solid-stance.js";
+import { ViewCube } from "./view-cube.js";
 
 const BACKGROUND = 0xf4f4f6;
 const FIELD_OF_VIEW = 35;
 const MARGIN = 0.12;
 /** A tab that was away must not jump ahead */
 const LONGEST_STEP = 0.1;
+/** Seconds a click on the view cube takes to turn the camera */
+const SWING = 0.45;
+/** Radians. Straight from above or below, up on the screen would be undefined */
+const POLE = 1e-3;
+
+/** A direction towards the viewer: `yaw` about z from the front, `polar` from straight above, in radians */
+interface Angles {
+  yaw: number;
+  polar: number;
+}
+
+const anglesOf = ({ x, y, z }: THREE.Vector3): Angles => ({ yaw: Math.atan2(x, -y), polar: Math.atan2(Math.hypot(x, y), z) });
+const directionOf = ({ yaw, polar }: Angles): THREE.Vector3 =>
+  new THREE.Vector3(Math.sin(yaw) * Math.sin(polar), -Math.cos(yaw) * Math.sin(polar), Math.cos(polar));
+const offPole = (polar: number): number => THREE.MathUtils.clamp(polar, POLE, Math.PI - POLE);
 
 /** A three.js viewport that draws only while it is on screen and something changed */
 export class NetStage {
@@ -24,12 +42,17 @@ export class NetStage {
   private request: number | null = null;
   private last: number | null = null;
   private points: readonly THREE.Vector3[] = [];
-  private from = new THREE.Vector3();
+  /** From where the content is seen at first */
+  private home = new THREE.Vector3();
+  /** From where the view cube looks instead */
+  private chosen: THREE.Vector3 | null = null;
+  private swing: { from: Angles; to: Angles; done: number; then: () => void } | null = null;
+  private readonly cube: ViewCube | null;
   /** Off once the user has moved the camera, on again after a double click */
   private following = true;
 
   /** `onFrame` runs before each drawing with the seconds since the last one; true asks for another frame */
-  constructor(private readonly onFrame: (seconds: number) => boolean) {
+  constructor(private readonly onFrame: (seconds: number) => boolean, { viewCube = false } = {}) {
     this.scene.background = new THREE.Color(BACKGROUND);
     this.pose(LYING);
     const key = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -43,12 +66,26 @@ export class NetStage {
     this.controls.enableDamping = true;
     this.controls.zoomToCursor = true;
     this.controls.screenSpacePanning = true;
-    this.controls.addEventListener("start", () => (this.following = false));
-    this.controls.addEventListener("change", () => this.invalidate());
-    this.element.addEventListener("dblclick", () => {
-      this.following = true;
-      this.aim();
+    this.controls.addEventListener("start", () => {
+      this.following = false;
+      this.swing = null;
     });
+    this.controls.addEventListener("change", () => this.invalidate());
+    this.element.addEventListener("dblclick", () => this.goHome());
+    this.cube = viewCube ? new ViewCube({
+      look: ([x, y, z]) => {
+        const { yaw, polar } = anglesOf(new THREE.Vector3(x, y, z));
+        // from above and below as if from the front, so that the labels are upright
+        this.swingTo({ yaw: x === 0 && y === 0 ? 0 : yaw, polar: offPole(polar) });
+      },
+      orbit: (right, down) => {
+        this.swing = null;
+        const { yaw, polar } = anglesOf(this.direction());
+        this.look(directionOf({ yaw: yaw - right, polar: offPole(polar - down) }));
+      },
+      home: () => this.swingTo(anglesOf(this.home), () => this.goHome()),
+    }) : null;
+    if (this.cube) this.element.append(this.cube.element);
     this.resizer.observe(this.element);
   }
 
@@ -60,7 +97,7 @@ export class NetStage {
   /** How the content is turned and from where it is seen */
   pose({ turn, from }: Stance): void {
     this.content.quaternion.copy(turn);
-    this.from = from;
+    this.home = from;
   }
 
   /** Keep these points, in the content's coordinates, in view until the user takes the camera */
@@ -81,9 +118,62 @@ export class NetStage {
     this.renderer = null;
   }
 
+  private goHome(): void {
+    this.swing = null;
+    this.chosen = null;
+    this.following = true;
+    this.aim();
+  }
+
+  private direction(): THREE.Vector3 {
+    return this.camera.position.clone().sub(this.controls.target).normalize();
+  }
+
+  /** Looks from a direction: at the whole content, or at what the user has moved the camera to */
+  private look(from: THREE.Vector3): void {
+    this.chosen = from;
+    if (this.following) {
+      this.aim();
+      return;
+    }
+    const { target } = this.controls;
+    const distance = this.camera.position.distanceTo(target);
+    this.camera.position.copy(target).addScaledVector(from, distance);
+    this.controls.update();
+    this.invalidate();
+  }
+
+  private swingTo(to: Angles, then: () => void = () => {}): void {
+    const from = anglesOf(this.direction());
+    // the short way round
+    const yaw = from.yaw + THREE.MathUtils.euclideanModulo(to.yaw - from.yaw + Math.PI, 2 * Math.PI) - Math.PI;
+    this.swing = { from, to: { yaw, polar: to.polar }, done: prefersReducedMotion() ? 1 : 0, then };
+    this.invalidate();
+  }
+
+  /** Whether the camera is still turning */
+  private turn(seconds: number): boolean {
+    const { swing } = this;
+    if (!swing) return false;
+    swing.done = Math.min(1, swing.done + seconds / SWING);
+    const t = THREE.MathUtils.smoothstep(swing.done, 0, 1);
+    this.look(directionOf({ yaw: THREE.MathUtils.lerp(swing.from.yaw, swing.to.yaw, t), polar: THREE.MathUtils.lerp(swing.from.polar, swing.to.polar, t) }));
+    if (swing.done < 1) return true;
+    this.swing = null;
+    swing.then();
+    return false;
+  }
+
+  private showCube(): void {
+    const [right, up, back] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    this.camera.updateMatrixWorld();
+    this.camera.matrixWorld.extractBasis(right, up, back);
+    this.cube?.show(right.toArray() as Vec3, up.toArray() as Vec3, back.toArray() as Vec3);
+  }
+
   private aim(): void {
     if (this.points.length === 0) return;
-    const { from } = this;
+    const from = this.chosen ?? this.home;
     this.content.updateMatrixWorld();
     const right = new THREE.Vector3().crossVectors(this.camera.up, from).normalize();
     const up = new THREE.Vector3().crossVectors(from, right);
@@ -141,8 +231,10 @@ export class NetStage {
     if (!this.shown || !this.renderer) return;
     const seconds = this.last === null ? 0 : Math.min(LONGEST_STEP, (now - this.last) / 1000);
     this.last = now;
-    const again = this.onFrame(seconds);
+    const turning = this.turn(seconds);
+    const again = this.onFrame(seconds) || turning;
     this.controls.update();
+    this.showCube();
     this.renderer.render(this.scene, this.camera);
     if (again) this.invalidate();
     if (this.request === null) this.last = null;

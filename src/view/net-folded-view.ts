@@ -20,7 +20,7 @@ const FOLD_SNAP = 2e-3;
 /** The net in 3D with a slider from flat to folded. Drag turns it, the wheel zooms, a double click frames it again. */
 export class NetFoldedView {
   readonly element = el("div", "net-folded");
-  private readonly stage = new NetStage((seconds) => this.ease(seconds));
+  private readonly stage: NetStage;
   private readonly toggles: (Toggle & { key: keyof ModelLayers; routed: boolean })[] = [];
   private readonly slider = slider("Fold", (value) => this.setFold(value / 100));
   private readonly amount = el("output", "net-value");
@@ -33,7 +33,8 @@ export class NetFoldedView {
   private target = 1;
   private foldCb: ((t: number) => void) | null = null;
 
-  constructor() {
+  constructor({ viewCube = false } = {}) {
+    this.stage = new NetStage((seconds) => this.ease(seconds), { viewCube });
     const bar = el("div", "net-toolbar");
     for (const { key, text, routed } of LAYERS) {
       const made = toggle(key, text, (on) => this.setLayers({ [key]: on }));

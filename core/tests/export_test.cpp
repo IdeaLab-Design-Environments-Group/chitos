@@ -207,7 +207,6 @@ TEST_F(ExportTest, VerificationAndStatsCopied)
     EXPECT_EQ(j()["verification"]["ok"], s().check.ok);
     EXPECT_NEAR(j()["stats"]["objective"].get<double>(), s().stats.objective, 1e-9);
     EXPECT_TRUE(j()["stats"]["gap"].is_number());
-    EXPECT_TRUE(j()["stats"]["notes"].is_array());
 }
 
 TEST_F(ExportTest, SegmentSidesOnRunsAndPads)

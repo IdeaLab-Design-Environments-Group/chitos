@@ -20,7 +20,7 @@ enum exit_code { verified = 0, not_verified = 1, bad_input = 2 };
 
 int usage()
 {
-    std::cerr << "usage: chitos tiles in.json out.json\n"
+    std::cerr << "usage: chitos surface in.json out.json\n"
                  "       chitos pattern in.json out.json\n"
                  "       chitos parts out.json [--footprints dir]\n"
                  "       chitos route design.json out.json [--footprints dir]\n";
@@ -80,17 +80,17 @@ std::string summary(const chitos::solution& s)
            std::to_string(std::lround(s.stats.objective)) + ", " + std::to_string(std::lround(s.stats.seconds)) + " s";
 }
 
-int make_tiles(const std::string& in, const std::string& out)
+int make_surface(const std::string& in, const std::string& out)
 {
     const auto j = nlohmann::json::parse(read_text(in));
-    write_json(out, chitos::tiles_json(chitos::make_tiles(chitos::parse_mesh(j), chitos::parse_tile_options(j)), {}));
+    write_json(out, chitos::surface_json(chitos::make_tiles(chitos::parse_mesh(j), chitos::parse_tile_options(j))));
     return verified;
 }
 
 int join_pattern(const std::string& in, const std::string& out)
 {
     const auto pattern = chitos::parse_pattern(nlohmann::json::parse(read_text(in)));
-    write_json(out, chitos::tiles_json({chitos::net_from_pattern(pattern), {}}, {}));
+    write_json(out, chitos::net_json(chitos::net_from_pattern(pattern)));
     return verified;
 }
 
@@ -113,7 +113,7 @@ int main(int argc, char** argv)
 {
     std::vector<std::string> args(argv + 1, argv + argc);
     try {
-        if (args.size() == 3 && args[0] == "tiles") return make_tiles(args[1], args[2]);
+        if (args.size() == 3 && args[0] == "surface") return make_surface(args[1], args[2]);
         if (args.size() == 3 && args[0] == "pattern") return join_pattern(args[1], args[2]);
         if (args.size() == 2 && args[0] == "parts") return list_parts(args[1], CHITOS_FOOTPRINT_DIR);
         if (args.size() == 4 && args[0] == "parts" && args[2] == "--footprints") return list_parts(args[1], args[3]);

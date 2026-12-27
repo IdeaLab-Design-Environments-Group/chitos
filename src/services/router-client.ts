@@ -14,10 +14,7 @@ export interface RouterWorker {
 }
 
 /** The pattern is joined as it is, without one new tiles are made */
-export type TilesInput = Pick<Design, "mesh" | "longestEdge" | "maxTiles" | "pattern"> & {
-  /** Tiles as designs without a pattern were made on: the core's unfolding, not cut again */
-  coreUnfolding?: boolean;
-};
+export type TilesInput = Pick<Design, "mesh" | "longestEdge" | "maxTiles" | "pattern">;
 
 /** A job, tiles included, ended by cancel() or by a newer job */
 export class RouteStopped extends AppError {
@@ -104,8 +101,8 @@ export function createRouterClient(deps: {
   };
 
   return {
-    tiles: ({ mesh, longestEdge, maxTiles, pattern, coreUnfolding }) =>
-      begin("tiles", (id) => post({ id, kind: "tiles", coreUrl, coreUnfolding, input: JSON.stringify(pattern ? { pattern } : { mesh, longestEdge, maxTiles }) })),
+    tiles: ({ mesh, longestEdge, maxTiles, pattern }) =>
+      begin("tiles", (id) => post({ id, kind: "tiles", coreUrl, input: JSON.stringify(pattern ? { pattern } : { mesh, longestEdge, maxTiles }) })),
     route: (design, { onSolution } = {}) =>
       begin("route", (id) => {
         deps.loadFootprints(design.parts.map((p) => p.footprint)).then(

@@ -1,8 +1,5 @@
 import json
 import math
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -12,18 +9,14 @@ SWITCH = "Switch_Slide_Top_CnK_JS102011SCQN_8.5x3.5mm"
 RESISTOR = "R_1206"
 LED_INSET = 0.55  # of the way from a tile's centroid to its corner
 
-TETRA = {"vertices": [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]],
-         "faces": [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]]}
-CUBE = {"vertices": [[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)],
-        "faces": [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]}
+# A design file keeps its mesh and pattern: positions are coordinates on that pattern.
+def shape_of(name):
+    design = json.loads(Path(HERE, name + ".design.json").read_text())
+    return {key: design[key] for key in ("mesh", "longestEdge", "maxTiles", "pattern")}
 
 
-def flat_tiles(chitos, shape):
-    with tempfile.TemporaryDirectory() as tmp:
-        source, out = Path(tmp, "in.json"), Path(tmp, "out.json")
-        source.write_text(json.dumps(shape))
-        subprocess.run([chitos, "tiles", source, out], check=True)
-        return [face["flat"] for face in json.loads(out.read_text())["faces"]]
+def flat_tiles(shape):
+    return [tile["flat"] for tile in shape["pattern"]]
 
 
 def centroid(tile):
@@ -60,9 +53,9 @@ def write(name, shape, parts, nets):
     Path(HERE, name + ".design.json").write_text(json.dumps(design, indent=1) + "\n")
 
 
-def corner_leds(chitos, name, mesh):
-    shape = {"mesh": mesh, "longestEdge": 70, "maxTiles": 12}
-    tiles = flat_tiles(chitos, shape)
+def corner_leds(name):
+    shape = shape_of(name)
+    tiles = flat_tiles(shape)
     leds = [corner_led(f"D{f}{k}", tiles, f, k) for f, tile in enumerate(tiles) for k in range(len(tile))]
     write(name, shape, [holder(tiles), *leds],
           [("PWR", "#d94f3d", ["BT1.1", *(d["id"] + ".2" for d in leds)]),
@@ -70,9 +63,9 @@ def corner_leds(chitos, name, mesh):
 
 
 # battery, slide switch, resistor, then three LEDs side by side
-def three_net(chitos):
-    shape = {"mesh": TETRA, "longestEdge": 70, "maxTiles": 12}
-    tiles = flat_tiles(chitos, shape)
+def three_net():
+    shape = shape_of("three_net")
+    tiles = flat_tiles(shape)
     middle = [towards(centroid(t), centroid(t), 0) for t in tiles]
     parts = [holder(tiles), part("S1", SWITCH, 1, middle[1]), part("R1", RESISTOR, 2, middle[2]),
              corner_led("D1", tiles, 2, 0), corner_led("D2", tiles, 3, 0), corner_led("D3", tiles, 3, 1)]
@@ -82,8 +75,7 @@ def three_net(chitos):
            ("GND", "#3d6bd9", ["D1.1", "D2.1", "D3.1", "BT1.2"])])
 
 
-# python3 make_designs.py path/to/chitos. Positions are flat-net coordinates: run it again if the unfolding changes
 if __name__ == "__main__":
-    corner_leds(sys.argv[1], "tetra", TETRA)
-    corner_leds(sys.argv[1], "cube", CUBE)
-    three_net(sys.argv[1])
+    corner_leds("tetra")
+    corner_leds("cube")
+    three_net()

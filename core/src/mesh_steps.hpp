@@ -21,16 +21,10 @@ struct tri_mesh {
 // Per triangle, the one across side k (corner k to k+1), or -1 on an open edge.
 using tri_neighbours = std::vector<std::array<int, 3>>;
 
-struct side_ref {
-    int tile{-1};  // -1 on an open side
-    int side{-1};
-};
-
-// Planar polygon tiles in space, each side knowing the one it meets.
+// Planar polygon tiles in space.
 struct tile_mesh {
     std::vector<vec3> points;
     std::vector<std::vector<int>> corners;  // per tile, CCW seen from outside
-    std::vector<std::vector<side_ref>> partners;
 
     int tiles() const { return static_cast<int>(corners.size()); }
 };
@@ -75,23 +69,6 @@ tri_mesh simplify(const tri_mesh& m, int max_tiles);
 
 // Newell's normal: length is twice the polygon's area.
 vec3 area_normal(const std::vector<vec3>& points, const std::vector<int>& ring);
-
-double ring_area(const std::vector<vec2>& ring);  // positive if CCW
-
-// Whether a corner comes within tol of another side, or two sides cross.
-bool touches_itself(const std::vector<vec2>& ring, double tol);
-
-// Whether two rings reach into one another by more than tol, both in units of the given length.
-bool rings_overlap(const std::vector<vec2>& a, const std::vector<vec2>& b, double unit, double tol);
-
-// Fills in the seams, hinges and fold order that the faces' sides and parents describe.
-void list_joints(net& n);
-
-// net_from_pattern without its checks.
-net join_tiles(std::vector<pattern_tile> pattern);
-
-// Lays the tiles flat without overlap, on as few sheets as the search finds.
-net lay_flat(const tile_mesh& m);
 
 }  // namespace chitos
 

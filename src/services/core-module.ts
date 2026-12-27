@@ -1,8 +1,8 @@
 /** The C++ core compiled to WASM: public/core/chitos.mjs, built by `npm run wasm`. */
 export interface CoreModule {
-  /** {mesh, longestEdge, maxTiles} to schema/tiles.schema.json, or {error} */
-  tiles(input: string): string;
-  /** {pattern}, as in schema/design.schema.json, to schema/tiles.schema.json with its hinges, seams and joints, or {error} */
+  /** {mesh, longestEdge, maxTiles} to {tiles, notes}, each tile in its own plane and not laid out yet, or {error} */
+  surface(input: string): string;
+  /** {pattern}, as in schema/design.schema.json, to schema/tiles.schema.json without the notes, or {error} */
   pattern(input: string): string;
   /**
    * A design and {footprint name: .kicad_mod text} to schema/result.schema.json, or {error}.

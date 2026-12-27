@@ -63,7 +63,7 @@ export function jointScene(dihedral: number, pins = 2, connected = true): NetSce
       pairs: pogoPairs.map((p) => p.id), pinNets: pogoPairs.map((p) => p.net), used: true,
     }],
     components: [], nets: [], threading: [], verification: { ok: true, nets: [], shorts: [], messages: [] },
-    stats: { seconds: 0, gap: null, objective: 0, notes: [] },
+    stats: { seconds: 0, gap: null, objective: 0 },
   };
   return { faces, joints, components: [], result, colors: { SIG: "#16a34a" } };
 }

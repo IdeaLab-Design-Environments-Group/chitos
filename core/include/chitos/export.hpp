@@ -4,7 +4,6 @@
 #include <nlohmann/json.hpp>
 
 #include "chitos/mesh.hpp"
-#include "chitos/params.hpp"
 #include "chitos/solve.hpp"
 
 // JSON for the app.
@@ -13,8 +12,11 @@ namespace chitos {
 // schema/result.schema.json
 nlohmann::json result_json(const solution& s);
 
-// schema/tiles.schema.json
-nlohmann::json tiles_json(const tile_net& tiles, const params& p);
+// {tiles, notes}, each tile with its corners flat and folded.
+nlohmann::json surface_json(const tile_surface& surface);
+
+// schema/tiles.schema.json without the notes, which the app gathers.
+nlohmann::json net_json(const net& n);
 
 }  // namespace chitos
 

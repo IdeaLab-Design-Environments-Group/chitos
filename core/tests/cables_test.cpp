@@ -35,7 +35,7 @@ TEST(PrintedTile, IsSmallerAndMoreSoAtAnInwardFold)
 {
     chitos::mesh m = chitos::fixtures::l_prism();
     for (auto& v : m.vertices) v *= 60;
-    const auto net = chitos::unfold(m);
+    const auto net = chitos::fixtures::loose_net(m);
     int inward = 0;
     for (const auto& j : chitos::net_joints(net)) {
         const auto& f = net.faces[j.face_a];
@@ -58,8 +58,8 @@ TEST(PrintedTile, IsGivenToTheAppCornerByCorner)
 {
     chitos::mesh m = chitos::fixtures::l_prism();
     for (auto& v : m.vertices) v *= 60;
-    const auto net = chitos::unfold(m);
-    const auto tiles = chitos::tiles_json({net, {}}, {});
+    const auto net = chitos::fixtures::loose_net(m);
+    const auto tiles = chitos::net_json(net);
     ASSERT_EQ(tiles["faces"].size(), net.faces.size());
     for (const auto& f : net.faces) {
         const auto& given = tiles["faces"][f.id];

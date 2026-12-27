@@ -208,20 +208,16 @@ describe("DesignController", () => {
       expect(design()).toEqual(saved);
     });
 
-    it("asks for the unfolding an old design was made on, and only then", async () => {
+    it("makes new tiles for a design saved without them, and says to check its parts", async () => {
       const { controller, client, store, design } = harness();
       await controller.openExample(TETRAHEDRON);
-      expect(client.asked.at(-1)!.coreUnfolding).toBeFalsy();
       const { pattern: _, ...old } = design();
       await controller.openFile(file("old.json", serializeDesign(old)));
-      expect(client.asked.at(-1)).toMatchObject({ coreUnfolding: true });
       expect(client.asked.at(-1)!.pattern).toBeUndefined();
       expect(design()).toEqual({ ...old, pattern: patternOf(store.getState().current!.tiles) });
-      expect("coreUnfolding" in design()).toBe(false);
-      await controller.setLongestEdge(90);
-      expect(client.asked.at(-1)!.coreUnfolding).toBeFalsy();
-      await controller.openFile(file("t.obj", TETRA_OBJ));
-      expect(client.asked.at(-1)!.coreUnfolding).toBeFalsy();
+      expect(store.getState().status).toMatchObject({ kind: "bad", msg: expect.stringMatching(/saved without its tiles.*Check where its parts are/) });
+      await controller.openFile(file("empty.json", serializeDesign({ ...old, parts: [], pads: [] })));
+      expect(store.getState().status).toMatchObject({ kind: "ok" });
     });
 
     it("restores the draft on it", async () => {

@@ -20,7 +20,6 @@ struct route_stats {
     std::optional<double> gap;  // relative to the best bound, none without a routing
     double objective{};
     std::size_t pads_left{};  // out of the routing
-    std::vector<std::string> notes;
 };
 
 struct solution {

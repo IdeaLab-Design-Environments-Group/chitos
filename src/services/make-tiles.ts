@@ -1,42 +1,34 @@
-import type { PolyMesh } from "../model/design.js";
+import type { PatternTile, PolyMesh } from "../model/design.js";
 import type { TileSet } from "../model/route-result.js";
 import { cutAndFold, CutAndFoldError } from "../pipeline/cut-and-fold.js";
 import type { CoreModule } from "./core-module.js";
 
-type Answer = TileSet | { error: string };
-
-const SHEETS_NOTE = /^laid out as \d+ sheets$/;
+type Failure = { error: string };
 
 /**
  * Tiles as JSON, or {error}. A {pattern} is joined as it is.
- * From {mesh, longestEdge, maxTiles} the core makes the surface, which is then cut and folded unless its own unfolding will do.
+ * From {mesh, longestEdge, maxTiles} the core makes the surface, which is then cut and folded.
  * A mesh the core has nothing to say about is itself cut, so that the sheet is the one of kiri.
  */
-export function makeTiles(core: Pick<CoreModule, "tiles" | "pattern">, input: string, coreUnfolding = false): string {
-  const given = JSON.parse(input) as { mesh: PolyMesh } | { pattern: unknown };
-  if ("pattern" in given) return core.pattern(input);
-  const answer = core.tiles(input);
-  const surface = JSON.parse(answer) as Answer;
-  if (coreUnfolding || "error" in surface) return answer;
-
-  let cut: ReturnType<typeof cutAndFold>;
+export function makeTiles(core: Pick<CoreModule, "surface" | "pattern">, input: string): string {
+  const given = JSON.parse(input) as { mesh: PolyMesh } | { pattern: readonly PatternTile[] };
+  if ("pattern" in given) return join(core, given.pattern, []);
+  const answer = core.surface(input);
+  const surface = JSON.parse(answer) as { tiles: PatternTile[]; notes: string[] } | Failure;
+  if ("error" in surface) return answer;
   try {
-    const asGiven = surface.notes.every((note) => SHEETS_NOTE.test(note));
-    cut = cutAndFold(surface.faces, asGiven ? given.mesh : undefined);
+    const cut = cutAndFold(surface.tiles, surface.notes.length === 0 ? given.mesh : undefined);
+    return join(core, cut.pattern, [...surface.notes, ...cut.notes]);
   } catch (err) {
     if (!(err instanceof CutAndFoldError)) throw err;
-    return JSON.stringify({ ...surface, notes: [...surface.notes, `used the simple unfolding instead of cut and fold: ${err.message}`] });
+    return JSON.stringify({ error: `this model cannot be cut and folded: ${err.message}` } satisfies Failure);
   }
+}
 
-  const joined = core.pattern(JSON.stringify({ pattern: cut.pattern }));
-  const tiles = JSON.parse(joined) as Answer;
-  if ("error" in tiles) return joined;
-  const sheets = new Set(tiles.faces.map((f) => f.sheet)).size;
-  const notes = [
-    ...surface.notes.filter((note) => !SHEETS_NOTE.test(note)),
-    ...(sheets > 1 ? [`laid out as ${sheets} sheets`] : []),
-    ...cut.notes,
-    ...tiles.notes,
-  ];
-  return JSON.stringify({ ...tiles, notes: [...new Set(notes)] });
+function join(core: Pick<CoreModule, "pattern">, pattern: readonly PatternTile[], notes: string[]): string {
+  const answer = core.pattern(JSON.stringify({ pattern }));
+  const net = JSON.parse(answer) as Omit<TileSet, "notes"> | Failure;
+  if ("error" in net) return answer;
+  const sheets = new Set(net.faces.map((f) => f.sheet)).size;
+  return JSON.stringify({ ...net, notes: [...(sheets > 1 ? [`laid out as ${sheets} sheets`] : []), ...notes] } satisfies TileSet);
 }

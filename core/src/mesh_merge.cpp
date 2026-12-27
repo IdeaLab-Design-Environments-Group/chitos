@@ -580,18 +580,10 @@ merged_tiles merge_coplanar(const tri_mesh& m)
     merged_tiles out;
     std::vector<ring> tiles;
     int next_line = static_cast<int>(lines.size());
-    std::vector<int> stands_for(lines.size());
-    std::iota(stands_for.begin(), stands_for.end(), 0);
     for (std::size_t i = 0; i < patches.size(); ++i) {
         auto rings = rings_from(sides[i]);
         if (!rings) continue;
-        std::erase_if(*rings, [&](const ring& r) {
-            if (r.size() != 2) return false;
-            // straightened away to nothing: whatever lies on its two sides meets
-            const auto [a, b] = std::minmax(stands_for[r[0].line], stands_for[r[1].line]);
-            std::replace(stands_for.begin(), stands_for.end(), int{b}, int{a});
-            return true;
-        });
+        std::erase_if(*rings, [](const ring& r) { return r.size() == 2; });
         if (rings->empty()) continue;
         if (!is_untangled(m.points, patches[i].normal, sides[i], touch)) continue;
         if (is_simple(*rings)) {
@@ -602,22 +594,11 @@ merged_tiles merge_coplanar(const tri_mesh& m)
         for (ring& r : area_cutter{m.points, patches[i].normal, *rings, next_line}.cut()) tiles.push_back(std::move(r));
     }
 
-    std::vector<std::vector<side_ref>> users(next_line);
     out.mesh.points = m.points;
     for (const ring& r : tiles) {
         std::vector<int>& corners = out.mesh.corners.emplace_back();
-        for (const ring_side& s : r) {
-            const int line = s.line < static_cast<int>(stands_for.size()) ? stands_for[s.line] : s.line;
-            users[line].push_back({out.mesh.tiles() - 1, static_cast<int>(corners.size())});
-            corners.push_back(s.from);
-        }
-        out.mesh.partners.emplace_back(corners.size());
+        for (const ring_side& s : r) corners.push_back(s.from);
     }
-    for (const std::vector<side_ref>& u : users)
-        if (u.size() == 2) {
-            out.mesh.partners[u[0].tile][u[0].side] = u[1];
-            out.mesh.partners[u[1].tile][u[1].side] = u[0];
-        }
     return out;
 }
 

@@ -75,14 +75,6 @@ describe("router client", () => {
     expect(JSON.parse(workers[0]!.jobs[0]!.input)).toEqual({ pattern });
   });
 
-  it("asks for the core's own unfolding without telling the core", () => {
-    const { client, workers } = harness();
-    void client.tiles({ ...design, coreUnfolding: true });
-    const [job] = workers[0]!.jobs;
-    expect(job).toMatchObject({ kind: "tiles", coreUnfolding: true });
-    expect(Object.keys(JSON.parse(job!.input))).toEqual(["mesh", "longestEdge", "maxTiles"]);
-  });
-
   it("routes with the footprints of the design and reports each better solution", async () => {
     const { client, workers } = harness();
     const onSolution = vi.fn();
@@ -209,8 +201,8 @@ describe("footprint files", () => {
 
 describe("router jobs", () => {
   const core = (over: Partial<CoreModule> = {}): CoreModule => ({
-    tiles: () => '{"error":"not asked for"}',
-    pattern: (input) => JSON.stringify({ joined: JSON.parse(input) }),
+    surface: () => '{"error":"not asked for"}',
+    pattern: (input) => JSON.stringify({ faces: [], joined: JSON.parse(input) }),
     route: (d, f, onSolution) => {
       onSolution('{"n":1}');
       return JSON.stringify({ d: JSON.parse(d), f: JSON.parse(f) });
@@ -229,25 +221,15 @@ describe("router jobs", () => {
     await run({ id: 1, kind: "tiles", coreUrl: "u", input: '{"pattern":[1]}' });
     await run({ id: 2, kind: "route", coreUrl: "u", input: '{"b":2}', footprints: '{"L":"t"}' });
     expect(replies).toEqual([
-      { id: 1, kind: "done", json: '{"joined":{"pattern":[1]}}' },
+      { id: 1, kind: "done", json: '{"faces":[],"joined":{"pattern":[1]},"notes":[]}' },
       { id: 2, kind: "solution", json: '{"n":1}' },
       { id: 2, kind: "done", json: '{"d":{"b":2},"f":{"L":"t"}}' },
     ]);
     expect(loader).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves the core's own unfolding uncut when asked for it, but joins a pattern all the same", async () => {
-    const { run, replies } = runner(async () => core({ tiles: () => JSON.stringify({ ...tiles, faces: "uncut" }) }));
-    await run({ id: 1, kind: "tiles", coreUrl: "u", input: "{}", coreUnfolding: true });
-    await run({ id: 2, kind: "tiles", coreUrl: "u", input: '{"pattern":[1]}', coreUnfolding: true });
-    expect(replies).toEqual([
-      { id: 1, kind: "done", json: JSON.stringify({ ...tiles, faces: "uncut" }) },
-      { id: 2, kind: "done", json: '{"joined":{"pattern":[1]}}' },
-    ]);
-  });
-
   it("turns an {error} answer into an error", async () => {
-    const { run, replies } = runner(async () => core({ tiles: () => '{"error":"no surface left"}' }));
+    const { run, replies } = runner(async () => core({ surface: () => '{"error":"no surface left"}' }));
     await run({ id: 1, kind: "tiles", coreUrl: "u", input: "{}" });
     expect(replies).toEqual([{ id: 1, kind: "error", message: "no surface left" }]);
   });
@@ -268,7 +250,7 @@ describe("router jobs", () => {
 
   it("loads a fresh core after a crash", async () => {
     const { run, replies, loader } = runner(async () => core({
-      tiles: () => {
+      surface: () => {
         throw new WebAssembly.RuntimeError("memory access out of bounds");
       },
     }));

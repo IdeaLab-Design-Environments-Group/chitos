@@ -195,5 +195,5 @@ export interface RouteResult {
   nets: readonly RoutedNet[];
   threading: readonly NetThreading[];
   verification: Verification;
-  stats: { seconds: number; gap: number | null; objective: number; notes: readonly string[] };
+  stats: { seconds: number; gap: number | null; objective: number };
 }

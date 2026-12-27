@@ -9,6 +9,7 @@
 #include "chitos/mesh.hpp"
 #include "chitos/solve.hpp"
 #include "designs.hpp"
+#include "mesh_fixtures.hpp"
 
 namespace {
 
@@ -283,7 +284,7 @@ chitos::net octahedron_net(double edge)
         m.faces.push_back({k, (k + 1) % 4, 4});
         m.faces.push_back({(k + 1) % 4, k, 5});
     }
-    return chitos::unfold(m);
+    return chitos::fixtures::loose_net(m);
 }
 
 // The tip follows from the pin tile's pose and the riser on it, the pad from its own tile's pose.

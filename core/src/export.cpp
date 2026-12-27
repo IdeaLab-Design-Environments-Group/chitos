@@ -298,12 +298,22 @@ json parts_json(const board& b)
 
 }  // namespace
 
-json tiles_json(const tile_net& tiles, const params& p)
+json surface_json(const tile_surface& surface)
 {
-    return {{"version", 1},
-            {"faces", faces_json(tiles.net)},
-            {"joints", joints_json(tiles.net, p)},
-            {"notes", tiles.notes}};
+    json tiles = json::array();
+    for (const pattern_tile& t : surface.tiles) {
+        json flat = json::array();
+        json folded = json::array();
+        for (const vec2& p : t.flat) flat.push_back(pt(p));
+        for (const vec3& p : t.folded) folded.push_back(pt(p));
+        tiles.push_back({{"flat", flat}, {"folded", folded}});
+    }
+    return {{"tiles", tiles}, {"notes", surface.notes}};
+}
+
+json net_json(const net& n)
+{
+    return {{"version", 1}, {"faces", faces_json(n)}, {"joints", joints_json(n, {})}};
 }
 
 json result_json(const solution& s)
@@ -324,8 +334,7 @@ json result_json(const solution& s)
             {"stats",
              {{"seconds", s.stats.seconds},
               {"gap", s.stats.gap ? json(*s.stats.gap) : json(nullptr)},
-              {"objective", s.stats.objective},
-              {"notes", s.stats.notes}}}};
+              {"objective", s.stats.objective}}}};
 }
 
 }  // namespace chitos

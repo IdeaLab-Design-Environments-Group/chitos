@@ -10,7 +10,7 @@ interface JobBase {
   input: string;
 }
 
-export type RouterJob = JobBase & ({ kind: "tiles"; coreUnfolding?: boolean } | { kind: "route"; footprints: string });
+export type RouterJob = JobBase & ({ kind: "tiles" } | { kind: "route"; footprints: string });
 
 export type RouterReply =
   | { id: number; kind: "solution" | "done"; json: string }
@@ -36,7 +36,7 @@ export function createJobRunner(
     }
     try {
       const json = job.kind === "tiles"
-        ? makeTiles(ready, job.input, job.coreUnfolding)
+        ? makeTiles(ready, job.input)
         : ready.route(job.input, job.footprints, (solution) => reply({ id, kind: "solution", json: solution }));
       const { error } = JSON.parse(json) as { error?: string };
       reply(error === undefined ? { id, kind: "done", json } : { id, kind: "error", message: error });

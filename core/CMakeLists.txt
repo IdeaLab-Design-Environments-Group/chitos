@@ -85,7 +85,6 @@ add_library(chitos
   src/mesh_clean.cpp
   src/mesh_merge.cpp
   src/mesh_simplify.cpp
-  src/mesh_unfold.cpp
   src/mesh_tiles.cpp
   src/mesh_pattern.cpp
 )
@@ -148,11 +147,9 @@ if(CHITOS_BUILD_TESTS)
     tests/pogo_test.cpp
     tests/board_test.cpp
     tests/part_table_test.cpp
-    tests/mesh_unfold_test.cpp
     tests/mesh_tiles_test.cpp
     tests/mesh_pattern_test.cpp
     tests/mesh_fixtures.cpp
-    tests/obj_net.cpp
     tests/designs.cpp
   )
   target_link_libraries(chitos_tests PRIVATE chitos GTest::gtest_main)

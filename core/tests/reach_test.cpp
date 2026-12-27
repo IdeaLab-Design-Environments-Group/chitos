@@ -14,6 +14,14 @@ using nlohmann::json;
 
 chitos::reach_report reach_of(const chitos::board& b) { return chitos::check_reach(b, chitos::offer_cables(b)); }
 
+void shrink(json& j, double by)
+{
+    for (json& tile : j["pattern"])
+        for (const char* pose : {"flat", "folded"})
+            for (json& corner : tile[pose])
+                for (json& x : corner) x = x.get<double>() * by;
+}
+
 chitos::board built(const json& j) { return chitos::build_board(chitos::parse_design(j), fab_library()); }
 
 TEST(Reach, NothingIsLostOnADesignThatRoutes)
@@ -27,7 +35,7 @@ TEST(Reach, NothingIsLostOnADesignThatRoutes)
 TEST(Reach, TileWithoutAConnectorIsNamed)
 {
     json j = design_json("three_net");
-    j["longestEdge"] = 30;
+    shrink(j, 30.0 / 70);
     j["parts"] = json::array();
     const auto net = built([&] { json k = j; k["pads"] = json::array(); return k; }()).net;
     for (int f : {0, 1}) {
@@ -102,7 +110,8 @@ TEST(Solve, NothingToRouteVerifies)
     json j = design_json("three_net");
     j["pads"] = json::array();
     for (const int edge : {30, 70}) {
-        j["longestEdge"] = edge;
+        j["pattern"] = design_json("three_net")["pattern"];
+        shrink(j, edge / 70.0);
         if (edge == 30) j["parts"] = json::array();
         else j["parts"] = design_json("three_net")["parts"];
         const auto s = chitos::solve(built(j));

@@ -114,9 +114,8 @@ design parse_design(const json& j)
 {
     if (whole(field(j, "version", "design"), "version") != 1) throw design_error{"only design version 1 can be read"};
     design d;
-    d.mesh = parse_mesh(j);
-    d.tiles = parse_tile_options(j);
-    if (j.contains("pattern")) d.pattern = parse_pattern(j);
+    if (!j.contains("pattern")) throw design_error{"design has no pattern, open it in the app and save it again"};
+    d.pattern = parse_pattern(j);
 
     std::set<std::string> ids;
     const json& parts = list(j, "parts", "design");

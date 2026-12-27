@@ -1,9 +1,12 @@
 #include "chitos/mesh.hpp"
 
 #include <algorithm>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
+
+#include <Eigen/Geometry>
 
 #include "mesh_steps.hpp"
 
@@ -52,11 +55,25 @@ double longest_side(const tile_mesh& m)
 
 }  // namespace
 
-tile_net make_tiles(const mesh& m, const tile_options& o)
+pattern_tile in_plane(std::vector<vec3> corners)
+{
+    std::vector<int> order(corners.size());
+    std::iota(order.begin(), order.end(), 0);
+    const vec3 z = area_normal(corners, order).normalized();
+    const vec3 edge = corners[1] - corners[0];
+    const vec3 x = (edge - z * z.dot(edge)).normalized();
+    const vec3 y = z.cross(x);
+    pattern_tile out;
+    for (const vec3& p : corners) out.flat.emplace_back(x.dot(p - corners[0]), y.dot(p - corners[0]));
+    out.folded = std::move(corners);
+    return out;
+}
+
+tile_surface make_tiles(const mesh& m, const tile_options& o)
 {
     if (!(o.longest_edge > 0)) throw std::runtime_error{"longest edge must be positive"};
     if (o.max_tiles < 1) throw std::runtime_error{"at least one tile is needed"};
-    tile_net out;
+    tile_surface out;
     const tri_mesh surface = clean_surface(m, out.notes);
     merged_tiles tiles = merge_coplanar(surface);
     if (tiles.mesh.tiles() > o.max_tiles) {
@@ -76,12 +93,11 @@ tile_net make_tiles(const mesh& m, const tile_options& o)
     flatten(tiles.mesh);
     const double scale = o.longest_edge / longest_side(tiles.mesh);
     for (vec3& p : tiles.mesh.points) p *= scale;
-    // joints are read off the result, so that it gives the same ones when it comes back as a pattern
-    std::vector<pattern_tile> laid;
-    for (const face& f : lay_flat(tiles.mesh).faces) laid.push_back({f.flat, f.folded});
-    out.net = join_tiles(std::move(laid));
-    if (const int sheets = out.net.faces.back().sheet + 1; sheets > 1)
-        out.notes.push_back("laid out as " + std::to_string(sheets) + " sheets");
+    for (const std::vector<int>& ring : tiles.mesh.corners) {
+        std::vector<vec3> corners;
+        for (const int v : ring) corners.push_back(tiles.mesh.points[v]);
+        out.tiles.push_back(in_plane(std::move(corners)));
+    }
     return out;
 }
 

@@ -31,6 +31,7 @@ void expect_valid_net(const net& n, const tile_checks& c = {});
 
 int count_sides(const net& n, side_kind kind);
 int count_sheets(const net& n);
+int count_pieces(const net& n);  // of the folded surface
 double longest_side(const net& n);
 double folded_volume(const net& n);
 double folded_area(const net& n);
@@ -38,8 +39,12 @@ double folded_area(const net& n);
 // Whether two simple polygons share area; touching is allowed.
 bool polygons_overlap(const std::vector<vec2>& a, const std::vector<vec2>& b);
 
-// An OBJ file of v and f lines, unfolded.
-net load_obj_net(const std::string& path, double scale = 1.0);
+// Each tile on a sheet of its own, so that every joint is a seam.
+net loose_net(std::vector<pattern_tile> tiles);
+net loose_net(const mesh& m);
+
+// The cross: one square with four round it and the last on the far side of the second. A single sheet.
+net cube_net(double edge);
 
 }  // namespace chitos::fixtures
 

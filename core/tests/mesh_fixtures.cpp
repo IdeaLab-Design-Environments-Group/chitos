@@ -350,6 +350,25 @@ int count_sheets(const net& n)
     return static_cast<int>(sheets.size());
 }
 
+int count_pieces(const net& n)
+{
+    std::vector<bool> seen(n.faces.size(), false);
+    int pieces = 0;
+    for (const face& start : n.faces) {
+        if (seen[start.id]) continue;
+        ++pieces;
+        seen[start.id] = true;
+        std::vector<int> queue{start.id};
+        for (std::size_t head = 0; head < queue.size(); ++head)
+            for (const face_side& s : n.faces[queue[head]].sides)
+                if (s.partner_face >= 0 && !seen[s.partner_face]) {
+                    seen[s.partner_face] = true;
+                    queue.push_back(s.partner_face);
+                }
+    }
+    return pieces;
+}
+
 double longest_side(const net& n)
 {
     double longest = 0;
@@ -371,6 +390,48 @@ double folded_area(const net& n)
     double sum = 0;
     for (const face& f : n.faces) sum += signed_area(f.flat);
     return sum;
+}
+
+net loose_net(std::vector<pattern_tile> tiles)
+{
+    double right = 0;
+    for (pattern_tile& t : tiles) {
+        const auto [low, high] = std::minmax_element(t.flat.begin(), t.flat.end(), [](const vec2& a, const vec2& b) { return a.x() < b.x(); });
+        const double left = low->x();
+        const double width = high->x() - left;
+        for (vec2& p : t.flat) p.x() += right - left;
+        right += width + 10;
+    }
+    return net_from_pattern(tiles);
+}
+
+net loose_net(const mesh& m)
+{
+    std::vector<pattern_tile> tiles;
+    for (const std::vector<int>& f : m.faces) {
+        std::vector<vec3> corners;
+        for (const int v : f) corners.push_back(m.vertices[v]);
+        tiles.push_back(in_plane(std::move(corners)));
+    }
+    return loose_net(std::move(tiles));
+}
+
+net cube_net(double edge)
+{
+    const auto square = [](double x, double y, const std::vector<vec3>& folded) {
+        return pattern_tile{{{x, y}, {x + 1, y}, {x + 1, y + 1}, {x, y + 1}}, folded};
+    };
+    std::vector<pattern_tile> cross{square(0, 0, {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}),
+                                    square(1, 0, {{1, 0, 0}, {1, 0, -1}, {1, 1, -1}, {1, 1, 0}}),
+                                    square(-1, 0, {{0, 0, -1}, {0, 0, 0}, {0, 1, 0}, {0, 1, -1}}),
+                                    square(0, 1, {{0, 1, 0}, {1, 1, 0}, {1, 1, -1}, {0, 1, -1}}),
+                                    square(0, -1, {{0, 0, -1}, {1, 0, -1}, {1, 0, 0}, {0, 0, 0}}),
+                                    square(2, 0, {{1, 0, -1}, {0, 0, -1}, {0, 1, -1}, {1, 1, -1}})};
+    for (pattern_tile& t : cross) {
+        for (vec2& p : t.flat) p *= edge;
+        for (vec3& p : t.folded) p *= edge;
+    }
+    return net_from_pattern(cross);
 }
 
 }  // namespace chitos::fixtures

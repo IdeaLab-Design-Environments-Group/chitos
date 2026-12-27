@@ -52,7 +52,6 @@ struct hole_site {
 struct board {
     chitos::params params;
     chitos::net net;
-    std::vector<std::string> notes;  // from make_tiles
     std::vector<char> pins_open;     // per joint, whether the design leaves its connector's pins to the router
     std::vector<pogo_connector> connectors;
     std::vector<int> connector_blocker;  // the part standing where each connector would go, -1 if none

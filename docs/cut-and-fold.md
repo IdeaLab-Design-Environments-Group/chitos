@@ -2,11 +2,11 @@
 
 How a mesh becomes flat tiles. The stages are those of [kiri](https://github.com/IdeaLab-Design-Environments-Group/Kiri), so the sheet is the one kiri cuts.
 
-1. The core (`core/src/mesh_*.cpp`, command `tiles`) welds and simplifies the mesh to at most the wanted number of tiles, merges triangles in one plane into polygon tiles, scales them so that the longest edge has the wanted length, and unfolds them.
+1. The core (`core/src/mesh_*.cpp`, command `surface`) welds and simplifies the mesh to at most the wanted number of tiles, merges triangles in one plane into polygon tiles, and scales them so that the longest edge has the wanted length.
 2. `src/pipeline/cut-and-fold.ts` cuts and lays out that surface by the stages below. Where the core changed nothing it cuts the triangles of the file itself. Tiles stay whole unless cutting through them loses less of the surface to vents.
 3. The core (command `pattern`) joins the tiles into a net: folds, seams, joint names and the printed outline of each tile.
 
-`src/services/make-tiles.ts` runs the three steps. Where the stages find no cuts it keeps the core's own unfolding from step 1 and says so in the notes. Designs saved without a pattern also use that unfolding, so that their parts stay in place.
+`src/services/make-tiles.ts` runs the three steps. A model for which the stages find no cuts is refused with the reason. The tiles are saved with the design, and the router needs them.
 
 | Stage | Entry point | Result |
 |---|---|---|

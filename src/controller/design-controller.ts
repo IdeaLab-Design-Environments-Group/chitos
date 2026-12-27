@@ -80,12 +80,13 @@ export class DesignController {
     await this.work("Opening the model", async (isLatest) => {
       const design = await read();
       if (!isLatest()) return;
-      // a saved design without a pattern has its parts on the core's own unfolding
-      const tiles = await client.tiles(saved ? { ...design, coreUnfolding: true } : design);
+      const tiles = await client.tiles(design);
       if (!isLatest()) return;
       const fitting = withPattern(fitJointPins(design, tiles.joints), tiles);
       store.open({ design: filled ? quickFill(fitting, tiles.faces).design : fitting, tiles });
-      store.setStatus(`Opened ${design.name}.`, "ok");
+      if (saved && !design.pattern && design.parts.length > 0) {
+        store.setStatus(`${design.name} was saved without its tiles, so they were made again. Check where its parts are.`, "bad");
+      } else store.setStatus(`Opened ${design.name}.`, "ok");
     });
   }
 

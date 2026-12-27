@@ -205,7 +205,6 @@ public:
         s.stats.gap = sel.gap;
         s.stats.objective = sel.objective;
         s.stats.pads_left = a.reach.lost.size() + sel.skipped.size();
-        s.stats.notes = a.b.notes;
 
         std::vector<std::string> why = a.reach.messages;
         if (!sel.skipped.empty() && !too_few_pins_.empty()) why.push_back(too_few_pins_);

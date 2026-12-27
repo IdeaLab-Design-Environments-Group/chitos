@@ -44,49 +44,45 @@ void expect_complaint(const std::function<void(json&)>& change, const std::vecto
 TEST(Design, ReadsEveryField)
 {
     const auto d = chitos::parse_design(design_json("three_net"));
-    EXPECT_EQ(d.mesh.vertices.size(), 4u);
-    EXPECT_EQ(d.mesh.faces.size(), 4u);
-    EXPECT_NEAR(d.tiles.longest_edge, 70, 1e-12);
-    EXPECT_EQ(d.tiles.max_tiles, 12);
+    EXPECT_EQ(d.pattern.size(), 4u);
     EXPECT_EQ(d.parts.size(), 6u);
     EXPECT_EQ(d.nets, (std::vector<std::string>{"BAT", "SW", "LED", "GND"}));
     EXPECT_EQ(d.pads.size(), 12u);
 }
 
-// The tiles the core makes for a design, as the editor keeps them.
-json pattern_of(const json& design)
-{
-    json out = json::array();
-    const json tiles = chitos::tiles_json(chitos::make_tiles(chitos::parse_mesh(design), chitos::parse_tile_options(design)), {});
-    for (const json& f : tiles["faces"]) out.push_back({{"flat", f["flat"]}, {"folded", f["folded"]}});
-    return out;
-}
-
-TEST(Design, BuildsOnItsPatternInsteadOfTheMesh)
+TEST(Design, ReadsWhatTilesAreMadeFrom)
 {
     json j = design_json("three_net");
-    j["pattern"] = pattern_of(j);
-    const auto unfolded = chitos::testing::design_board("three_net");
-    j["mesh"] = design_json("cube")["mesh"];
-    const auto d = chitos::parse_design(j);
-    ASSERT_EQ(d.pattern.size(), 4u);
-    const auto b = chitos::build_board(d, fab_library());
-    ASSERT_EQ(b.net.faces.size(), 4u);
-    for (std::size_t i = 0; i < 4; ++i) EXPECT_EQ(b.net.faces[i].flat, unfolded.net.faces[i].flat);
-    EXPECT_EQ(b.params.pogoPins, unfolded.params.pogoPins);
-    EXPECT_EQ(b.connectors.size(), unfolded.connectors.size());
-    EXPECT_TRUE(b.notes.empty());
+    const auto m = chitos::parse_mesh(j);
+    EXPECT_EQ(m.vertices.size(), 4u);
+    EXPECT_EQ(m.faces.size(), 4u);
+    EXPECT_NEAR(chitos::parse_tile_options(j).longest_edge, 70, 1e-12);
+    EXPECT_EQ(chitos::parse_tile_options(j).max_tiles, 12);
+    j["longestEdge"] = 0;
+    EXPECT_THROW(chitos::parse_tile_options(j), chitos::design_error);
+    j["mesh"]["faces"][0][0] = 9;
+    EXPECT_THROW(chitos::parse_mesh(j), chitos::design_error);
+    j.erase("mesh");
+    EXPECT_THROW(chitos::parse_mesh(j), chitos::design_error);
 }
 
-TEST(Design, HasNoPatternUnlessItSaysSo) { EXPECT_TRUE(chitos::parse_design(design_json("three_net")).pattern.empty()); }
+TEST(Design, IsBuiltOnItsPattern)
+{
+    const json j = design_json("three_net");
+    const auto b = chitos::testing::design_board("three_net");
+    ASSERT_EQ(b.net.faces.size(), 4u);
+    for (std::size_t i = 0; i < 4; ++i)
+        for (std::size_t k = 0; k < 3; ++k) {
+            EXPECT_EQ(b.net.faces[i].flat[k].x(), j["pattern"][i]["flat"][k][0].get<double>());
+            EXPECT_EQ(b.net.faces[i].flat[k].y(), j["pattern"][i]["flat"][k][1].get<double>());
+        }
+    expect_complaint([](json& d) { d.erase("pattern"); }, {"no pattern", "save it again"});
+}
 
 TEST(Design, SaysWhatIsWrongWithAPattern)
 {
     const auto with = [](const std::function<void(json&)>& change) {
-        return [change](json& j) {
-            j["pattern"] = pattern_of(j);
-            change(j["pattern"]);
-        };
+        return [change](json& j) { change(j["pattern"]); };
     };
     expect_complaint([](json& j) { j["pattern"] = "tiles"; }, {"pattern", "list"});
     expect_complaint([](json& j) { j["pattern"] = json::array(); }, {"pattern", "no tiles"});
@@ -137,14 +133,11 @@ TEST(Design, UnchangedDesignIsAccepted) { EXPECT_EQ(complaint([](json&) {}), "")
 
 TEST(Design, MissingOrMistypedFieldsAreNamed)
 {
-    expect_complaint([](json& j) { j.erase("mesh"); }, {"mesh"});
     expect_complaint([](json& j) { j["parts"][2].erase("rot"); }, {"parts[2]", "rot"});
     expect_complaint([](json& j) { j["parts"][1]["pos"] = {1, "x"}; }, {"parts[1].pos", "number"});
     expect_complaint([](json& j) { j["parts"][1]["pos"] = {1, 2, 3}; }, {"parts[1].pos", "2 numbers"});
-    expect_complaint([](json& j) { j["mesh"]["faces"][0][0] = 9; }, {"mesh.faces[0]", "vertex 9"});
     expect_complaint([](json& j) { j["jointPins"] = {7}; }, {"jointPins[0]", "2 to 5"});
     expect_complaint([](json& j) { j["jointPins"] = {nullptr, 0}; }, {"jointPins[1]", "2 to 5"});
-    expect_complaint([](json& j) { j["longestEdge"] = 0; }, {"longestEdge"});
     expect_complaint([](json& j) { j["version"] = 3; }, {"version"});
     expect_complaint([](json& j) { j["params"] = {{"cableAwg", 24}}; }, {"params", "22"});
 }

@@ -82,7 +82,7 @@
       "minimum": 1
     },
     "pattern": {
-      "description": "The cut and folded pattern, made from mesh once and kept, so part positions stay valid. One entry per tile: its corners on the flat pattern (mm) and the same corners in the folded pose (mm). Sides that coincide in both are hinges, sides that coincide only when folded are seams, other sides are open edges. Without it the router unfolds the mesh itself.",
+      "description": "The cut and folded pattern, made from mesh once and kept, so part positions stay valid. One entry per tile: its corners on the flat pattern (mm) and the same corners in the folded pose (mm). Sides that coincide in both are hinges, sides that coincide only when folded are seams, other sides are open edges. Only designs saved by early versions lack it: the app makes new tiles for them, the router refuses them.",
       "type": "array",
       "minItems": 1,
       "items": {

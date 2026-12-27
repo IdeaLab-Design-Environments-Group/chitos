@@ -138,7 +138,7 @@ const result: RouteResult = {
     shorts: [],
     messages: ["BUS: TP1 pad 1 is not reached"],
   },
-  stats: { seconds: 1, gap: null, objective: 0, notes: [] },
+  stats: { seconds: 1, gap: null, objective: 0 },
 };
 
 const colors = { SIG: "#16a34a", BUS: "#9333ea" };

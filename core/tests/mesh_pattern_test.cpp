@@ -105,31 +105,9 @@ TEST(Pattern, FindsTheTetrahedronsHingesAndSeams)
     }
 }
 
-TEST(Pattern, GivesBackWhatAMeshUnfoldsTo)
-{
-    for (const auto& m : {fx::box({0, 0, 0}, {60, 60, 60}), fx::moved(fx::open_box(), {1, 2, 3}), fx::l_prism(), fx::saddle()}) {
-        const auto t = chitos::make_tiles(m, {70, 12});
-        const net n = net_from_pattern(pattern_of(t.net));
-        fx::expect_valid_net(n);
-        expect_same_net(n, t.net, 1e-9);
-    }
-}
-
-// Three walls on one edge come apart; with the smallest left out the other two meet again.
-TEST(Pattern, FindsTheSameJointsAsMakeTilesWherePiecesWereLeftOut)
-{
-    chitos::mesh m;
-    m.vertices = {{0, 0, 0}, {0, 0, 1}, {1, 0, 0}, {1, 0, 1}, {0, 1, 0}, {0, 1, 1}, {-0.2, -0.2, 0.5}};
-    m.faces = {{0, 2, 3, 1}, {0, 1, 5, 4}, {0, 1, 6}};
-    const auto t = chitos::make_tiles(m, {70, 2});
-    ASSERT_EQ(t.net.faces.size(), 2u);
-    EXPECT_EQ(t.net.seams.size(), 1u);
-    expect_same_net(net_from_pattern(pattern_of(t.net)), t.net, 0);
-}
-
 TEST(Pattern, ItsOwnResultGoesThroughUnchanged)
 {
-    pattern p = pattern_of(chitos::make_tiles(fx::l_prism(), {70, 12}).net);
+    pattern p = pattern_of(chitos::make_tet_net(70));
     const Eigen::Isometry3d away = Eigen::Translation3d{10, -20, 30} * Eigen::AngleAxisd{0.7, vec3{1, 2, 3}.normalized()};
     for (auto& t : p)
         for (auto& c : t.folded) c = away * c;
@@ -140,7 +118,7 @@ TEST(Pattern, ItsOwnResultGoesThroughUnchanged)
 
 TEST(Pattern, TilesKeepTheirPlaceInTheList)
 {
-    pattern p = pattern_of(chitos::make_tiles(fx::box({0, 0, 0}, {1, 1, 1}), {70, 12}).net);
+    pattern p = pattern_of(fx::cube_net(70));
     std::reverse(p.begin(), p.end());
     const net n = net_from_pattern(p);
     fx::expect_valid_net(n);
@@ -151,7 +129,7 @@ TEST(Pattern, TilesKeepTheirPlaceInTheList)
 
 TEST(Pattern, RoundedCornersStillMeet)
 {
-    const net exact = chitos::make_tiles(fx::l_prism(), {70, 12}).net;
+    const net exact = fx::cube_net(70);
     pattern p = pattern_of(exact);
     std::mt19937 rng{1};
     std::uniform_real_distribution<double> off{-5e-5, 5e-5};
@@ -230,7 +208,7 @@ TEST(Pattern, TwoTilesRoundAHoleHangOnOneOfTheirSides)
 // Four sides lie on that edge.
 TEST(Pattern, CubesTouchingAlongAnEdgeStayClosed)
 {
-    const pattern one = pattern_of(chitos::make_tiles(fx::box({0, 0, 0}, {1, 1, 1}), {70, 12}).net);
+    const pattern one = pattern_of(fx::cube_net(70));
     const auto seam_edge = [&] {
         const net n = net_from_pattern(one);
         const auto& s = n.seams.front();

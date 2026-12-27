@@ -492,7 +492,7 @@ TEST(PogoGeometry, DihedralOfEveryTetrahedronJoint)
         EXPECT_NEAR(chitos::dihedral_angle(net, j), std::acos(1.0 / 3.0), 1e-9);
 }
 
-chitos::net cube() { return chitos::fixtures::load_obj_net(std::string{CHITOS_TEST_DATA_DIR} + "/cube.obj"); }
+chitos::net cube() { return chitos::fixtures::cube_net(60); }
 
 TEST(PogoCube, EveryJointClosesHeadOn)
 {
@@ -605,7 +605,7 @@ TEST(PogoMaxPins, CubeJointHoldsWhatItsLengthAllows)
 {
     const chitos::params p;
     for (const auto& [edge, pins] : {std::pair{30.8, 0}, {31.0, 2}, {33.3, 2}, {33.5, 3}, {38.3, 4}, {38.5, 5}}) {
-        const auto net = chitos::unfold(fx::box({0, 0, 0}, {edge, edge, edge}));
+        const auto net = fx::loose_net(fx::box({0, 0, 0}, {edge, edge, edge}));
         for (const auto& j : chitos::net_joints(net)) EXPECT_EQ(chitos::max_pins(net, j, p), pins) << edge;
     }
 }
@@ -626,7 +626,7 @@ TEST(PogoJoints, FlatJointGetsNoHousing)
         for (const auto& [x, y] : {std::pair{0.0, 0.0}, {60.0, 0.0}, {120.0, 0.0}, {120.0, 60.0}, {60.0, 60.0}, {0.0, 60.0}})
             m.vertices.emplace_back(x, y, z);
     m.faces = {{5, 4, 3, 2, 1, 0}, {6, 7, 10, 11}, {7, 8, 9, 10}, {0, 1, 2, 8, 7, 6}, {2, 3, 9, 8}, {3, 4, 5, 11, 10, 9}, {5, 0, 6, 11}};
-    const auto net = chitos::unfold(m);
+    const auto net = fx::loose_net(m);
     const chitos::params p;
     const auto joints = chitos::net_joints(net);
     const auto set = chitos::pogo_candidates(net, p);
@@ -645,7 +645,7 @@ TEST(PogoJoints, NearlyFlatJointGetsNoHousing)
 {
     const auto ridge_pins = [](double dihedral) {
         const double rise = 60 / std::tan(dihedral / 2);
-        const auto net = chitos::unfold(prism({{0, 0}, {120, 0}, {120, 30}, {60, 30 + rise}, {0, 30}}, 60));
+        const auto net = fx::loose_net(prism({{0, 0}, {120, 0}, {120, 30}, {60, 30 + rise}, {0, 30}}, 60));
         for (const auto& j : chitos::net_joints(net))
             if (std::abs(chitos::dihedral_angle(net, j) - dihedral) < 1e-6) return chitos::max_pins(net, j, any_angle());
         return -1;
@@ -656,7 +656,7 @@ TEST(PogoJoints, NearlyFlatJointGetsNoHousing)
 
 TEST(PogoJoints, ReflexJointGetsNoHousing)
 {
-    const auto net = chitos::unfold(scaled(fx::l_prism(), 60));
+    const auto net = fx::loose_net(scaled(fx::l_prism(), 60));
     const auto p = any_angle();
     int reflex = 0;
     for (const auto& j : chitos::net_joints(net)) {
@@ -679,7 +679,7 @@ TEST(PogoJoints, GeometryStaysFiniteForEveryAngle)
 
 TEST(PogoJoints, OpenSidesAreNotJoints)
 {
-    const auto net = chitos::unfold(scaled(fx::open_box(), 60));
+    const auto net = fx::loose_net(scaled(fx::open_box(), 60));
     EXPECT_EQ(chitos::net_joints(net).size(), 8u);
     const chitos::params p;
     for (const auto& j : chitos::net_joints(net)) EXPECT_EQ(chitos::max_pins(net, j, p), 5);
@@ -688,7 +688,7 @@ TEST(PogoJoints, OpenSidesAreNotJoints)
 // The strip right of x = 40 is narrower than a housing, so the long bottom joint has room only on the left.
 TEST(PogoJoints, HousingsKeepToANonConvexTile)
 {
-    const auto net = chitos::unfold(prism({{0, 0}, {90, 0}, {90, 6}, {42, 6}, {42, 60}, {0, 60}}, 60));
+    const auto net = fx::loose_net(prism({{0, 0}, {90, 0}, {90, 6}, {42, 6}, {42, 60}, {0, 60}}, 60));
     for (const int pins : {2, 5}) {
         chitos::params p;
         p.pogoPins = {pins};
@@ -761,10 +761,8 @@ chitos::net hinged(double dihedral, double length, double depth)
 {
     const double x = depth * std::cos(dihedral);
     const double z = -depth * std::sin(dihedral);
-    chitos::mesh m;
-    m.vertices = {{0, 0, 0}, {depth, 0, 0}, {depth, length, 0}, {0, length, 0}, {x, length, z}, {x, 0, z}};
-    m.faces = {{0, 1, 2, 3}, {0, 3, 4, 5}};
-    return chitos::unfold(m);
+    return chitos::net_from_pattern({{{{0, 0}, {depth, 0}, {depth, length}, {0, length}}, {{0, 0, 0}, {depth, 0, 0}, {depth, length, 0}, {0, length, 0}}},
+                                     {{{0, 0}, {0, length}, {-depth, length}, {-depth, 0}}, {{0, 0, 0}, {0, length, 0}, {x, length, z}, {x, 0, z}}}});
 }
 
 constexpr double degree = M_PI / 180;
@@ -905,7 +903,7 @@ TEST(PogoTails, HolesKeepClearOfOtherHousings)
 // The holes beyond a housing are only as wide as its pins, so a neighbour's end may lie beside them.
 TEST(PogoTails, SmallCubeStillTakesAConnectorOnEveryJoint)
 {
-    const auto set = chitos::pogo_candidates(chitos::unfold(fx::box({0, 0, 0}, {42, 42, 42})), chitos::params{});
+    const auto set = chitos::pogo_candidates(fx::loose_net(fx::box({0, 0, 0}, {42, 42, 42})), chitos::params{});
     for (int s = 0; s < 12; ++s) EXPECT_GE(connectors_on(set, s), 1) << "joint " << s;
 }
 

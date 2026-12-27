@@ -6,6 +6,7 @@
 #include <utility>
 
 #include <Eigen/Geometry>
+#include <clipper2/clipper.h>
 
 #include "chitos/mesh.hpp"
 #include "mesh_steps.hpp"
@@ -17,6 +18,12 @@ namespace {
 constexpr double same_place = 1e-3;  // mm, well above the rounding of corners on their way here
 constexpr double thinnest = 1e-6;    // mm, a tile narrower than this somewhere touches itself
 constexpr double at_rest = 1e-9;     // mm
+constexpr int clip_precision = 8;
+
+struct side_ref {
+    int tile{-1};
+    int side{-1};
+};
 
 [[noreturn]] void reject(std::size_t tile, const std::string& why)
 {
@@ -51,6 +58,43 @@ bool is_flat(const std::vector<vec3>& ring)
     return std::all_of(ring.begin(), ring.end(), [&](const vec3& p) { return std::abs(normal.dot(p - ring[0])) <= same_place; });
 }
 
+double ring_area(const std::vector<vec2>& ring)
+{
+    double sum = 0;
+    for (std::size_t i = 0; i < ring.size(); ++i) sum += cross2(ring[i], ring[(i + 1) % ring.size()]) / 2;
+    return sum;
+}
+
+// Whether a corner comes within tol of another side, or two sides cross.
+bool touches_itself(const std::vector<vec2>& ring, double tol)
+{
+    const std::size_t n = ring.size();
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j) {
+            const vec2& a = ring[j];
+            const vec2& b = ring[(j + 1) % n];
+            if (i != j && i != (j + 1) % n && segment_distance(ring[i], a, b) <= tol) return true;
+            const vec2& c = ring[i];
+            const vec2& d = ring[(i + 1) % n];
+            if (cross2(b - a, c - a) * cross2(b - a, d - a) < 0 && cross2(d - c, a - c) * cross2(d - c, b - c) < 0) return true;
+        }
+    return false;
+}
+
+// Whether two rings reach into one another by more than same_place.
+bool rings_overlap(const std::vector<vec2>& a, const std::vector<vec2>& b)
+{
+    const auto path = [](const std::vector<vec2>& ring) {
+        Clipper2Lib::PathD out;
+        for (const vec2& p : ring) out.emplace_back(p.x(), p.y());
+        return out;
+    };
+    const Clipper2Lib::PathsD shared = Clipper2Lib::Intersect({path(a)}, {path(b)}, Clipper2Lib::FillRule::NonZero, clip_precision);
+    return std::any_of(shared.begin(), shared.end(), [](const Clipper2Lib::PathD& p) {
+        return 2 * std::abs(Clipper2Lib::Area(p)) > same_place * Clipper2Lib::Length(p, true);
+    });
+}
+
 void check(const pattern_tile& t, std::size_t id)
 {
     if (t.flat.size() != t.folded.size())
@@ -66,7 +110,7 @@ void check_apart(const std::vector<pattern_tile>& pattern)
 {
     for (std::size_t i = 0; i < pattern.size(); ++i)
         for (std::size_t j = i + 1; j < pattern.size(); ++j)
-            if (rings_overlap(pattern[i].flat, pattern[j].flat, 1, same_place))
+            if (rings_overlap(pattern[i].flat, pattern[j].flat))
                 throw std::runtime_error{"pattern: tiles " + std::to_string(i) + " and " + std::to_string(j) + " overlap when flat"};
 }
 
@@ -189,14 +233,22 @@ void hang(net& n, int root, int sheet, std::vector<bool>& done)
     }
 }
 
-}  // namespace
-
-net net_from_pattern(const std::vector<pattern_tile>& pattern)
+// Fills in the seams, hinges and fold order that the faces' sides and parents describe.
+void list_joints(net& n)
 {
-    if (pattern.empty()) throw std::runtime_error{"pattern: no tiles"};
-    for (std::size_t i = 0; i < pattern.size(); ++i) check(pattern[i], i);
-    check_apart(pattern);
-    return join_tiles(pattern);
+    std::vector<int> depth(n.faces.size(), 0);
+    for (const face& f : n.faces) {
+        for (int up = f.parent; up >= 0; up = n.faces[up].parent) ++depth[f.id];
+        for (int k = 0; k < f.corners(); ++k) {
+            const face_side& s = f.sides[k];
+            if (s.kind == side_kind::seam && std::pair{f.id, k} < std::pair{s.partner_face, s.partner_side})
+                n.seams.push_back({f.id, k, s.partner_face, s.partner_side});
+        }
+        if (!f.hinge_side) continue;
+        n.hinges.push_back({f.parent, f.sides[*f.hinge_side].partner_side, f.id, *f.hinge_side});
+        n.fold_order.push_back(f.id);
+    }
+    std::stable_sort(n.fold_order.begin(), n.fold_order.end(), [&](int a, int b) { return depth[a] > depth[b]; });
 }
 
 net join_tiles(std::vector<pattern_tile> pattern)
@@ -251,6 +303,16 @@ net join_tiles(std::vector<pattern_tile> pattern)
     }
     list_joints(out);
     return out;
+}
+
+}  // namespace
+
+net net_from_pattern(const std::vector<pattern_tile>& pattern)
+{
+    if (pattern.empty()) throw std::runtime_error{"pattern: no tiles"};
+    for (std::size_t i = 0; i < pattern.size(); ++i) check(pattern[i], i);
+    check_apart(pattern);
+    return join_tiles(pattern);
 }
 
 }  // namespace chitos

@@ -194,8 +194,6 @@ TEST(TetNet, KeepsItsLayoutAndPoses)
     }
 }
 
-std::string data_path(const std::string& name) { return std::string{CHITOS_TEST_DATA_DIR} + "/" + name; }
-
 // Pose of a face at fold fraction t: its parent's pose, then a turn about its own hinge line.
 Eigen::Isometry3d pose_at(const chitos::net& net, int f, double t)
 {
@@ -267,9 +265,9 @@ void expect_consistent_net(const chitos::net& net)
 
 TEST(TetNet, IsConsistent) { expect_consistent_net(chitos::make_tet_net(60)); }
 
-TEST(ObjNet, CubeUnfoldsIntoSixTiles)
+TEST(CubeNet, HangsFiveTilesFromTheFirst)
 {
-    const auto net = chitos::fixtures::load_obj_net(data_path("cube.obj"));
+    const auto net = chitos::fixtures::cube_net(60);
     ASSERT_EQ(net.faces.size(), 6u);
     EXPECT_EQ(net.hinges.size(), 5u);
     EXPECT_EQ(net.seams.size(), 7u);
@@ -288,9 +286,9 @@ TEST(ObjNet, CubeUnfoldsIntoSixTiles)
     expect_consistent_net(net);
 }
 
-TEST(ObjNet, CubeRootLiesFlatAndTopsFaceOutward)
+TEST(CubeNet, RootLiesFlatAndTopsFaceOutward)
 {
-    const auto net = chitos::fixtures::load_obj_net(data_path("cube.obj"));
+    const auto net = chitos::fixtures::cube_net(60);
     const auto& root = net.faces[0];
     EXPECT_TRUE(root.rotation.isIdentity(1e-12));
     EXPECT_NEAR(root.offset.norm(), 0, 1e-12);
@@ -309,16 +307,9 @@ TEST(ObjNet, CubeRootLiesFlatAndTopsFaceOutward)
     }
 }
 
-TEST(ObjNet, ScaleMultipliesLengths)
+TEST(CubeNet, ClosingFoldIsTheLastFoldBetweenTwoFaces)
 {
-    const auto net = chitos::fixtures::load_obj_net(data_path("cube.obj"), 0.5);
-    for (const auto& f : net.faces)
-        for (int k = 0; k < f.corners(); ++k) EXPECT_NEAR(f.side_length(k), 30, 1e-9);
-}
-
-TEST(ObjNet, ClosingFoldIsTheLastFoldBetweenTwoFaces)
-{
-    const auto net = chitos::fixtures::load_obj_net(data_path("cube.obj"));
+    const auto net = chitos::fixtures::cube_net(60);
     for (const auto& s : net.seams) {
         const int c = net.closing_fold(s.face_a, s.face_b);
         EXPECT_NE(c, 0);
@@ -340,15 +331,6 @@ TEST(Net, AHingeThatStaysFlatClosesNothing)
     net.fold_order = {2, 1};
     EXPECT_EQ(net.closing_fold(0, 2), 2);
     EXPECT_EQ(net.closing_fold(0, 1), 1);
-}
-
-// Its breadth-first unfolding overlaps, another tree does not.
-TEST(ObjNet, FindsATreeThatDoesNotOverlap)
-{
-    const auto net = chitos::fixtures::load_obj_net(data_path("overlap.obj"));
-    EXPECT_EQ(net.faces.size(), 8u);
-    for (const auto& f : net.faces) EXPECT_EQ(f.sheet, 0);
-    expect_consistent_net(net);
 }
 
 }  // namespace

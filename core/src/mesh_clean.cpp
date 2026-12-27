@@ -340,6 +340,14 @@ vec3 normal_of(const tri_mesh& m, const std::array<int, 3>& t)
     return (m.points[t[1]] - m.points[t[0]]).cross(m.points[t[2]] - m.points[t[0]]);
 }
 
+vec3 area_normal(const std::vector<vec3>& points, const std::vector<int>& ring)
+{
+    vec3 n = vec3::Zero();
+    const vec3& o = points[ring[0]];
+    for (std::size_t k = 1; k + 1 < ring.size(); ++k) n += (points[ring[k]] - o).cross(points[ring[k + 1]] - o);
+    return n;
+}
+
 double extent_of(const std::vector<vec3>& points)
 {
     vec3 lo = points.front();

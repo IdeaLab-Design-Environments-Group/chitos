@@ -296,9 +296,7 @@ board build_board(const design& d, const footprint_texts& footprints)
 {
     board b;
     b.params = d.params;
-    tile_net tiles = d.pattern.empty() ? make_tiles(d.mesh, d.tiles) : tile_net{net_from_pattern(d.pattern), {}};
-    b.net = std::move(tiles.net);
-    b.notes = std::move(tiles.notes);
+    b.net = net_from_pattern(d.pattern);
 
     std::map<std::string, footprint_info> parsed;
     for (const design_part& in : d.parts) {
@@ -322,7 +320,6 @@ std::optional<board> with_fewer_pins(const board& b)
     board out;
     out.params = b.params;
     out.net = b.net;
-    out.notes = b.notes;
     out.pins_open = b.pins_open;
     out.parts = b.parts;
     for (part& pt : out.parts) pt.pad_nodes.clear();

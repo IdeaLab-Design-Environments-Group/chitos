@@ -235,6 +235,17 @@ TEST(Solve, FullPyramidRoutes)
     EXPECT_TRUE(s.check.ok);
 }
 
+// A socket with 14 pads and five nets for the connectors: far too many cables to choose from in one search.
+TEST(Solve, BoardWithAMicrocontrollerRoutes)
+{
+    json j = design_json("mood_light");
+    j["params"]["searchPatience"] = 0;
+    const auto s = chitos::solve(built(j));
+    EXPECT_EQ(s.check.messages, std::vector<std::string>{});
+    EXPECT_TRUE(s.check.ok);
+    EXPECT_LT(s.stats.seconds, s.b.params.milpTimeLimit);
+}
+
 TEST(Solve, StopsWhenNothingCheaperTurnsUp)
 {
     json j = design_json("cube");

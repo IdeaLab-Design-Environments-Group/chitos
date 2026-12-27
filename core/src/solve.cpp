@@ -25,6 +25,7 @@ namespace {
 
 constexpr double tiles_share = 1.0 / 3;  // of the time left, for the way tile by tile
 constexpr int offer_turns = 4;  // times more cables are offered while pins are left out
+constexpr std::size_t most_clashes = 5'000'000;  // more take minutes and gigabytes to set up as one search
 
 // Adds the cables that are not among those offered. Returns whether there were any.
 bool add_new(std::vector<offered_cable>& offered, std::vector<offered_cable> more)
@@ -102,6 +103,11 @@ struct attempt {
     bool complete() const { return found(sel) && reach.lost.empty() && sel.skipped.empty(); }
     std::pair<std::size_t, double> cost() const { return {reach.lost.size() + sel.skipped.size(), sel.objective}; }
 };
+
+std::size_t clash_count(const clash_table& t)
+{
+    return std::accumulate(t.cables.begin(), t.cables.end(), std::size_t{0}, [](std::size_t n, const std::vector<int>& of) { return n + of.size(); }) / 2;
+}
 
 // The pins on a net's way from its source to one of them, which is left out.
 std::vector<int> between(const attempt& a, const greedy_routing& r, int net, int pin)
@@ -288,9 +294,10 @@ private:
         for (double before = a.sel.objective; a.sel.skipped.empty() && offer_more(a) && a.sel.objective < before;) before = a.sel.objective;
     }
 
-    // Ends after `patience` without a gain, once every pad in reach is wired.
+    // Ends after `patience` without a gain, once every pad in reach is wired. Boards too large for it keep their choice.
     void improve(attempt& a, bool settle, double patience)
     {
+        if (clash_count(a.clashes) > most_clashes) return;
         select_options o;
         o.start = a.sel;
         o.lost = a.reach.lost;

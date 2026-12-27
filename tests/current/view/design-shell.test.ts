@@ -3,6 +3,7 @@ import { type DesignState, sceneOf } from "../../../src/model/design-store.js";
 import { EXAMPLE_MESHES, TRACEFORM_1_MESHES } from "../../../src/model/example-meshes.js";
 import { DesignEditor, type EditorHandlers } from "../../../src/view/design-editor.js";
 import { DesignExamples } from "../../../src/view/design-examples.js";
+import { FoldedPane } from "../../../src/view/design-folded.js";
 import { SimulateDialog, type StageView } from "../../../src/view/design-simulate.js";
 import { splitPanes } from "../../../src/view/design-split.js";
 import { DesignWorkspace, type WorkspaceHandlers } from "../../../src/view/design-workspace.js";
@@ -43,47 +44,32 @@ function stageView(folds = false) {
 }
 
 describe("DesignWorkspace", () => {
-  const setup = (load: () => Promise<any>) => {
+  const setup = () => {
     const on = spies<WorkspaceHandlers>("retry");
-    return { on, workspace: new DesignWorkspace(on, load) };
+    return { on, workspace: new DesignWorkspace(on) };
   };
   const routed = { ...filledDesign, result, stoppedEarly: false };
 
-  it("shows bare tiles, however far the electronics are", async () => {
-    const view = stageView();
-    const { workspace } = setup(async () => view);
+  it("shows only the bare flat tiles, however far the electronics are", () => {
+    const { workspace } = setup();
     workspace.update(stateWith({ routed }));
-    await settled();
-    expect(find(workspace.element, ".folded-pane").children).toEqual([view.element]);
-    expect(view.setScene.mock.calls[0]![0]).toEqual({ faces: tiles.faces, joints: tiles.joints, components: [], result: null, colors: {} });
-    expect(view.setScene.mock.calls[0]![1]).toBe(filledDesign.design.mesh);
     expect(all(workspace.element, "[data-tile]")).toHaveLength(4);
-    expect(all(workspace.element, "[data-part]")).toHaveLength(0);
-    expect(all(workspace.element, "[data-connector]")).toHaveLength(0);
+    for (const other of ["[data-part]", "[data-connector]", ".folded-pane"]) expect(all(workspace.element, other)).toHaveLength(0);
     expect(all(workspace.element, "button").filter((b) => !b.parent!.hidden).map((b) => b.textContent)).toEqual(["Fit"]);
   });
 
-  it("draws again for other tiles only", async () => {
-    const view = stageView();
-    const { workspace } = setup(async () => view);
+  it("draws again for other tiles only", () => {
+    const { workspace } = setup();
     workspace.update(stateWith());
-    await settled();
+    const drawn = all(workspace.element, "[data-tile]")[0];
     workspace.update(stateWith({ current: emptyDesign }));
-    expect(view.setScene).toHaveBeenCalledOnce();
+    expect(all(workspace.element, "[data-tile]")[0] === drawn).toBe(true);
     workspace.update(stateWith({ current: { ...filledDesign, tiles: { ...tiles } } }));
-    expect(view.setScene).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps the flat net when the 3D view cannot be loaded", async () => {
-    const { workspace } = setup(() => Promise.reject(new Error("offline")));
-    workspace.update(stateWith());
-    await settled();
-    expect(textOf(find(workspace.element, ".folded-pane"))).toContain("could not be loaded");
-    expect(all(workspace.element, "[data-tile]")).toHaveLength(4);
+    expect(all(workspace.element, "[data-tile]")[0] === drawn).toBe(false);
   });
 
   it("covers itself with what is going on until there is a model", () => {
-    const { on, workspace } = setup(async () => stageView());
+    const { on, workspace } = setup();
     const cover = find(workspace.element, ".workspace-cover");
     workspace.update(stateWith({ current: null, busy: "Opening the model" }));
     expect(textOf(cover)).toBe("Opening the model…");
@@ -284,6 +270,15 @@ describe("DesignExamples", () => {
       for (const name of [slug, `${slug}-flat`]) expect(existsSync(`public/examples/pictures/${name}.svg`), name).toBe(true);
       expect(existsSync(`public/examples/${file}`), file).toBe(true);
     }
+  });
+});
+
+describe("FoldedPane", () => {
+  it("keeps to a note when the 3D view cannot be loaded", async () => {
+    const pane = new FoldedPane(() => Promise.reject(new Error("offline")));
+    pane.setScene(null, null);
+    await settled();
+    expect(textOf(pane.element as any)).toContain("could not be loaded");
   });
 });
 

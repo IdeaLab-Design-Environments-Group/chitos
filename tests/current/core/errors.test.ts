@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AppError, statusFromError, toAppError } from "../../../src/core/errors.js";
+import { AppError, toAppError } from "../../../src/core/errors.js";
 
 describe("core/errors", () => {
   it("preserves existing AppErrors", () => {
@@ -8,13 +8,9 @@ describe("core/errors", () => {
   });
 
   it("wraps plain errors and prefixes their messages when asked", () => {
-    const err = toAppError(new Error("boom"), "sim", "Failed");
+    const err = toAppError(new Error("boom"), "pipeline", "Failed");
     expect(err).toBeInstanceOf(AppError);
-    expect(err.domain).toBe("sim");
+    expect(err.domain).toBe("pipeline");
     expect(err.message).toBe("Failed: boom");
-  });
-
-  it("bridges thrown values into bad-status payloads", () => {
-    expect(statusFromError("nope", "create")).toEqual({ msg: "nope", kind: "bad" });
   });
 });

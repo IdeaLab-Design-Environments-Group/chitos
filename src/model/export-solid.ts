@@ -3,7 +3,6 @@ import type { Design } from "./design.js";
 import { splitIntoCells, toGrid } from "./export-cells.js";
 import { drillings, type Drilling } from "./export-drill.js";
 import { housingSeats, type Seat } from "./export-seats.js";
-import { insetPolygon, sideGaps } from "./net-outlines.js";
 import type { NetScene } from "./net-scene.js";
 import type { Vec2, Vec3 } from "./route-result.js";
 
@@ -82,7 +81,7 @@ export function tileSolids(scene: NetScene): Triangle[][] {
   const holes = drillings(scene);
   const seats = housingSeats(scene);
   return scene.faces.map((tile) => plateSolid(
-    insetPolygon(tile.flat, sideGaps(tile, scene.joints)),
+    tile.plate,
     holes.filter((h) => h.face === tile.id).map(roundHole),
     seats.filter((s) => s.face === tile.id),
   ));

@@ -172,27 +172,6 @@ TEST(Design, PadOnTwoNetsIsRejected)
     EXPECT_EQ(complaint([](json& j) { j["pads"].push_back(j["pads"][0]); }), "");  // said twice, same net
 }
 
-TEST(Design, PartsMustLieOnTheirTile)
-{
-    const auto corner = chitos::testing::design_board("three_net").net.faces[2].flat[0];
-    expect_complaint([&](json& j) { part(j, "D1")["pos"] = {corner.x(), corner.y()}; }, {"D1", "edge of tile 2"});
-    expect_complaint([&](json& j) { part(j, "D1")["tile"] = 3; }, {"D1", "edge of tile 3"});
-}
-
-TEST(Design, OverlappingPartsAreRejected)
-{
-    expect_complaint([](json& j) { part(j, "D1")["pos"] = part(j, "R1")["pos"]; }, {"R1", "D1", "overlap"});
-    // clear of the holder's courtyard, but under the rim of its cell
-    expect_complaint([](json& j) {
-        const double turn = part(j, "BT1")["rot"].get<double>() * M_PI / 180;
-        json& d = part(j, "D1");
-        d["tile"] = 0;
-        d["rot"] = part(j, "BT1")["rot"];
-        for (int i : {0, 1})
-            d["pos"][i] = part(j, "BT1")["pos"][i].get<double>() + 9.5 * (i == 0 ? -std::sin(turn) : std::cos(turn));
-    }, {"BT1", "D1", "overlap"});
-}
-
 // The leads of a 0.65 mm pitch package leave no room for two hookup wires side by side.
 TEST(Design, PadsTooCloseToSolderAreRejected)
 {

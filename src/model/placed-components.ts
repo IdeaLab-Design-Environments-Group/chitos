@@ -1,6 +1,6 @@
-/** Design parts as placed on the flat net, before the router has run. Mirrors make_part in core/src/board.cpp. */
+/** Design parts as placed on the flat net, before the router has run. */
 import type { Design, DesignPart } from "./design.js";
-import { boxAround, type Check, COURTYARD_EXCESS, type FabFootprint, fabFootprint } from "./fab-library.js";
+import { type Box, type Check, type FabFootprint, fabFootprint } from "./fab-library.js";
 import { convexOverlap, inPolygon, insidePolygon } from "./polygon.js";
 import type { ComponentPad, RoutedComponent, Tile, Vec2 } from "./route-result.js";
 
@@ -61,28 +61,28 @@ export function fitsOnTile(design: Design, faces: readonly Tile[], part: DesignP
   const tile = faces.find((f) => f.id === part.tile);
   if (!tile) return { ok: false, reason: `there is no tile ${part.tile}` };
   // the courtyard's margin may hang over the edge
-  if (!coverOf(part, footprint, -COURTYARD_EXCESS).every((shape) => insidePolygon(tile.flat, shape))) {
+  if (!coverOf(part, footprint, footprint.body).every((shape) => insidePolygon(tile.flat, shape))) {
     return { ok: false, reason: "off the tile" };
   }
-  const ours = coverOf(part, footprint);
+  const ours = coverOf(part, footprint, footprint.courtyard);
   const hit = design.parts.find((other) => {
     const theirs = other.id !== part.id && other.tile === part.tile && fabFootprint(other.footprint);
-    return theirs && coverOf(other, theirs).some((a) => ours.some((b) => convexOverlap(a, b)));
+    return theirs && coverOf(other, theirs, theirs.courtyard).some((a) => ours.some((b) => convexOverlap(a, b)));
   });
   return hit ? { ok: false, reason: `overlaps ${hit.id}` } : { ok: true };
 }
 
-/** Convex shapes a part covers: its courtyard, grown by `grow`, with any pad outside it, and the coin cell */
-function coverOf(part: DesignPart, { courtyard, pads, cell }: FabFootprint, grow = 0): Vec2[][] {
-  const row = boxAround(pads);
-  const [x0, y0] = ([0, 1] as const).map((k) => Math.min(courtyard.min[k] - grow, row.min[k])) as [number, number];
-  const [x1, y1] = ([0, 1] as const).map((k) => Math.max(courtyard.max[k] + grow, row.max[k])) as [number, number];
+/** Convex shapes a part covers: the given box with any pad outside it, and the coin cell */
+function coverOf(part: DesignPart, { pads, cell }: FabFootprint, { min, max }: Box): Vec2[][] {
+  const edge = (axis: 0 | 1, sign: 1 | -1) => pads.map((p) => p.pos[axis] + (sign * p.size[axis]) / 2);
+  const [x0, y0] = [Math.min(min[0], ...edge(0, -1)), Math.min(min[1], ...edge(1, -1))];
+  const [x1, y1] = [Math.max(max[0], ...edge(0, 1)), Math.max(max[1], ...edge(1, 1))];
   const corners: Vec2[] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-  const box = corners.map(placer(part));
-  if (cell === undefined) return [box];
+  const outline = corners.map(placer(part));
+  if (cell === undefined) return [outline];
   const round = Array.from({ length: CELL_SIDES }, (_, i): Vec2 => {
     const angle = (2 * Math.PI * i) / CELL_SIDES;
     return [part.pos[0] + cell * Math.cos(angle), part.pos[1] + cell * Math.sin(angle)];
   });
-  return [box, round];
+  return [outline, round];
 }

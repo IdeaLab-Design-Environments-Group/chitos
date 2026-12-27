@@ -2,14 +2,13 @@ import { describe, expect, it } from "vitest";
 import { cableSizes } from "../../../src/model/cable-geometry.js";
 import { drillings } from "../../../src/model/export-drill.js";
 import { housingFootprints } from "../../../src/model/export-seats.js";
-import { insetPolygon, sideGaps, TILE_GAP } from "../../../src/model/net-outlines.js";
 import type { NetScene } from "../../../src/model/net-scene.js";
 import { inPolygon } from "../../../src/model/polygon.js";
 import { hingeGapDepth, printedTiles } from "../../../src/model/printed-tile.js";
 import type { Vec2 } from "../../../src/model/route-result.js";
 import { routedScene, tilesScene } from "../view/net-dom.js";
 
-const plates = ({ faces, joints }: NetScene): Vec2[][] => faces.map((f) => insetPolygon(f.flat, sideGaps(f, joints)));
+const plates = ({ faces }: NetScene): (readonly Vec2[])[] => faces.map((f) => f.plate);
 const hinges = ({ faces }: NetScene): number => faces.reduce((sum, f) => sum + f.sides.filter((s) => s.kind === "hinge").length, 0);
 const extra = (scene: NetScene): number => printedTiles(scene).flat().length - plates(scene).flat().length;
 const onlyTiles = (scene: NetScene): NetScene => ({ ...scene, components: [], result: null });
@@ -32,7 +31,7 @@ describe("printedTiles", () => {
         expect(inPolygon(flat, p)).toBe(true);
       });
     });
-    expect(depth).toBeGreaterThan(TILE_GAP);
+    expect(depth).toBeGreaterThan(scene.faces[0]!.sides[0]!.gap);
   });
 
   it.each(["tetra", "cube"] as const)("leaves tile under everything on the routed %s", (name) => {

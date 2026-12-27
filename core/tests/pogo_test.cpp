@@ -492,7 +492,7 @@ TEST(PogoGeometry, DihedralOfEveryTetrahedronJoint)
         EXPECT_NEAR(chitos::dihedral_angle(net, j), std::acos(1.0 / 3.0), 1e-9);
 }
 
-chitos::net cube() { return chitos::load_obj_net(std::string{CHITOS_TEST_DATA_DIR} + "/cube.obj"); }
+chitos::net cube() { return chitos::fixtures::load_obj_net(std::string{CHITOS_TEST_DATA_DIR} + "/cube.obj"); }
 
 TEST(PogoCube, EveryJointClosesHeadOn)
 {

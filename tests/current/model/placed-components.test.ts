@@ -21,8 +21,8 @@ function designOf(parts: DesignPart[], pads: Design["pads"] = []): Design {
 const led = (id: string, pos: Vec2, rot = 0, tile = 0): DesignPart => ({ id, footprint: "LED_1206", tile, pos, rot });
 
 const tile = (id: number, flat: Vec2[]): Tile => ({
-  id, sheet: 0, parent: -1, flat, folded: [], rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], offset: [0, 0, 0],
-  sides: flat.map(() => ({ kind: "boundary", partnerFace: -1, partnerSide: -1 })), hinge: null,
+  id, sheet: 0, parent: -1, flat, plate: flat, folded: [], rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], offset: [0, 0, 0],
+  sides: flat.map(() => ({ kind: "boundary", partnerFace: -1, partnerSide: -1, gap: 0.8 })), hinge: null,
 });
 
 const SQUARE = tile(0, [[0, 0], [40, 0], [40, 40], [0, 40]]);

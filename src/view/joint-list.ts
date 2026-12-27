@@ -1,6 +1,5 @@
 import { pinChoices, pinsOf } from "../model/design-checks.js";
 import type { TiledDesign } from "../model/design-store.js";
-import { jointName } from "../model/net-outlines.js";
 import type { Joint } from "../model/route-result.js";
 import { button, capitalised, keepFocus, lengthText, text } from "./design-dom.js";
 import { el } from "./dom.js";
@@ -38,7 +37,7 @@ export class JointList {
 
   update({ design, tiles: { joints } }: TiledDesign, selected: number | null): void {
     keepFocus(this.element, () => {
-      this.rows.replaceChildren(...joints.map((joint, i) => this.row(joint, i, jointName(joints, i), pinsOf(design, i), i === selected)));
+      this.rows.replaceChildren(...joints.map((joint, i) => this.row(joint, i, joint.name, pinsOf(design, i), i === selected)));
     });
   }
 

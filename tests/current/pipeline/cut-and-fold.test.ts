@@ -3,10 +3,10 @@ import type { PatternTile, PolyMesh } from "../../../src/model/design.js";
 import { area, convexOverlap } from "../../../src/model/polygon.js";
 import type { Vec2, Vec3 } from "../../../src/model/route-result.js";
 import { cutAndFold, CutAndFoldError } from "../../../src/pipeline/cut-and-fold.js";
-import { kirigamize } from "../../../src/pipeline/kirigamize.js";
 import { triangulate } from "../../../src/pipeline/triangulate.js";
 import type { TriMesh } from "../../../src/pipeline/types.js";
 import { SURFACES } from "../fixtures/folded-tiles.js";
+import { kiriStages } from "../fixtures/kiri-stages.js";
 
 const apart = (p: readonly number[], q: readonly number[]): number => Math.hypot(...p.map((v, k) => v - q[k]!));
 const sidesOf = <T,>(ring: readonly T[]): [T, T][] => ring.map((p, i) => [p, ring[(i + 1) % ring.length]!]);
@@ -86,9 +86,9 @@ function expectSound(tiles: readonly PatternTile[]): void {
 
 const CONVEX = ["cube", "pyramid", "hex-pyramid", "house", "church"];
 
-/** Whether the pattern is cut along the outline kirigamize gives the mesh, at so many mm per unit of it */
+/** Whether the pattern is cut along the outline kiri's stages give the mesh, at so many mm per unit of it */
 function expectKirisSheet(pattern: readonly PatternTile[], mesh: TriMesh, scale = 1): void {
-  const { sheet } = kirigamize(mesh, { verify: false });
+  const { sheet } = kiriStages(mesh);
   const at = (v: number): Vec2 => [5 + (sheet.vertices[v]!.x - 5) * scale, 5 + (sheet.vertices[v]!.y - 5) * scale];
   const want = sheet.edges.filter((e) => e.faces.length === 1).map((e): [Vec2, Vec2] => [at(e.a), at(e.b)]);
   const sides = pattern.flatMap((t) => sidesOf<Vec2>(t.flat));
@@ -107,11 +107,11 @@ function fileOf(name: string): { mesh: TriMesh; file: PolyMesh } {
 }
 
 describe("cutAndFold", () => {
-  it.each(CONVEX)("cuts and lays out the %s as kirigamize does", (name) => {
+  it.each(CONVEX)("cuts and lays out the %s as kiri does", (name) => {
     expectKirisSheet(cutAndFold(SURFACES[name]!).pattern, trianglesOf(SURFACES[name]!));
   });
 
-  it.each(CONVEX)("gives the file of the %s the sheet of kirigamize, in mm", (name) => {
+  it.each(CONVEX)("gives the file of the %s the sheet of kiri, in mm", (name) => {
     const surface = SURFACES[name]!;
     const { mesh, file } = fileOf(name);
     const { pattern } = cutAndFold(surface, file);
@@ -238,11 +238,11 @@ describe("cutAndFold", () => {
     expect(notes).toEqual(["vents removed 11% of the surface, 2 of 10 tiles"]);
   });
 
-  it.each(["l-prism", "box-on-box", "saddle-roof"])("loses no more of the %s than kirigamize", (name) => {
+  it.each(["l-prism", "box-on-box", "saddle-roof"])("loses no more of the %s than kiri", (name) => {
     const { pattern } = cutAndFold(SURFACES[name]!);
     expectSound(pattern);
     const mesh = trianglesOf(SURFACES[name]!);
-    const { sheet } = kirigamize(mesh, { verify: false });
+    const { sheet } = kiriStages(mesh);
     const kiri = sheet.faces.reduce((sum, face) => sum + area(face.map((v): Vec2 => [sheet.vertices[v]!.x, sheet.vertices[v]!.y])), 0);
     expect(totalArea(pattern)).toBeGreaterThan(kiri - 1e-3);
   });

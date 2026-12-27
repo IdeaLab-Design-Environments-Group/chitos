@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "chitos/net.hpp"
+#include "chitos/plane.hpp"
 
 // Where a cable's centre line may lie on one side of a tile, and its triangulation.
 namespace chitos {
@@ -40,16 +41,11 @@ polygon inset(const polygon& ring, const std::vector<double>& gaps);
 // Regular polygon around a circle, so that it covers it.
 polygon circle_polygon(const vec2& centre, double radius);
 
-// Area two rings share.
-double shared_area(const polygon& a, const polygon& b);
-
 // Inside an outer ring and outside every hole; the boundary counts as inside.
 bool contains(const region& r, const vec2& p);
 
 // Inside a counter-clockwise ring or on it.
 bool contains(const polygon& ring, const vec2& p);
-
-double segment_distance(const vec2& q, const vec2& a, const vec2& b);
 
 // Inside a counter-clockwise ring, at least clearance from its sides.
 bool well_inside(const polygon& ring, const vec2& p, double clearance);

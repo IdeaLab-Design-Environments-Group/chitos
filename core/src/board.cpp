@@ -13,8 +13,6 @@ namespace chitos {
 
 namespace {
 
-constexpr double area_tol = 1e-4;  // mm2, below clipping noise
-
 std::string millimetres(double v)
 {
     std::ostringstream out;
@@ -69,34 +67,11 @@ part place_part(const design_part& in, const footprint_info& fp)
     return pt;
 }
 
-void check_on_tile(const part& pt, const net& net)
+void check_tile(const part& pt, const net& net)
 {
     if (pt.face < 0 || pt.face >= static_cast<int>(net.faces.size()))
         throw design_error{pt.id + " is on tile " + std::to_string(pt.face) + ", but there are only " +
                            std::to_string(net.faces.size()) + " tiles"};
-    const polygon& tile = net.faces[pt.face].flat;
-    const auto off = [&](const polygon& ring) { return area({{ring}, {}}) - shared_area(ring, tile) > area_tol; };
-    const std::string over = " reaches over the edge of tile " + std::to_string(pt.face);
-    for (const part_pad& pad : pt.pads)
-        if (off(pad_outline(pt, pad))) throw design_error{pad_label(pt, pad) + over};
-    if (off(pt.body)) throw design_error{pt.id + over};
-    if (pt.cell && off(circle_polygon(pt.pos, *pt.cell))) throw design_error{pt.id + "'s cell" + over};
-}
-
-void check_overlaps(const std::vector<part>& parts)
-{
-    const auto rings = [](const part& pt) {
-        std::vector<polygon> out{pt.courtyard};
-        if (pt.cell) out.push_back(circle_polygon(pt.pos, *pt.cell));
-        return out;
-    };
-    for (std::size_t i = 0; i < parts.size(); ++i)
-        for (std::size_t j = i + 1; j < parts.size(); ++j) {
-            if (parts[i].face != parts[j].face) continue;
-            for (const polygon& a : rings(parts[i]))
-                for (const polygon& b : rings(parts[j]))
-                    if (shared_area(a, b) > area_tol) throw design_error{parts[i].id + " and " + parts[j].id + " overlap"};
-        }
 }
 
 // Two nets' cables end side by side on neighbouring pads, so the pads stand at least that far apart.
@@ -331,9 +306,8 @@ board build_board(const design& d, const footprint_texts& footprints)
         if (text == footprints.end()) throw design_error{in.id + " uses footprint " + in.footprint + ", which is not in the library"};
         if (!parsed.count(in.footprint)) parsed.emplace(in.footprint, parse_footprint(text->first, text->second));
         b.parts.push_back(place_part(in, parsed.at(in.footprint)));
-        check_on_tile(b.parts.back(), b.net);
+        check_tile(b.parts.back(), b.net);
     }
-    check_overlaps(b.parts);
     assign_nets(b.parts, d);
     check_solder_room(b.parts, b.params);
     for (const std::string& name : d.nets) b.terminals.push_back({name, {}});

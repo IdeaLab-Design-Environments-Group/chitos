@@ -252,13 +252,11 @@ TEST(Rings, WellInsideKeepsOffTheSides)
     EXPECT_FALSE(chitos::well_inside(ring, {-2, 2}, 1));
 }
 
-TEST(Rings, GrowShrinkAndOverlap)
+TEST(Rings, GrowAndShrink)
 {
     EXPECT_NEAR(chitos::area({{chitos::grown(square(0, 0, 4, 4), 1)}, {}}), 36, 1e-6);
     EXPECT_NEAR(chitos::area({{chitos::grown(square(0, 0, 4, 4), -1)}, {}}), 4, 1e-6);
     EXPECT_TRUE(chitos::grown(square(0, 0, 4, 4), -3).empty());
-    EXPECT_NEAR(chitos::shared_area(square(0, 0, 4, 4), square(3, 3, 8, 8)), 1, 1e-6);
-    EXPECT_NEAR(chitos::shared_area(square(0, 0, 4, 4), square(4, 0, 8, 8)), 0, 1e-6);
 }
 
 }  // namespace

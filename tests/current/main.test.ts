@@ -28,7 +28,7 @@ describe("main.ts", () => {
     doc.getElementById = (id: string) => (id === "app" ? page.app : null);
     doc.querySelector = (selector: string) => (selector === ".app-header" ? page.header : null);
     const items = new Map<string, string>();
-    (window as any).localStorage = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => items.set(k, v), removeItem: (k: string) => items.delete(k) };
+    (window as any).localStorage = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => items.set(k, v) };
     vi.stubGlobal("location", { hash: "#/" });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(TETRA)));
   });

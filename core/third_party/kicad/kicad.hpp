@@ -9,8 +9,7 @@
 #include <variant>
 #include <vector>
 
-// Reads KiCad footprint pads (only pads) into inches with y up, outlines as SVG paths.
-// np_thru_hole pads are kept as mechanical holes with no copper layer.
+// Reads the s-expressions of a KiCad footprint file.
 namespace kicad {
 
 struct sexp;
@@ -51,49 +50,6 @@ std::optional<sexp_list> child(const sexp_list& items, std::string_view name);
 
 // The top-level list's items, empty if the document is not a list.
 sexp_list top_items(const sexp& doc);
-
-using point = std::pair<double, double>;
-using poly = std::vector<point>;
-using shape = std::vector<poly>;
-
-shape rectangle(double w, double h);
-shape circle(double r);
-shape trapezoid(double w, double h, double dx, double dy);
-shape round_rect(double w, double h, double rratio);
-shape rotate_shape(shape s, double deg);
-
-// Chords to sweep `sweep` rad at radius r within the chord tolerance, at least min_steps.
-int arc_steps(int min_steps, double r, double sweep);
-
-// Shortest text that round-trips the value snapped to a 1e-6 inch grid.
-std::string fmt(double v);
-
-std::string path_d(const shape& s);
-
-struct drill {
-    double diameter{};
-    std::string start_layer;
-    std::string end_layer;
-    bool plated{};
-};
-
-struct pad {
-    std::string shape;  // SVG path, inches, about the pad's own origin
-    point pos;          // where that origin sits in the footprint, inches, y up
-    std::vector<std::string> layers;
-    int index{};  // order of first appearance, 1-based
-    std::optional<drill> hole;
-};
-
-using named_pad = std::pair<std::string, pad>;
-using footprint = std::vector<named_pad>;
-
-std::vector<std::string> convert_layers(const std::vector<std::string>& layers);
-
-footprint of_string(std::string_view src);
-footprint of_file(const std::string& path);
-
-std::string read_file(const std::string& path);
 
 }  // namespace kicad
 

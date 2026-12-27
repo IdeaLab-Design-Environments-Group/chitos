@@ -2,7 +2,6 @@
 #define CHITOS_NET_HPP
 
 #include <optional>
-#include <string>
 #include <vector>
 
 #include <Eigen/Core>
@@ -76,10 +75,6 @@ struct net {
 // Regular tetrahedron cut along three edges into one large triangle: a centre face and three flaps that
 // fold down, so the top side of every tile ends up outside.
 net make_tet_net(double edge_length);
-
-// OBJ mesh (v and f lines, faces CCW seen from outside) unfolded with unfold(). Throws std::runtime_error on
-// a malformed mesh.
-net load_obj_net(const std::string& path, double scale = 1.0);
 
 }  // namespace chitos
 

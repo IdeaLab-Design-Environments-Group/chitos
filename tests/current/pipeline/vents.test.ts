@@ -6,17 +6,60 @@
 import { describe, expect, it } from "vitest";
 import { condition } from "../../../src/pipeline/conditioning.js";
 import { angleDefects } from "../../../src/pipeline/curvature.js";
-import { kirigamize } from "../../../src/pipeline/kirigamize.js";
 import { buildTopology, edgeKey } from "../../../src/pipeline/mesh.js";
 import { planCuts } from "../../../src/pipeline/plan-cuts.js";
 import { cutAlongEdges, findSelfOverlap, ReliefBudgetError, unfoldPatch } from "../../../src/pipeline/unfold.js";
-import { pointTriangleDistance } from "../../../src/pipeline/verify.js";
-import { PipelineError, type TriMesh, type UnfoldResult, type Vec2 } from "../../../src/pipeline/types.js";
+import { PipelineError, type TriMesh, type UnfoldResult, type Vec2, type Vec3 } from "../../../src/pipeline/types.js";
+import { kiriStages } from "../fixtures/kiri-stages.js";
 import { makeDoubleSaddleFan, makeEnneper, makeSaddleFan, makeSaddleRoof, makeTorus } from "./fixtures/targets.js";
 
 const TAU = 2 * Math.PI;
 
-/** Condition a fixture like kirigamize does and get its defects */
+function pointTriangleDistance(p: Vec3, a: Vec3, b: Vec3, c: Vec3): number {
+  // Ericson, Real-Time Collision Detection §5.1.5 (closest point on triangle).
+  const sub = (u: Vec3, v: Vec3): Vec3 => ({ x: u.x - v.x, y: u.y - v.y, z: u.z - v.z });
+  const dot = (u: Vec3, v: Vec3): number => u.x * v.x + u.y * v.y + u.z * v.z;
+  const ab = sub(b, a);
+  const ac = sub(c, a);
+  const ap = sub(p, a);
+  const d1 = dot(ab, ap);
+  const d2 = dot(ac, ap);
+  const dist = (q: Vec3): number => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+  if (d1 <= 0 && d2 <= 0) return dist(a);
+  const bp = sub(p, b);
+  const d3 = dot(ab, bp);
+  const d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return dist(b);
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    return dist({ x: a.x + v * ab.x, y: a.y + v * ab.y, z: a.z + v * ab.z });
+  }
+  const cp = sub(p, c);
+  const d5 = dot(ab, cp);
+  const d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return dist(c);
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    return dist({ x: a.x + w * ac.x, y: a.y + w * ac.y, z: a.z + w * ac.z });
+  }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+    return dist({ x: b.x + w * (c.x - b.x), y: b.y + w * (c.y - b.y), z: b.z + w * (c.z - b.z) });
+  }
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom;
+  const w = vc * denom;
+  return dist({
+    x: a.x + ab.x * v + ac.x * w,
+    y: a.y + ab.y * v + ac.y * w,
+    z: a.z + ab.z * v + ac.z * w,
+  });
+}
+
+/** Condition a fixture like kiri does and get its defects */
 function conditioned(fixture: TriMesh) {
   const { mesh } = condition(fixture);
   const topo = buildTopology(mesh);
@@ -105,7 +148,7 @@ describe("saddle fan — single-vent invariants", () => {
   const fixture = makeSaddleFan();
   const { defects } = conditioned(fixture);
   const center = defects.classes.indexOf("negative");
-  const result = kirigamize(makeSaddleFan(), { verify: false });
+  const result = kiriStages(makeSaddleFan());
 
   it("one connected sheet with exactly one vent of angle |δ(center)|", () => {
     expect(center).toBeGreaterThanOrEqual(0);
@@ -154,7 +197,7 @@ describe("saddle fan — single-vent invariants", () => {
 describe("goalPos provenance — synthesized vertices land ON Q", () => {
   it("every origVertex === −1 vertex has goalPos within 1e-6 of a conditioned-mesh face", () => {
     const { mesh } = conditioned(makeSaddleFan());
-    const result = kirigamize(makeSaddleFan(), { verify: false });
+    const result = kiriStages(makeSaddleFan());
     const synthesized = result.unfold.origVertex
       .map((src, v) => ({ src, v }))
       .filter((x) => x.src === -1)
@@ -175,7 +218,7 @@ describe("goalPos provenance — synthesized vertices land ON Q", () => {
 
 describe("vent subtype flows to the placed sheet", () => {
   it('sheet has ≥1 cutType "vent" edge, exactly matching the unfold ventEdges; sheetRect = bbox + 2×margin', () => {
-    const { unfold, sheet } = kirigamize(makeSaddleFan(), { verify: false });
+    const { unfold, sheet } = kiriStages(makeSaddleFan());
 
     const sheetVentKeys = sheet.edges
       .map((edge, e) => ({ edge, e }))
@@ -216,8 +259,8 @@ describe("double saddle fan — multi-vent dynamic excess", () => {
     expect(shared.length).toBe(2);
   });
 
-  it("kirigamize: one sheet, TWO vents, 2π invariant everywhere, no self-overlap", () => {
-    const result = kirigamize(makeDoubleSaddleFan(), { verify: false });
+  it("one sheet, TWO vents, 2π invariant everywhere, no self-overlap", () => {
+    const result = kiriStages(makeDoubleSaddleFan());
     expect(result.unfold.patchCount).toBe(1);
     expect(result.unfold.vents.length).toBe(2);
     expect(new Set(result.unfold.vents.map((vt) => vt.sourceVertex))).toEqual(new Set([0, 1]));
@@ -229,7 +272,7 @@ describe("double saddle fan — multi-vent dynamic excess", () => {
 
 describe("saddle roof + Enneper — many-vent invariants", () => {
   it("saddle roof: one sheet, ≥7 vents, 2π everywhere, no overlap, ventEdges on sheet", () => {
-    const result = kirigamize(makeSaddleRoof(), { verify: false });
+    const result = kiriStages(makeSaddleRoof());
     expect(result.unfold.patchCount).toBe(1);
     expect(result.unfold.vents.length).toBeGreaterThanOrEqual(7);
     expectTwoPiInvariant(result.unfold);
@@ -238,7 +281,7 @@ describe("saddle roof + Enneper — many-vent invariants", () => {
   }, 30_000);
 
   it("Enneper patch: one sheet, ≥7 vents, 2π everywhere, no overlap, ventEdges on sheet", () => {
-    const result = kirigamize(makeEnneper(), { verify: false });
+    const result = kiriStages(makeEnneper());
     expect(result.unfold.patchCount).toBe(1);
     expect(result.unfold.vents.length).toBeGreaterThanOrEqual(7);
     expectTwoPiInvariant(result.unfold);
@@ -268,9 +311,9 @@ describe("carveCone termination — saddle roof + Enneper", () => {
     expect(cut.mesh.faces.length).toBeLessThan(1_000);
   }, 15_000);
 
-  it("saddle roof: kirigamize unfolds inside the relief budget", () => {
+  it("saddle roof: unfolds inside the relief budget", () => {
     const t0 = Date.now();
-    const result = kirigamize(makeSaddleRoof(), { verify: false });
+    const result = kiriStages(makeSaddleRoof());
     expect(Date.now() - t0).toBeLessThan(15_000);
     expect(result.unfold.vents.length).toBeGreaterThanOrEqual(7);
   }, 30_000);
@@ -296,9 +339,9 @@ describe("relief SWAP descent — enneper8 + torus finish well inside the budget
   for (const [name, fixture] of cases) {
     it(`${name}: a valid vented sheet or a fast PipelineError, never the budget error`, () => {
       const t0 = Date.now();
-      let result: ReturnType<typeof kirigamize> | null = null;
+      let result: ReturnType<typeof kiriStages> | null = null;
       try {
-        result = kirigamize(fixture(), { verify: false });
+        result = kiriStages(fixture());
       } catch (err) {
         expect(err).toBeInstanceOf(PipelineError);
         expect(err).not.toBeInstanceOf(ReliefBudgetError);

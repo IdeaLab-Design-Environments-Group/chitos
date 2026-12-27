@@ -7,6 +7,7 @@
 
 #include "chitos/mesh.hpp"
 #include "chitos/net.hpp"
+#include "chitos/plane.hpp"
 
 // The steps behind make_tiles, each from one mesh form to the next.
 namespace chitos {
@@ -45,6 +46,9 @@ tri_neighbours neighbours_of(const tri_mesh& m);
 std::vector<std::vector<int>> pieces_of(const tri_mesh& m);
 
 double area_of(const tri_mesh& m, const std::vector<int>& tris);
+
+// Length is twice the triangle's area.
+vec3 normal_of(const tri_mesh& m, const std::array<int, 3>& t);
 
 // Only the given triangles, unused points dropped.
 tri_mesh subset(const tri_mesh& m, const std::vector<int>& tris);

@@ -1,7 +1,6 @@
 import { cableLevels, cablePath, cableSizes, pathLength } from "./cable-geometry.js";
 import { usedConnectors } from "./export-drill.js";
 import { COIN_CELL_HOLDER } from "./fab-library.js";
-import { jointName } from "./net-outlines.js";
 import type { NetScene } from "./net-scene.js";
 import type { RouteResult, ThreadCable } from "./route-result.js";
 import { cableEnds, stepText } from "./threading-steps.js";
@@ -46,7 +45,7 @@ export function partsListCsv({ scene }: { scene: NetScene }): string {
   const cells = holders.length > 0 ? [["part", "CR2032 coin cell", holders.length, "pcs", holders.map((c) => c.id).join(PLACES), "goes in the holder"]] : [];
   const connectors = groupBy(usedConnectors(scene), (c) => String(c.pins)).flatMap(([pins, group]) => {
     const { male, female } = edacNumbers(Number(pins));
-    const places = group.map((c) => jointName(joints, c.joint)).join(PLACES);
+    const places = group.map((c) => joints[c.joint]!.name).join(PLACES);
     return [[male, "male"], [female, "female"]].map(([number, half]) =>
       ["connector", number!, group.length, "pcs", places, `EDAC magnetic pogo, ${half}, ${pins} pins`]);
   });

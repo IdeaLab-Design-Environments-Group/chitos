@@ -4,7 +4,7 @@ import { drillings } from "./export-drill.js";
 import { LabelRoom } from "./export-labels.js";
 import { cutLength, END_ALLOWANCE } from "./export-lists.js";
 import { circle, escapeMarkup, label, line, type Page, pageAround, polygon, tag } from "./export-markup.js";
-import { bodyOutline, courtyard, insetPolygon, padOutline, sideGaps } from "./net-outlines.js";
+import { bodyOutline, courtyard, padOutline } from "./net-outlines.js";
 import type { NetScene } from "./net-scene.js";
 import type { NetThreading, RoutedComponent, ThreadCable, Vec2 } from "./route-result.js";
 import { cableTitle, stepText } from "./threading-steps.js";
@@ -60,11 +60,10 @@ function drawPart(page: Page, part: RoutedComponent): string[] {
   return [...pads, polygon(page, bodyOutline(part), { fill: "#e2e5ea", "fill-opacity": 0.7, stroke: "#8b93a1", "stroke-width": 0.2 })];
 }
 
-const plateOf = ({ faces, joints }: NetScene, i: number): Vec2[] => insetPolygon(faces[i]!.flat, sideGaps(faces[i]!, joints));
 
 function drawTile(page: Page, scene: NetScene, i: number): string[] {
   return [
-    polygon(page, plateOf(scene, i), { class: "tile", fill: "#f6f7f9", stroke: "#8b93a1", "stroke-width": 0.3 }),
+    polygon(page, scene.faces[i]!.plate, { class: "tile", fill: "#f6f7f9", stroke: "#8b93a1", "stroke-width": 0.3 }),
     ...scene.components.filter((c) => c.face === i).flatMap((c) => drawPart(page, c)),
   ];
 }
@@ -78,7 +77,7 @@ function cableDrawing(scene: NetScene, cable: ThreadCable, color: string): strin
   const face = cable.steps[0]!.at.face;
   const { wireRadius } = cableSizes(scene.result!.params);
   const page = pageAround(scene.faces[face]!.flat, 1);
-  const room = new LabelRoom(plateOf(scene, face));
+  const room = new LabelRoom(scene.faces[face]!.plate);
   const parts = scene.components.filter((c) => c.face === face);
   const holes = drillings(scene).filter((h) => h.face === face);
   const used = holes.filter((h) => cable.steps.some(({ at }) => Math.hypot(h.pos[0] - at.pos[0], h.pos[1] - at.pos[1]) < 1e-3));
@@ -118,7 +117,7 @@ function cableDrawing(scene: NetScene, cable: ThreadCable, color: string): strin
 function overviewDrawing(scene: NetScene, cables: readonly ThreadCable[], color: string): string {
   const page = pageAround(scene.faces.flatMap((f) => f.flat), 2);
   const size = Math.max(NAME_SIZE, Math.max(page.width, page.height) / 45);
-  const rooms = scene.faces.map((_, i) => new LabelRoom(plateOf(scene, i)));
+  const rooms = scene.faces.map((_, i) => new LabelRoom(scene.faces[i]!.plate));
   for (const cable of cables) for (const { a, b } of runsOf(cable)) rooms[cable.steps[0]!.at.face]!.block([a, b], 0.8);
   const numbers = cables.flatMap((cable, i) => {
     const [longest] = runsOf(cable).map(({ a, b }) => ({ a, b, length: Math.hypot(b[0] - a[0], b[1] - a[1]) })).sort((p, q) => q.length - p.length);

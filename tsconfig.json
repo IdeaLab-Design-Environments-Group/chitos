@@ -9,15 +9,10 @@
     "esModuleInterop": true,
     "isolatedModules": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["node"],
-    "baseUrl": ".",
-    "paths": {
-      "@kirigami/*": ["kirigami/*"]
-    }
+    "types": ["node"]
   },
   "include": [
     "src/**/*",
-    "kirigami/**/*",
     "scripts/**/*",
     "tests/**/*",
     "vite.config.ts",

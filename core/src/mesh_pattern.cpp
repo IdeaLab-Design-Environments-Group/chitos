@@ -18,8 +18,6 @@ constexpr double same_place = 1e-3;  // mm, well above the rounding of corners o
 constexpr double thinnest = 1e-6;    // mm, a tile narrower than this somewhere touches itself
 constexpr double at_rest = 1e-9;     // mm
 
-vec3 lift(const vec2& p) { return {p.x(), p.y(), 0}; }
-
 [[noreturn]] void reject(std::size_t tile, const std::string& why)
 {
     throw std::runtime_error{"pattern: tile " + std::to_string(tile) + " " + why};

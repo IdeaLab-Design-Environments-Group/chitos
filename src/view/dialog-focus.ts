@@ -8,13 +8,13 @@
  *
  * Two shapes, after the WAI-ARIA Authoring Practices:
  *
- *  - a **dialog** (Simulate, Export, the pattern editor) is modal: focus moves in, Tab and Shift+Tab stay inside
+ *  - a **dialog** (Simulate, Export) is modal: focus moves in, Tab and Shift+Tab stay inside
  *    it, and closing returns focus to whatever opened it;
- *  - a **page** (Electronics, Examples, Tutorials) is not modal, as the header stays usable beside it: focus
+ *  - a **page** (Electronics, Examples) is not modal, as the header stays usable beside it: focus
  *    moves in when it opens and back to its header button when it closes, with no trap.
  *
- * Escape is the dialogs' own business and is left alone. The pages deliberately do not leave on Escape (see
- * the note in `electronics-modal.ts`: a stray Escape must not drop a half-made circuit).
+ * Escape is the dialogs' own business and is left alone. The pages deliberately do not leave on Escape,
+ * as a stray Escape must not drop a half-made circuit.
  *
  * The test DOM has no `activeElement` and no `focus()`, so every step quietly does nothing there.
  */

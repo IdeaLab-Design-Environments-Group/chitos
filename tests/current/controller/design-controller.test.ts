@@ -64,7 +64,6 @@ class FakeStorage {
     if (this.full) throw new Error("quota");
     this.items.set(key, value);
   };
-  removeItem = (key: string): void => void this.items.delete(key);
 }
 
 function harness() {

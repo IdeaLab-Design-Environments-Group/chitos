@@ -3,7 +3,7 @@ import { drillings, type Drilling } from "./export-drill.js";
 import { LabelRoom, type LabelText } from "./export-labels.js";
 import { type Attributes, circle, escapeMarkup, label, line, type Page, pageAround, polygon, round, tag } from "./export-markup.js";
 import { type HousingFootprint, housingFootprints } from "./export-seats.js";
-import { bodyOutline, courtyard, insetPolygon, jointName, padOutline, sideGaps } from "./net-outlines.js";
+import { bodyOutline, courtyard, padOutline } from "./net-outlines.js";
 import type { NetScene } from "./net-scene.js";
 import type { Tile, Vec2 } from "./route-result.js";
 
@@ -46,7 +46,7 @@ export function drillSvg({ design, scene }: { design: Pick<Design, "name">; scen
   const page = pageAround(faces.flatMap((f) => f.flat), MARGIN, (keys.length + 2.5) * NOTE_STEP, NOTE_WIDTH);
   const holes = drillings(scene);
   const housings = housingFootprints(scene);
-  const plates = faces.map((tile) => insetPolygon(tile.flat, sideGaps(tile, joints)));
+  const plates = faces.map((tile) => [...tile.plate]);
   const holesOf = (kind: "cable" | "tail"): string[] =>
     holes.filter((h) => h.kind === kind).map((h) => circle(page, h.pos, h.diameter / 2, { id: slug(h.name) }));
 
@@ -65,7 +65,7 @@ export function drillSvg({ design, scene }: { design: Pick<Design, "name">; scen
       return pad.round ? circle(page, pad.pos, pad.size[0] / 2, id) : polygon(page, padOutline(c, pad), id);
     })),
     housings: housings.map(({ connector, half, outline }) =>
-      polygon(page, outline, { id: slug(`${jointName(joints, connector.joint)}-${half}`) })),
+      polygon(page, outline, { id: slug(`${joints[connector.joint]!.name}-${half}`) })),
   };
 
   const names = nameEverything(scene, plates, holes, housings);
@@ -123,15 +123,15 @@ function nameEverything({ faces, joints, components }: NetScene, plates: readonl
       const [x, y] = middle(outline);
       return [x - dir[1] * v * connector.width, y + dir[0] * v * connector.width];
     });
-    return near(face, { text: `${jointName(joints, connector.joint)} ${half}`, size: HOUSING_TEXT, dir }, spots);
+    return near(face, { text: `${joints[connector.joint]!.name} ${half}`, size: HOUSING_TEXT, dir }, spots);
   });
-  const jointNames = joints.flatMap((joint, i) => [[joint.faceA, joint.sideA], [joint.faceB, joint.sideB]].map(([face, side]): Name => {
+  const jointNames = joints.flatMap((joint) => [[joint.faceA, joint.sideA], [joint.faceB, joint.sideB]].map(([face, side]): Name => {
     const [a, b] = sideOf(faces[face!]!, side!);
     const dir: Vec2 = [(b[0] - a[0]) / joint.length, (b[1] - a[1]) / joint.length];
-    const inward = sideGaps(faces[face!]!, joints)[side!]! + JOINT_TEXT * 0.8;
+    const inward = faces[face!]!.sides[side!]!.gap + JOINT_TEXT * 0.8;
     const spots = [0.5, 0.35, 0.65, 0.25, 0.75].map((t): Vec2 =>
       [a[0] + t * (b[0] - a[0]) - dir[1] * inward, a[1] + t * (b[1] - a[1]) + dir[0] * inward]);
-    return near(face!, { text: jointName(joints, i), size: JOINT_TEXT, dir }, spots);
+    return near(face!, { text: joint.name, size: JOINT_TEXT, dir }, spots);
   }));
   for (const { face, outline } of housings) rooms[face]!.block(outline);
   const tileNames = rooms.map((room, i): Name => {

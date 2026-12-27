@@ -1,6 +1,6 @@
 import { cableSizes } from "../model/cable-geometry.js";
 import { connectorFootprints } from "../model/export-seats.js";
-import { bodyOutline, courtyard, jointName, padOutline } from "../model/net-outlines.js";
+import { bodyOutline, courtyard, padOutline } from "../model/net-outlines.js";
 import type { NetScene } from "../model/net-scene.js";
 import { printedTiles } from "../model/printed-tile.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2 } from "../model/route-result.js";
@@ -297,7 +297,7 @@ export class NetFlatView {
     const across: Vec2 = [-dir[1], dir[0]];
     const outward = Math.sign((corner[0] - pos[0]) * across[0] + (corner[1] - pos[1]) * across[1]);
     const off = outward * c.femaleWidth * 0.32;
-    label(jointName(joints, c.joint), [pos[0] + across[0] * off, pos[1] + across[1] * off], HOUSING_NAME_SIZE, layer, dir);
+    label(joints[c.joint]!.name, [pos[0] + across[0] * off, pos[1] + across[1] * off], HOUSING_NAME_SIZE, layer, dir);
   }
 
   private drawPart(g: Element, part: RoutedComponent, colors: NetScene["colors"]): void {

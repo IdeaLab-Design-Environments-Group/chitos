@@ -287,10 +287,9 @@ std::vector<obstacle> housing_obstacles(const board& b, int face)
     return out;
 }
 
-polygon printed_tile(const net& net, int face)
+std::vector<double> side_gaps(const net& net, int face)
 {
-    const std::vector<vec2>& flat = net.faces[face].flat;
-    std::vector<double> gaps(flat.size(), tile_gap);
+    std::vector<double> gaps(net.faces[face].flat.size(), tile_gap);
     for (const joint& j : net_joints(net)) {
         const double closing = dihedral_angle(net, j) - M_PI;  // of the outer sides
         if (closing <= 0) continue;
@@ -298,7 +297,12 @@ polygon printed_tile(const net& net, int face)
         if (j.face_a == face) gaps[j.side_a] = gap;
         if (j.face_b == face) gaps[j.side_b] = gap;
     }
-    return counter_clockwise(inset(flat, gaps));
+    return gaps;
+}
+
+polygon printed_tile(const net& net, int face)
+{
+    return counter_clockwise(inset(net.faces[face].flat, side_gaps(net, face)));
 }
 
 std::vector<polygon> pad_outlines(const board& b, int face)

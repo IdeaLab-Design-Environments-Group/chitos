@@ -1,7 +1,3 @@
-/**
- * Executable docs/import-boundaries.md: every src import checked against RULES. Fix the import.
- * R1 three only in view/, sim/gpu/. R2 @kirigami/@fkld aliases. R3 sim via its index. R4 core is a leaf.
- */
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, dirname, sep } from "node:path";
@@ -63,146 +59,42 @@ const violations = (
   pred: (e: ImportEdge) => boolean,
 ): string[] => edges.filter(pred).map((e) => `${e.file} → ${e.spec}`);
 
-describe("architecture: import boundaries (docs/import-boundaries.md)", () => {
-  it("R1: `three` is only imported by src/view/** and src/sim/gpu/**", () => {
-    const bad = violations(
-      (e) =>
-        (e.spec === "three" || e.spec.startsWith("three/")) &&
-        !e.file.startsWith("view/") &&
-        !e.file.startsWith("sim/gpu/"),
-    );
-    expect(bad, bad.join("\n")).toEqual([]);
+/** What each layer may not import */
+const FORBIDDEN: Record<string, readonly string[]> = {
+  core: ["model", "pipeline", "services", "view", "controller"],
+  model: ["pipeline", "services", "view", "controller"],
+  pipeline: ["services", "view", "controller"],
+  services: ["view", "controller"],
+  view: ["pipeline", "services", "controller"],
+};
+
+const isThree = (spec: string): boolean => spec === "three" || spec.startsWith("three/");
+
+/** The 3D views, all loaded on demand */
+const THREE_D = ["net-cable-mesh", "net-model", "net-stage", "part-models", "solid-stance", "threading-anim"].map((name) => `view/${name}.ts`);
+
+/** Real imports only, type imports are erased */
+const importsOf = (file: string): string[] =>
+  [...readFileSync(join(SRC, file), "utf8").matchAll(/^\s*import\s+(?!type\s)[^;]*?from\s*["']([^"']+)["']/gm)].map((m) => m[1]!);
+
+describe("architecture: import boundaries", () => {
+  it.each(Object.entries(FORBIDDEN))("%s/ imports no layer above it", (layer, above) => {
+    expect(violations((e) => e.file.startsWith(`${layer}/`) && above.some((a) => e.resolved?.startsWith(`${a}/`)))).toEqual([]);
   });
 
-  it("R2: kirigami/ and fkld/ are only reached via @kirigami / @fkld aliases", () => {
-    const bad = violations(
-      (e) =>
-        e.resolved !== null &&
-        (e.resolved.startsWith("../kirigami/") || e.resolved.startsWith("../fkld/")),
-    );
-    expect(bad, bad.join("\n")).toEqual([]);
+  it("core/ imports no package", () => {
+    expect(violations((e) => e.file.startsWith("core/") && e.resolved === null)).toEqual([]);
   });
 
-  it("R3: outside src/sim/, sim is only imported via sim/index.js or sim/gpu/index.js", () => {
-    const bad = violations(
-      (e) =>
-        e.resolved !== null &&
-        e.resolved.startsWith("sim/") &&
-        !e.file.startsWith("sim/") &&
-        e.resolved !== "sim/index.js" &&
-        e.resolved !== "sim/gpu/index.js",
-    );
-    expect(bad, bad.join("\n")).toEqual([]);
+  it("three.js stays inside the 3D views", () => {
+    expect(violations((e) => isThree(e.spec) && !THREE_D.includes(e.file) && importsOf(e.file).includes(e.spec))).toEqual([]);
   });
 
-  it("R6: services are use-case logic — they never import view/ or controller/", () => {
-    const bad = violations(
-      (e) =>
-        e.file.startsWith("services/") &&
-        e.resolved !== null &&
-        (e.resolved.startsWith("view/") || e.resolved.startsWith("controller/")),
-    );
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  it("R7: views never import services/ or controller/ (intents flow up via callbacks)", () => {
-    const bad = violations(
-      (e) =>
-        e.file.startsWith("view/") &&
-        e.resolved !== null &&
-        (e.resolved.startsWith("services/") || e.resolved.startsWith("controller/")),
-    );
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  it("R5: KirigamiState-family geometry/types come from @kirigami, never re-duplicated in src", () => {
-    // model/types.ts and geometry.ts duplicated @kirigami/model and must not come back
-    const resurrected = walk(SRC)
-      .map((p) => relative(SRC, p).split(sep).join("/"))
-      .filter((p) => p === "model/types.ts" || p === "model/geometry.ts");
-    expect(resurrected, resurrected.join("\n")).toEqual([]);
-    const bad = violations(
-      (e) => e.resolved === "model/types.js" || e.resolved === "model/geometry.js",
-    );
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  it("R4: src/core/** imports nothing from other src layers (and never three)", () => {
-    const bad = violations(
-      (e) =>
-        e.file.startsWith("core/") &&
-        // allow only intra-core relative imports and node builtins
-        ((e.resolved !== null && !e.resolved.startsWith("core/")) ||
-          e.spec === "three" ||
-          e.spec.startsWith("three/") ||
-          e.spec.startsWith("@kirigami") ||
-          e.spec.startsWith("@fkld")),
-    );
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  it("R8: full layering matrix — no layer imports a layer above it", () => {
-    // allowed: main → controller → services → {model, pipeline, sim, core}. FORBIDDEN: blocked prefixes
-    const FORBIDDEN: Record<string, string[]> = {
-      "model/": ["view/", "controller/", "services/", "pipeline/", "sim/"],
-      "pipeline/": ["view/", "controller/", "services/", "model/app-store"],
-      "sim/": ["view/", "controller/", "services/", "pipeline/"],
-      "view/": ["controller/", "services/", "pipeline/"],
-      "services/": ["view/", "controller/"],
-      "core/": ["view/", "controller/", "services/", "model/", "pipeline/", "sim/"],
-    };
-    const bad: string[] = [];
-    for (const e of edges) {
-      if (e.resolved === null) continue;
-      for (const [layer, forbidden] of Object.entries(FORBIDDEN)) {
-        if (!e.file.startsWith(layer)) continue;
-        if (forbidden.some((f) => e.resolved!.startsWith(f))) bad.push(`${e.file} → ${e.spec}`);
-      }
+  it("the folded net and the threading are fetched only on demand", () => {
+    const eager = edges.filter((e) => !/^view\/(net-folded|threading)-view\.ts$/.test(e.file) && /(net-folded|threading)-view/.test(e.spec) && importsOf(e.file).includes(e.spec));
+    expect(eager).toEqual([]);
+    for (const user of ["view/design-folded.ts", "view/design-simulate.ts"]) {
+      expect(readFileSync(join(SRC, user), "utf8")).toMatch(/import\(["']\.\/net-folded-view/);
     }
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  it("R9: Node-safety — the transitive closure of sim/index.ts and pipeline/index.ts never imports three", () => {
-    // these barrels load in plain Node under vitest, so no three anywhere in their import graph
-    const bySrcPath = new Map<string, ImportEdge[]>();
-    for (const e of edges) {
-      const list = bySrcPath.get(e.file) ?? [];
-      list.push(e);
-      bySrcPath.set(e.file, list);
-    }
-    /** Resolve a src-relative .js specifier to the .ts file key used in `edges`. */
-    const toTs = (resolved: string): string => resolved.replace(/\.js$/, ".ts");
-    const closureHasThree = (entry: string): string[] => {
-      const seen = new Set<string>();
-      const queue = [entry];
-      const offenders: string[] = [];
-      while (queue.length > 0) {
-        const file = queue.pop()!;
-        if (seen.has(file)) continue;
-        seen.add(file);
-        for (const e of bySrcPath.get(file) ?? []) {
-          if (e.spec === "three" || e.spec.startsWith("three/")) offenders.push(`${file} → ${e.spec}`);
-          if (e.resolved !== null) {
-            const next = toTs(e.resolved);
-            if (bySrcPath.has(next)) queue.push(next);
-          }
-        }
-      }
-      return offenders;
-    };
-    for (const entry of ["sim/index.ts", "pipeline/index.ts"]) {
-      const offenders = closureHasThree(entry);
-      expect(offenders, `${entry} closure: ${offenders.join(", ")}`).toEqual([]);
-    }
-  });
-
-  it("R10: electronics UI edits go through circuit commands, not direct circuit assignment", () => {
-    const source = readFileSync(join(SRC, "view/electronics-modal.ts"), "utf8");
-    const directWrites = source
-      .split("\n")
-      .map((line, i) => ({ line, n: i + 1 }))
-      .filter(({ line }) => /\bthis\.circuit\s*=/.test(line) && !/editCircuit/.test(line))
-      .map(({ line, n }) => `${n}: ${line.trim()}`);
-    expect(directWrites, directWrites.join("\n")).toEqual([]);
   });
 });

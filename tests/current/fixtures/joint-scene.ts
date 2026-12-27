@@ -7,8 +7,8 @@ const PITCH = 2.5;
 const TAIL_HOLE = 0.8;
 const [MALE_WIDTH, MALE_HEIGHT, FEMALE_WIDTH, FEMALE_HEIGHT] = [7.9, 5.2, 6.9, 4.6];
 
-const open: TileSide = { kind: "boundary", partnerFace: -1, partnerSide: -1 };
-const hinge = (partnerFace: number, partnerSide: number): TileSide => ({ kind: "hinge", partnerFace, partnerSide });
+const GAP = 0.8;
+const open: TileSide = { kind: "boundary", partnerFace: -1, partnerSide: -1, gap: GAP };
 
 /** `dihedral` in radians between the inner sides: under pi for an outward fold */
 export function jointScene(dihedral: number, pins = 2, connected = true): NetScene {
@@ -16,18 +16,21 @@ export function jointScene(dihedral: number, pins = 2, connected = true): NetSce
   const [c, s] = [Math.cos(fold), Math.sin(fold)];
   const place = ([x, y]: Vec2, z = 0): Vec3 => [SIDE + (x - SIDE) * c + z * s, y, -(x - SIDE) * s + z * c];
   const flat: Vec2[][] = [0, SIDE].map((x) => [[x, 0], [x + SIDE, 0], [x + SIDE, SIDE], [x, SIDE]]);
+  const gap = Math.max(GAP, 1.5 * Math.tan(Math.max(0, dihedral - Math.PI) / 2));
+  const hinge = (partnerFace: number, partnerSide: number): TileSide => ({ kind: "hinge", partnerFace, partnerSide, gap });
+  const plate = (left: number, right: number): Vec2[] => [[left, GAP], [right, GAP], [right, SIDE - GAP], [left, SIDE - GAP]];
   const faces: Tile[] = [
     {
-      id: 0, sheet: 0, parent: -1, flat: flat[0]!, folded: flat[0]!.map(([x, y]) => [x, y, 0]),
+      id: 0, sheet: 0, parent: -1, flat: flat[0]!, plate: plate(GAP, SIDE - gap), folded: flat[0]!.map(([x, y]) => [x, y, 0]),
       rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], offset: [0, 0, 0], sides: [open, hinge(1, 3), open, open], hinge: null,
     },
     {
-      id: 1, sheet: 0, parent: 0, flat: flat[1]!, folded: flat[1]!.map((p) => place(p)),
+      id: 1, sheet: 0, parent: 0, flat: flat[1]!, plate: plate(SIDE + gap, 2 * SIDE - GAP), folded: flat[1]!.map((p) => place(p)),
       rotation: [[c, 0, s], [0, 1, 0], [-s, 0, c]], offset: place([0, 0]), sides: [open, open, open, hinge(0, 1)],
       hinge: { side: 3, a: [SIDE, 0], b: [SIDE, SIDE], foldAngle: fold },
     },
   ];
-  const joints: Joint[] = [{ id: 0, faceA: 0, sideA: 1, faceB: 1, sideB: 3, hinge: true, length: SIDE, dihedral, maxPins: 5 }];
+  const joints: Joint[] = [{ id: 0, name: "hinge 1", faceA: 0, sideA: 1, faceB: 1, sideB: 3, hinge: true, length: SIDE, dihedral, maxPins: 5 }];
   if (!connected) return { faces, joints, components: [], result: null, colors: {} };
 
   const half = MALE_WIDTH / 2;

@@ -23,6 +23,8 @@ export interface TileSide {
   /** -1 on a boundary side */
   partnerFace: number;
   partnerSide: number;
+  /** From this side to the printed tile */
+  gap: number;
 }
 
 /** Folded pose is rotation * [x, y, 0] + offset */
@@ -32,6 +34,8 @@ export interface Tile {
   /** -1 for a sheet's root */
   parent: number;
   flat: readonly Vec2[];
+  /** The printed tile: `flat` with every side moved in by its gap, corner by corner */
+  plate: readonly Vec2[];
   folded: readonly Vec3[];
   rotation: Mat3;
   offset: Vec3;
@@ -41,6 +45,8 @@ export interface Tile {
 
 export interface Joint {
   id: number;
+  /** Such as seam 2 or hinge 1, as in the threading steps */
+  name: string;
   faceA: number;
   sideA: number;
   faceB: number;

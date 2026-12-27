@@ -1,4 +1,3 @@
-import { autoPins } from "./design-checks.js";
 import type { Design } from "./design.js";
 import type { NetScene } from "./net-scene.js";
 import { placeComponents } from "./placed-components.js";
@@ -157,7 +156,7 @@ export function shownRoute({ current, routing, routed }: DesignState): ShownRout
 function circuitKey({ design, tiles }: TiledDesign): string {
   const { parts, pads, jointPins } = design;
   const wired = pads.map((p) => JSON.stringify([p.part, p.pad, p.net])).sort();
-  return JSON.stringify([parts, wired, tiles.joints.map((joint, i) => jointPins[i] ?? autoPins(design, joint))]);
+  return JSON.stringify([parts, wired, tiles.joints.map((_, i) => jointPins[i] ?? null)]);
 }
 
 const coloursOf = ({ nets }: Design): Record<string, string> => Object.fromEntries(nets.map((n) => [n.name, n.color]));

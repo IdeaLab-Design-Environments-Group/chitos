@@ -1,14 +1,6 @@
 /**
- * The name an export is saved under, made from whatever the viewer says the model is called.
- *
- * The viewer reports where a model came from, not just its file name: the bundled house arrives as
- * `../examples/house.fkld`. Stripping only the extension left the folders in, so the zip held entries called
- * `../examples/house/../examples/house-cut.svg` (some archive tools refuse a `..` entry or put it in the wrong
- * place) and the browser saved `_examples_house.zip`.
- *
- * So: the last path segment only, no query or fragment, no extension, and ASCII letters, digits, `.`, `-` and
- * `_`. ASCII because the zip writer does not mark names as UTF-8, so an accented name shows up garbled in some
- * extractors. Turkish letters are mapped to their plain forms (ş to s, ğ to g, ı to i) rather than dropped.
+ * The name an export is saved under: the last path segment without query, fragment and extension, in ASCII
+ * letters, digits, `.`, `-` and `_`, as some zip readers garble the rest. Turkish letters get their plain forms.
  */
 const EXTENSION = /\.(fkld|fold|json|stl|obj)$/i;
 

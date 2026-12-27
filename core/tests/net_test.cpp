@@ -9,6 +9,7 @@
 #include <Eigen/Geometry>
 
 #include "chitos/net.hpp"
+#include "mesh_fixtures.hpp"
 
 namespace {
 
@@ -195,13 +196,6 @@ TEST(TetNet, KeepsItsLayoutAndPoses)
 
 std::string data_path(const std::string& name) { return std::string{CHITOS_TEST_DATA_DIR} + "/" + name; }
 
-std::string write_obj(const std::string& name, const std::string& text)
-{
-    const std::string path = testing::TempDir() + name;
-    std::ofstream{path} << text;
-    return path;
-}
-
 // Pose of a face at fold fraction t: its parent's pose, then a turn about its own hinge line.
 Eigen::Isometry3d pose_at(const chitos::net& net, int f, double t)
 {
@@ -275,7 +269,7 @@ TEST(TetNet, IsConsistent) { expect_consistent_net(chitos::make_tet_net(60)); }
 
 TEST(ObjNet, CubeUnfoldsIntoSixTiles)
 {
-    const auto net = chitos::load_obj_net(data_path("cube.obj"));
+    const auto net = chitos::fixtures::load_obj_net(data_path("cube.obj"));
     ASSERT_EQ(net.faces.size(), 6u);
     EXPECT_EQ(net.hinges.size(), 5u);
     EXPECT_EQ(net.seams.size(), 7u);
@@ -296,7 +290,7 @@ TEST(ObjNet, CubeUnfoldsIntoSixTiles)
 
 TEST(ObjNet, CubeRootLiesFlatAndTopsFaceOutward)
 {
-    const auto net = chitos::load_obj_net(data_path("cube.obj"));
+    const auto net = chitos::fixtures::load_obj_net(data_path("cube.obj"));
     const auto& root = net.faces[0];
     EXPECT_TRUE(root.rotation.isIdentity(1e-12));
     EXPECT_NEAR(root.offset.norm(), 0, 1e-12);
@@ -317,14 +311,14 @@ TEST(ObjNet, CubeRootLiesFlatAndTopsFaceOutward)
 
 TEST(ObjNet, ScaleMultipliesLengths)
 {
-    const auto net = chitos::load_obj_net(data_path("cube.obj"), 0.5);
+    const auto net = chitos::fixtures::load_obj_net(data_path("cube.obj"), 0.5);
     for (const auto& f : net.faces)
         for (int k = 0; k < f.corners(); ++k) EXPECT_NEAR(f.side_length(k), 30, 1e-9);
 }
 
 TEST(ObjNet, ClosingFoldIsTheLastFoldBetweenTwoFaces)
 {
-    const auto net = chitos::load_obj_net(data_path("cube.obj"));
+    const auto net = chitos::fixtures::load_obj_net(data_path("cube.obj"));
     for (const auto& s : net.seams) {
         const int c = net.closing_fold(s.face_a, s.face_b);
         EXPECT_NE(c, 0);
@@ -348,38 +342,10 @@ TEST(Net, AHingeThatStaysFlatClosesNothing)
     EXPECT_EQ(net.closing_fold(0, 1), 1);
 }
 
-TEST(ObjNet, ParsesNegativeIndicesAndSlashedTokens)
-{
-    const std::string path = write_obj("tet_slashes.obj",
-                                       "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nvt 0 0\nvn 0 0 1\n"
-                                       "f 1/1/1 3/1/1 2/1/1\nf 1//1 2//1 4//1\nf -3 -2 -1\nf 1 4 3\n");
-    const auto net = chitos::load_obj_net(path, 60);
-    EXPECT_EQ(net.faces.size(), 4u);
-    expect_consistent_net(net);
-}
-
-TEST(ObjNet, RejectsBadFiles)
-{
-    EXPECT_THROW(chitos::load_obj_net(testing::TempDir() + "no_such_file.obj"), std::runtime_error);
-    EXPECT_THROW(chitos::load_obj_net(write_obj("bad_number.obj", "v 0 0 x\n")), std::runtime_error);
-    EXPECT_THROW(chitos::load_obj_net(write_obj("bad_index.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 9\n")),
-                 std::runtime_error);
-    EXPECT_THROW(chitos::load_obj_net(write_obj("two_corners.obj", "v 0 0 0\nv 1 0 0\nf 1 2\n")), std::runtime_error);
-    EXPECT_THROW(chitos::load_obj_net(write_obj("no_faces.obj", "v 0 0 0\n")), std::runtime_error);
-    // one triangle has no partner for any edge
-    EXPECT_THROW(chitos::load_obj_net(write_obj("open.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")),
-                 std::runtime_error);
-    // the tetrahedron with every face turned inward
-    EXPECT_THROW(chitos::load_obj_net(write_obj("inward.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
-                                                              "f 1 2 3\nf 1 4 2\nf 1 3 4\nf 2 4 3\n")),
-                 std::runtime_error);
-    EXPECT_THROW(chitos::load_obj_net(data_path("cube.obj"), 0), std::runtime_error);
-}
-
 // Its breadth-first unfolding overlaps, another tree does not.
 TEST(ObjNet, FindsATreeThatDoesNotOverlap)
 {
-    const auto net = chitos::load_obj_net(data_path("overlap.obj"));
+    const auto net = chitos::fixtures::load_obj_net(data_path("overlap.obj"));
     EXPECT_EQ(net.faces.size(), 8u);
     for (const auto& f : net.faces) EXPECT_EQ(f.sheet, 0);
     expect_consistent_net(net);

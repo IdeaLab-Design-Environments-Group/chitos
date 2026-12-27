@@ -4,35 +4,37 @@ import type {
   CableSegment, Joint, Mat3, RoutedComponent, RouteResult, ThreadStep, Tile, TileSide, Vec2, Vec3,
 } from "../../../src/model/route-result.js";
 
-const OPEN: TileSide = { kind: "boundary", partnerFace: -1, partnerSide: -1 };
-const side = (kind: "hinge" | "seam", partnerFace: number, partnerSide: number): TileSide => ({ kind, partnerFace, partnerSide });
+const OPEN: TileSide = { kind: "boundary", partnerFace: -1, partnerSide: -1, gap: 0.8 };
+const side = (kind: "hinge" | "seam", partnerFace: number, partnerSide: number, gap = 0.8): TileSide =>
+  ({ kind, partnerFace, partnerSide, gap });
 
 function tile(
-  id: number, sheet: number, parent: number, flat: Vec2[], place: (p: Vec2) => Vec3,
+  id: number, sheet: number, parent: number, flat: Vec2[], plate: Vec2[], place: (p: Vec2) => Vec3,
   rotation: Mat3, sides: TileSide[], hinge: Tile["hinge"] = null,
 ): Tile {
-  return { id, sheet, parent, flat, folded: flat.map(place), rotation, offset: place([0, 0]), sides, hinge };
+  return { id, sheet, parent, flat, plate, folded: flat.map(place), rotation, offset: place([0, 0]), sides, hinge };
 }
 
 const tiles: Tile[] = [
-  tile(0, 0, -1, [[0, 0], [60, 0], [60, 30], [30, 30], [30, 60], [0, 60]], ([x, y]) => [x, y, 0],
+  tile(0, 0, -1, [[0, 0], [60, 0], [60, 30], [30, 30], [30, 60], [0, 60]],
+    [[0.8, 0.8], [59.2, 0.8], [59.2, 29.2], [29.2, 29.2], [29.2, 59.2], [0.8, 59.2]], ([x, y]) => [x, y, 0],
     [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
     [side("hinge", 1, 2), side("seam", 2, 3), OPEN, OPEN, OPEN, OPEN]),
-  tile(1, 0, 0, [[0, -30], [60, -30], [60, 0], [0, 0]], ([x, y]) => [x, 0, y],
+  tile(1, 0, 0, [[0, -30], [60, -30], [60, 0], [0, 0]], [[0.8, -29.2], [59.2, -29.2], [59.2, -0.8], [0.8, -0.8]], ([x, y]) => [x, 0, y],
     [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
     [OPEN, OPEN, side("hinge", 0, 0), OPEN], { side: 2, a: [60, 0], b: [0, 0], foldAngle: -Math.PI / 2 }),
-  tile(2, 1, -1, [[80, 0], [110, 0], [110, 30], [80, 30]], ([x, y]) => [60, y, 80 - x],
+  tile(2, 1, -1, [[80, 0], [110, 0], [110, 30], [80, 30]], [[80.8, 0.8], [108.5, 0.8], [108.5, 29.2], [80.8, 29.2]], ([x, y]) => [60, y, 80 - x],
     [[0, 0, 1], [0, 1, 0], [-1, 0, 0]],
-    [OPEN, side("hinge", 3, 3), OPEN, side("seam", 0, 1)]),
-  tile(3, 1, 2, [[110, 0], [140, 0], [140, 30], [110, 30]], ([x, y]) => [x - 50, y, -30],
+    [OPEN, side("hinge", 3, 3, 1.5), OPEN, side("seam", 0, 1)]),
+  tile(3, 1, 2, [[110, 0], [140, 0], [140, 30], [110, 30]], [[111.5, 0.8], [139.2, 0.8], [139.2, 29.2], [111.5, 29.2]], ([x, y]) => [x - 50, y, -30],
     [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
-    [OPEN, OPEN, OPEN, side("hinge", 2, 1)], { side: 3, a: [110, 30], b: [110, 0], foldAngle: Math.PI / 2 }),
+    [OPEN, OPEN, OPEN, side("hinge", 2, 1, 1.5)], { side: 3, a: [110, 30], b: [110, 0], foldAngle: Math.PI / 2 }),
 ];
 
 const joints: Joint[] = [
-  { id: 0, faceA: 0, sideA: 1, faceB: 2, sideB: 3, hinge: false, length: 30, dihedral: Math.PI / 2, maxPins: 3 },
-  { id: 1, faceA: 0, sideA: 0, faceB: 1, sideB: 2, hinge: true, length: 60, dihedral: Math.PI / 2, maxPins: 5 },
-  { id: 2, faceA: 2, sideA: 1, faceB: 3, sideB: 3, hinge: true, length: 30, dihedral: (3 * Math.PI) / 2, maxPins: 0 },
+  { id: 0, name: "seam 1", faceA: 0, sideA: 1, faceB: 2, sideB: 3, hinge: false, length: 30, dihedral: Math.PI / 2, maxPins: 3 },
+  { id: 1, name: "hinge 1", faceA: 0, sideA: 0, faceB: 1, sideB: 2, hinge: true, length: 60, dihedral: Math.PI / 2, maxPins: 5 },
+  { id: 2, name: "hinge 2", faceA: 2, sideA: 1, faceB: 3, sideB: 3, hinge: true, length: 30, dihedral: (3 * Math.PI) / 2, maxPins: 0 },
 ];
 
 const components: RoutedComponent[] = [

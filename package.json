@@ -9,23 +9,16 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:architecture": "vitest run tests/current/architecture",
-    "test:bst": "vitest run tests/current/bst",
     "test:controller": "vitest run tests/current/controller",
     "test:core": "vitest run tests/current/core",
-    "test:fkld": "vitest run tests/current/fkld",
     "test:model": "vitest run tests/current/model",
     "test:pipeline": "vitest run tests/current/pipeline",
     "test:services": "vitest run tests/current/services",
-    "test:sim": "vitest run tests/current/sim",
     "test:view": "vitest run tests/current/view",
-    "footprints": "sh ocaml/build.sh",
+    "parts": "cmake -S core -B core/build -G Ninja && cmake --build core/build --target chitos_cli && core/build/chitos parts src/model/fab-parts.generated.json",
     "wasm": "sh scripts/build-wasm.sh",
-    "outlines": "vite-node scripts/gen-fab-outlines.ts",
-    "examples": "vite-node scripts/gen-example-previews.ts --",
     "pictures": "vite-node scripts/gen-mesh-pictures.ts",
-    "bench": "vite-node scripts/agent-benchmark.ts --fast",
-    "bench:full": "vite-node scripts/agent-benchmark.ts --full",
-    "bench:save": "vite-node scripts/agent-benchmark.ts --fast --save-baseline"
+    "models": "node scripts/convert-models.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.19.20",
@@ -37,7 +30,6 @@
     "vitest": "^3.2.6"
   },
   "dependencies": {
-    "@dayangac/fkld": "^0.2.0",
     "three": "^0.169.0"
   }
 }

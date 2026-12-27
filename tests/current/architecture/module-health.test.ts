@@ -1,7 +1,3 @@
-/**
- * Module shape ratchet: R11 no model import cycles, R12 no file over 1200 lines,
- * R13 generated files via facades, R14 no tracked iCloud "foo 2.ts" copies. Allowlists only shrink.
- */
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -85,21 +81,6 @@ function findCycles(graph: Map<string, string[]>): string[][] {
   return cycles;
 }
 
-/** Rotation-independent identity for a cycle: its member set, sorted. A -> B -> A === B -> A -> B. */
-function cycleKey(cycle: string[]): string {
-  return [...new Set(cycle)].sort().join(" + ");
-}
-
-/** Runtime cycles in src/model allowed for now. Delete only, never append */
-/** No allowed cycles. Break a new one, never list it */
-const ALLOWED_CYCLES: string[] = [];
-
-/** Files over the 1200-line limit, budgeted at their current length. Budgets only go down */
-const SIZE_BUDGETS: Record<string, number> = {
-  // a raise needs a reason in the commit message, as for the ElectronicsDesignAdapter calls
-  "view/electronics-modal.ts": 2277,
-};
-
 const LINE_LIMIT = 1200;
 
 /** wc -l semantics: a trailing newline does not open a new line. */
@@ -108,67 +89,23 @@ function lineCount(source: string): number {
 }
 
 describe("architecture: module health", () => {
-  it("R11: src/model has no runtime import cycles beyond the ones being removed", () => {
-    const cycles = findCycles(runtimeGraph()).filter((c) =>
-      c.some((f) => f.startsWith("model/")),
-    );
-    const unexpected = cycles
-      .filter((c) => !ALLOWED_CYCLES.includes(cycleKey(c)))
-      .map((c) => `${c.join(" → ")} → ${c[0]}`);
-    expect(
-      unexpected,
-      `new runtime import cycle(s) — break the cycle, do not add to ALLOWED_CYCLES:\n${unexpected.join("\n")}`,
-    ).toEqual([]);
+  it("src/model has no runtime import cycles", () => {
+    const cycles = findCycles(runtimeGraph()).filter((c) => c.some((f) => f.startsWith("model/")));
+    expect(cycles.map((c) => `${c.join(" → ")} → ${c[0]}`)).toEqual([]);
   });
 
-  it("R12: no src file exceeds 1200 lines (generated files and budgeted offenders aside)", () => {
-    const bad: string[] = [];
-    const shrunk: string[] = [];
-    for (const abs of walk(SRC)) {
-      const file = srcKey(abs);
-      // generated modules are machine output, length not checked
-      if (/\.generated\.ts$/.test(file)) continue;
-      const lines = lineCount(readFileSync(abs, "utf8"));
-      const budget = SIZE_BUDGETS[file];
-      if (budget === undefined) {
-        if (lines > LINE_LIMIT) bad.push(`${file}: ${lines} lines > ${LINE_LIMIT}`);
-      } else if (lines > budget) {
-        bad.push(`${file}: ${lines} lines > recorded budget ${budget} — split it, do not raise it`);
-      } else if (lines <= LINE_LIMIT) {
-        shrunk.push(`${file}: now ${lines} lines — delete its SIZE_BUDGETS entry`);
-      }
-    }
-    expect(bad, bad.join("\n")).toEqual([]);
-    expect(shrunk, shrunk.join("\n")).toEqual([]);
+  it(`no src file is over ${LINE_LIMIT} lines`, () => {
+    const long = walk(SRC).filter((abs) => lineCount(readFileSync(abs, "utf8")) > LINE_LIMIT).map(srcKey);
+    expect(long).toEqual([]);
   });
 
-  it("R13: generated footprint modules are reached through their facades, not directly", () => {
-    // outside model/, use footprint.js and library.js, never the raw generated data. Keep empty
-    const DIRECT_GENERATED_IMPORTS: string[] = [];
-    const bad: string[] = [];
-    for (const abs of walk(SRC)) {
-      const file = srcKey(abs);
-      if (file.startsWith("model/")) continue;
-      if (DIRECT_GENERATED_IMPORTS.includes(file)) continue;
-      const source = readFileSync(abs, "utf8");
-      const re = /(?:import|export)\s[^;]*?from\s+["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
-      for (let m = re.exec(source); m; m = re.exec(source)) {
-        const spec = m[1] ?? m[2];
-        if (/\.generated\.js$/.test(spec)) bad.push(`${file} → ${spec}`);
-      }
-    }
-    expect(
-      bad,
-      `import through model/library.js or model/footprint.js instead:\n${bad.join("\n")}`,
-    ).toEqual([]);
+  it("only fab-library.ts reads the generated part table", () => {
+    const readers = walk(SRC).filter((abs) => /from\s+["'][^"']*\.generated\.json["']/.test(readFileSync(abs, "utf8"))).map(srcKey);
+    expect(readers).toEqual(["model/fab-library.ts"]);
   });
 
-  it("R14: no iCloud conflict duplicates are tracked under src/ or tests/", () => {
-    // iCloud writes "foo 2.ts" on sync conflicts. Check tracked files via git, untracked ones are noise
-    const tracked = execFileSync("git", ["ls-files", "src", "tests"], { cwd: REPO, encoding: "utf8" })
-      .split("\n")
-      .filter(Boolean);
-    const duplicates = tracked.filter((f) => / \d+\.tsx?$/.test(f));
-    expect(duplicates, `iCloud conflict copies committed:\n${duplicates.join("\n")}`).toEqual([]);
+  it("no iCloud conflict duplicates are tracked under src/ or tests/", () => {
+    const tracked = execFileSync("git", ["ls-files", "src", "tests"], { cwd: REPO, encoding: "utf8" }).split("\n");
+    expect(tracked.filter((f) => / \d+\.tsx?$/.test(f))).toEqual([]);
   });
 });

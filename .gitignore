@@ -5,17 +5,12 @@ dist/
 # macOS junk
 .DS_Store
 
-# OCaml build output, the generated TS is committed
-ocaml/*.cm*
-ocaml/*.o
-ocaml/footprints
-ocaml/*.tmp.ts
-
 # scratch
 .scratch/
 
 # C++ core
 core/build*/
+core/.cache/
 public/core/
 
 # local

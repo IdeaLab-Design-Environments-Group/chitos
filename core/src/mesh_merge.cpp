@@ -27,12 +27,6 @@ constexpr double same_facing = 0.99;      // cosine between a triangle's normal 
 constexpr double thin = 10;               // triangles lower than this many tolerances have no normal worth checking
 constexpr int cut_angles = 12;            // directions tried when cutting through a hole
 
-vec3 normal_of(const tri_mesh& m, int tri)
-{
-    const auto& t = m.tris[tri];
-    return (m.points[t[1]] - m.points[t[0]]).cross(m.points[t[2]] - m.points[t[0]]);
-}
-
 struct patch {
     std::vector<int> tris;
     vec3 normal;
@@ -45,7 +39,7 @@ std::vector<patch> flat_patches(const tri_mesh& m, const tri_neighbours& across,
     std::vector<vec3> middles;
     for (int i = 0; i < static_cast<int>(m.tris.size()); ++i) {
         const auto& t = m.tris[i];
-        normals.push_back(normal_of(m, i));
+        normals.push_back(normal_of(m, m.tris[i]));
         middles.push_back((m.points[t[0]] + m.points[t[1]] + m.points[t[2]]) / 3);
     }
     std::vector<int> order(m.tris.size());
@@ -272,15 +266,6 @@ bool is_simple(const std::vector<ring>& rings)
     for (const ring_side& s : rings[0]) corners.push_back(s.from);
     std::sort(corners.begin(), corners.end());
     return std::adjacent_find(corners.begin(), corners.end()) == corners.end();
-}
-
-double cross2(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
-
-double segment_distance(const vec2& p, const vec2& a, const vec2& b)
-{
-    const vec2 d = b - a;
-    const double t = std::clamp((p - a).dot(d) / d.squaredNorm(), 0.0, 1.0);
-    return (p - a - t * d).norm();
 }
 
 // Whether the sides stay apart but for the corners they share. Straightening a noisy outline can tangle it.
@@ -587,8 +572,8 @@ merged_tiles merge_coplanar(const tri_mesh& m)
             if (patches[i].tris.size() == 1 || is_untangled(m.points, patches[i].normal, sides[i], touch)) continue;
             settled = false;
             const std::vector<int> tris = std::exchange(patches[i].tris, {patches[i].tris.front()});
-            patches[i].normal = normal_of(m, tris.front());
-            for (std::size_t k = 1; k < tris.size(); ++k) patches.push_back({{tris[k]}, normal_of(m, tris[k])});
+            patches[i].normal = normal_of(m, m.tris[tris.front()]);
+            for (std::size_t k = 1; k < tris.size(); ++k) patches.push_back({{tris[k]}, normal_of(m, m.tris[tris[k]])});
         }
     }
 

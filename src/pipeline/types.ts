@@ -50,7 +50,6 @@ export interface ConditionReport {
 export interface DefectReport {
   /** Signed angle defect δ(v) = 2π − Σαᵢ(v) in rad; 0 for boundary vertices. */
   defects: number[];
-  /** Matches the fkld:vertices_curvatureClass enum. */
   classes: ("positive" | "negative" | "flat" | "boundary")[];
   /** Σδ over interior vertices, 2πχ for a closed mesh (Gauss–Bonnet). */
   totalDefect: number;
@@ -129,44 +128,6 @@ export interface Sheet {
   patchOfFace: number[];
   /** Paper rectangle: pattern bbox plus margin, mm. */
   sheetRect: { widthMm: number; heightMm: number; marginMm: number };
-}
-
-/** Metrics of one settled fold (K4, `verify.ts`). */
-export interface FoldMetrics {
-  /** Symmetric Hausdorff distance to Q after rigid alignment, mm. Q samples inside vent holes are skipped. */
-  dH: number;
-  /** dH / bbox diagonal of Q. */
-  dHRel: number;
-  meanStrain: number;
-  maxStrain: number;
-  /** Mean |θ_measured − θ_target| over creases at the settled pose (rad). */
-  creaseResidual: number;
-  iterations: number;
-  /** solveUntilSettled converged (finite, KE below threshold). */
-  settled: boolean;
-  /**
-   * Max mean tensile bar strain at fp 0.25/0.5/0.75 with vertices driven linearly to goal.
-   * Tensile only: an isometric pattern can't stretch a bar along a linear path. Fold-from-flat only.
-   */
-  pathStrain?: number;
-}
-
-/**
- * Sim verification (K4). foldFromFlat is the main gate: drive all vertices to goal (pathStrain),
- * then release and settle. equilibrium is a secondary metric only.
- */
-export interface VerifyReport {
-  foldFromFlat: FoldMetrics;
-  equilibrium: FoldMetrics;
-  /** The ε actually used, mm. */
-  epsilon: number;
-  /** Number of non-driven sheet vertices in the equilibrium (guided) mode. */
-  freeVertices: number;
-  attempts: number;
-  /** foldFromFlat settled, dH ≤ ε, residuals in tolerance and pathStrain ≤ 2× strainTol. */
-  converged: boolean;
-  /** Q vertex nearest the worst fold-from-flat sample, used as refine terminal. */
-  worstSourceVertex: number;
 }
 
 /** Stage-tagged pipeline error. Subclass of AppError (domain "pipeline"). */

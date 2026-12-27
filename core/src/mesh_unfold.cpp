@@ -17,6 +17,7 @@
 #include <clipper2/clipper.h>
 
 #include "chitos/mesh.hpp"
+#include "chitos/plane.hpp"
 
 namespace chitos {
 
@@ -29,17 +30,6 @@ constexpr int clip_precision = 8;
 constexpr int max_attempts = 2000;
 constexpr int min_attempts = 8;
 constexpr double attempt_work = 2e6;  // attempts times tiles squared
-
-double cross2(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
-
-vec3 lift(const vec2& p) { return {p.x(), p.y(), 0}; }
-
-double segment_distance(const vec2& p, const vec2& a, const vec2& b)
-{
-    const vec2 d = b - a;
-    const double t = std::clamp((p - a).dot(d) / d.squaredNorm(), 0.0, 1.0);
-    return (p - a - t * d).norm();
-}
 
 struct bounds {
     vec2 lo;

@@ -63,7 +63,7 @@ describe("foldPoses", () => {
 
   it("turns a root over by half a turn without breaking", () => {
     const flip: Tile = {
-      id: 0, sheet: 1, parent: -1, flat: [[0, 0], [10, 0], [0, 10]], folded: [[0, 0, 5], [10, 0, 5], [0, -10, 5]],
+      id: 0, sheet: 1, parent: -1, flat: [[0, 0], [10, 0], [0, 10]], plate: [], folded: [[0, 0, 5], [10, 0, 5], [0, -10, 5]],
       rotation: [[1, 0, 0], [0, -1, 0], [0, 0, -1]], offset: [0, 0, 5], sides: [], hinge: null,
     };
     foldPoses([flip], 1).forEach((pose) => flip.flat.forEach((p, k) => expectClose(applyPose(pose, p), flip.folded[k]!)));

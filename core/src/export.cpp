@@ -1,5 +1,6 @@
 #include "chitos/export.hpp"
 
+#include "chitos/cables.hpp"
 #include "chitos/threading.hpp"
 
 #include <algorithm>
@@ -44,15 +45,17 @@ const char* side_kind_name(side_kind k)
     return "boundary";
 }
 
-json face_json(const face& f)
+json face_json(const net& n, const face& f)
 {
+    const std::vector<double> gaps = side_gaps(n, f.id);
     json rot = json::array();
     for (int r = 0; r < 3; ++r) rot.push_back({f.rotation(r, 0), f.rotation(r, 1), f.rotation(r, 2)});
     json sides = json::array();
-    for (const face_side& s : f.sides)
-        sides.push_back({{"kind", side_kind_name(s.kind)},
-                         {"partnerFace", s.partner_face},
-                         {"partnerSide", s.partner_side}});
+    for (std::size_t k = 0; k < f.sides.size(); ++k)
+        sides.push_back({{"kind", side_kind_name(f.sides[k].kind)},
+                         {"partnerFace", f.sides[k].partner_face},
+                         {"partnerSide", f.sides[k].partner_side},
+                         {"gap", gaps[k]}});
     json hinge = nullptr;
     if (f.hinge_side) {
         const int s = *f.hinge_side;
@@ -60,12 +63,15 @@ json face_json(const face& f)
     }
     json flat = json::array();
     for (const vec2& p : f.flat) flat.push_back(pt(p));
+    json plate = json::array();
+    for (const vec2& p : printed_tile(n, f.id)) plate.push_back(pt(p));
     json folded = json::array();
     for (const vec3& p : f.folded) folded.push_back(pt(p));
     return {{"id", f.id},
             {"sheet", f.sheet},
             {"parent", f.parent},
             {"flat", flat},
+            {"plate", plate},
             {"folded", folded},
             {"rotation", rot},
             {"offset", pt(f.offset)},
@@ -76,15 +82,17 @@ json face_json(const face& f)
 json faces_json(const net& n)
 {
     json out = json::array();
-    for (const face& f : n.faces) out.push_back(face_json(f));
+    for (const face& f : n.faces) out.push_back(face_json(n, f));
     return out;
 }
 
 json joints_json(const net& n, const params& p)
 {
     json out = json::array();
-    for (const joint& j : net_joints(n))
+    const std::vector<joint> joints = net_joints(n);
+    for (const joint& j : joints)
         out.push_back({{"id", out.size()},
+                       {"name", joint_label(joints, static_cast<int>(out.size()))},
                        {"faceA", j.face_a},
                        {"sideA", j.side_a},
                        {"faceB", j.face_b},

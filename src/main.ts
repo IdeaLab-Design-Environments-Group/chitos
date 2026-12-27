@@ -27,7 +27,7 @@ function browserStorage(): DraftStorage {
   try {
     return window.localStorage;
   } catch {
-    return { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    return { getItem: () => null, setItem: () => {} };
   }
 }
 

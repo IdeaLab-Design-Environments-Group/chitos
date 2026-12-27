@@ -59,7 +59,6 @@ target_include_directories(geometry_deps SYSTEM INTERFACE ${eigen_SOURCE_DIR})
 add_library(chitos
   src/params.cpp
   src/net.cpp
-  src/obj_net.cpp
   src/graph.cpp
   src/verify.cpp
   src/threading.cpp
@@ -77,6 +76,18 @@ add_library(chitos
   src/reach.cpp
   src/tile_tree.cpp
   src/design.cpp
+  src/pogo.cpp
+  src/board.cpp
+  src/solve.cpp
+  src/export.cpp
+  src/footprint.cpp
+  src/part_table.cpp
+  src/mesh_clean.cpp
+  src/mesh_merge.cpp
+  src/mesh_simplify.cpp
+  src/mesh_unfold.cpp
+  src/mesh_tiles.cpp
+  src/mesh_pattern.cpp
 )
 target_include_directories(chitos PUBLIC include)
 target_link_libraries(chitos PUBLIC geometry_deps nlohmann_json::nlohmann_json)
@@ -86,7 +97,6 @@ target_link_libraries(chitos PRIVATE Clipper2 highs::highs)
 get_target_property(highs_includes highs::highs INTERFACE_INCLUDE_DIRECTORIES)
 target_include_directories(chitos SYSTEM PRIVATE ${highs_includes})
 
-# KiCad footprint reader from chitos; part sizes come from the fab library copied into footprints/
 add_library(kicad STATIC third_party/kicad/kicad.cpp)
 target_include_directories(kicad PUBLIC third_party/kicad)
 target_link_libraries(chitos PRIVATE kicad)
@@ -135,6 +145,14 @@ if(CHITOS_BUILD_TESTS)
     tests/joint_plan_test.cpp
     tests/tile_router_test.cpp
     tests/tile_tree_test.cpp
+    tests/pogo_test.cpp
+    tests/board_test.cpp
+    tests/part_table_test.cpp
+    tests/mesh_unfold_test.cpp
+    tests/mesh_tiles_test.cpp
+    tests/mesh_pattern_test.cpp
+    tests/mesh_fixtures.cpp
+    tests/obj_net.cpp
     tests/designs.cpp
   )
   target_link_libraries(chitos_tests PRIVATE chitos GTest::gtest_main)
@@ -151,19 +169,4 @@ if(CHITOS_BUILD_TESTS)
   add_test(NAME chitos_tests COMMAND chitos_tests)
   add_test(NAME chitos_slow_tests COMMAND chitos_slow_tests)
   set_tests_properties(chitos_slow_tests PROPERTIES LABELS slow)
-endif()
-
-# pogo and board construction
-target_sources(chitos PRIVATE src/pogo.cpp src/board.cpp src/solve.cpp src/export.cpp src/footprint.cpp)
-if(CHITOS_BUILD_TESTS)
-  target_sources(chitos_tests PRIVATE tests/pogo_test.cpp tests/board_test.cpp)
-endif()
-
-# mesh to tiles
-target_sources(chitos PRIVATE
-  src/mesh_clean.cpp src/mesh_merge.cpp src/mesh_simplify.cpp src/mesh_unfold.cpp src/mesh_tiles.cpp
-  src/mesh_pattern.cpp)
-if(CHITOS_BUILD_TESTS)
-  target_sources(chitos_tests PRIVATE tests/mesh_fixtures.cpp tests/mesh_unfold_test.cpp tests/mesh_tiles_test.cpp
-    tests/mesh_pattern_test.cpp)
 endif()

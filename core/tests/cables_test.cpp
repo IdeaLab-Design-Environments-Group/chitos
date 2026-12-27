@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "chitos/cables.hpp"
+#include "chitos/export.hpp"
 #include "chitos/freespace.hpp"
 #include "chitos/overlap.hpp"
 #include "designs.hpp"
@@ -50,6 +51,32 @@ TEST(PrintedTile, IsSmallerAndMoreSoAtAnInwardFold)
         EXPECT_TRUE(chitos::well_inside(plate, middle + (gap + 0.01) * in, 0));
     }
     EXPECT_EQ(inward, 1);
+}
+
+// The app draws side k of a plate from corners k and k + 1, as of the tile.
+TEST(PrintedTile, IsGivenToTheAppCornerByCorner)
+{
+    chitos::mesh m = chitos::fixtures::l_prism();
+    for (auto& v : m.vertices) v *= 60;
+    const auto net = chitos::unfold(m);
+    const auto tiles = chitos::tiles_json({net, {}}, {});
+    ASSERT_EQ(tiles["faces"].size(), net.faces.size());
+    for (const auto& f : net.faces) {
+        const auto& given = tiles["faces"][f.id];
+        ASSERT_EQ(given["plate"].size(), f.flat.size());
+        for (std::size_t k = 0; k < f.flat.size(); ++k) {
+            const chitos::vec2 a = f.flat[k];
+            const chitos::vec2 side = (f.flat[(k + 1) % f.flat.size()] - a).normalized();
+            for (const std::size_t corner : {k, (k + 1) % f.flat.size()}) {
+                const chitos::vec2 p{given["plate"][corner][0].get<double>(), given["plate"][corner][1].get<double>()};
+                EXPECT_NEAR(chitos::cross2(side, p - a), given["sides"][k]["gap"].get<double>(), 1e-6) << f.id << " side " << k;
+            }
+        }
+    }
+    int seams = 0;
+    int hinges = 0;
+    for (const auto& j : tiles["joints"])
+        EXPECT_EQ(j["name"], j["hinge"].get<bool>() ? "hinge " + std::to_string(++hinges) : "seam " + std::to_string(++seams));
 }
 
 TEST(CableFreeSpace, PartBodiesBlockTheTopOnly)

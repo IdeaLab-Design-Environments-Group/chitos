@@ -1,5 +1,6 @@
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -11,6 +12,7 @@
 
 #include "chitos/design.hpp"
 #include "chitos/export.hpp"
+#include "chitos/part_table.hpp"
 
 namespace {
 
@@ -20,6 +22,7 @@ int usage()
 {
     std::cerr << "usage: chitos tiles in.json out.json\n"
                  "       chitos pattern in.json out.json\n"
+                 "       chitos parts out.json [--footprints dir]\n"
                  "       chitos route design.json out.json [--footprints dir]\n";
     return bad_input;
 }
@@ -46,6 +49,24 @@ chitos::footprint_texts read_footprints(const chitos::design& d, const std::stri
         if (std::ifstream in{dir + "/" + p.footprint + ".kicad_mod", std::ios::binary}; in)
             out[p.footprint] = {std::istreambuf_iterator<char>{in}, {}};
     return out;
+}
+
+int list_parts(const std::string& out, const std::string& dir)
+{
+    chitos::footprint_texts all;
+    for (const auto& file : std::filesystem::directory_iterator{dir})
+        if (file.path().extension() == ".kicad_mod") all[file.path().stem().string()] = read_text(file.path().string());
+    const auto table = chitos::part_table(all, {});
+    std::ofstream file{out};
+    // a line for each part keeps diffs readable
+    const char* before = "{\n";
+    for (const auto& [name, part] : table.items()) {
+        file << before << nlohmann::json(name) << ": " << part.dump();
+        before = ",\n";
+    }
+    file << "\n}\n";
+    if (!file) throw std::runtime_error{"cannot write " + out};
+    return verified;
 }
 
 std::string summary(const chitos::solution& s)
@@ -94,6 +115,8 @@ int main(int argc, char** argv)
     try {
         if (args.size() == 3 && args[0] == "tiles") return make_tiles(args[1], args[2]);
         if (args.size() == 3 && args[0] == "pattern") return join_pattern(args[1], args[2]);
+        if (args.size() == 2 && args[0] == "parts") return list_parts(args[1], CHITOS_FOOTPRINT_DIR);
+        if (args.size() == 4 && args[0] == "parts" && args[2] == "--footprints") return list_parts(args[1], args[3]);
         if (args.size() == 3 && args[0] == "route") return route(args[1], args[2], CHITOS_FOOTPRINT_DIR);
         if (args.size() == 5 && args[0] == "route" && args[3] == "--footprints") return route(args[1], args[2], args[4]);
     } catch (const std::exception& e) {

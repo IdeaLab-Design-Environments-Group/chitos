@@ -6,14 +6,18 @@ import {
   orientFaces,
   weldVertices,
 } from "../../../src/pipeline/conditioning.js";
-import { parseMesh } from "../../../src/pipeline/import.js";
 import { buildTopology, eulerCharacteristic } from "../../../src/pipeline/mesh.js";
 import type { TriMesh } from "../../../src/pipeline/types.js";
-import { makeCube, makeIcosphere, toAsciiStl } from "./fixtures/targets.js";
+import { makeCube, makeIcosphere } from "./fixtures/targets.js";
+
+/** Three corners of its own for every triangle, as in an STL file */
+function soupOf({ vertices, faces }: TriMesh): TriMesh {
+  return { vertices: faces.flatMap((face) => face.map((v) => vertices[v])), faces: faces.map((_, f) => [3 * f, 3 * f + 1, 3 * f + 2]) };
+}
 
 describe("weldVertices", () => {
   it("welds STL soup back to the cube's 8 vertices", () => {
-    const soup = parseMesh(toAsciiStl(makeCube()), "stl");
+    const soup = soupOf(makeCube());
     const { mesh, report } = weldVertices(soup);
     expect(mesh.vertices.length).toBe(8);
     expect(report.changed).toBe(36 - 8);
@@ -100,7 +104,7 @@ describe("dropDegenerates", () => {
 
 describe("condition (composed)", () => {
   it("turns cube STL soup into a clean closed manifold", () => {
-    const soup = parseMesh(toAsciiStl(makeCube()), "stl");
+    const soup = soupOf(makeCube());
     const { mesh, reports } = condition(soup);
     expect(reports.map((r) => r.pass)).toEqual(["weld", "degenerate", "components", "orient"]);
     const topo = buildTopology(mesh);

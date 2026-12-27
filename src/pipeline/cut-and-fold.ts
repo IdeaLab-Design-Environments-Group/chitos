@@ -24,7 +24,7 @@ const ROUNDING = 1e-6;
 const PLANS = 16;
 /** ms for the plans after the first */
 const PLANNING_TIME = 3000;
-/** mm round the sheet, as kirigamize leaves */
+/** mm round the sheet, as kiri leaves */
 const MARGIN = 5;
 /** Share of a mesh's extent by which the corners of a flat face may be off its plane, as in the core */
 const OFF_PLANE = 1e-4;
@@ -69,9 +69,9 @@ interface Attempt {
 export class CutAndFoldError extends Error {}
 
 /**
- * Cuts a surface of flat polygons and lays it out by the stages of kirigamize.
+ * Cuts a surface of flat polygons and lays it out by the stages of kiri.
  * Polygons stay whole, as one rigid tile each, unless cutting through them loses less of the surface to vents.
- * Give the mesh the surface was made of to get the very sheet of kirigamize: the order and size of its triangles
+ * Give the mesh the surface was made of to get the very sheet of kiri: the order and size of its triangles
  * decide between equal cuts and how the sheet lies. It is left aside if its flat faces are not the polygons.
  * Throws CutAndFoldError if a piece cannot be laid flat in one sheet, or little of the surface would be left.
  */
@@ -178,7 +178,7 @@ function piecesOf({ mesh, tileOf, scale }: TiledMesh): TiledMesh[] {
 }
 
 /**
- * Takes the plan of kirigamize if that needs no vents and leaves every tile whole.
+ * Takes the plan of kiri if that needs no vents and leaves every tile whole.
  * Else keeps tiles whole unless cutting through them saves more of the surface.
  */
 function layFlat(piece: TiledMesh): Layout {
@@ -218,7 +218,7 @@ function attempt(piece: TiledMesh, how: Attempt): Layout | PipelineError {
   }
 }
 
-/** The stages of kirigamize up to the placed sheet, with its defaults, then the sheet in mm */
+/** The stages of kiri up to the placed sheet, with its defaults, then the sheet in mm */
 function cutPiece({ mesh: piece, tileOf, scale: mm }: TiledMesh, { wholeTiles, variant, deadline }: Attempt): Layout {
   const conditioned = condition(piece).mesh;
   if (conditioned.faces.length !== piece.faces.length) throw new PipelineError("conditioning", "a tile is too narrow to unfold");

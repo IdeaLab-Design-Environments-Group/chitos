@@ -1,5 +1,7 @@
 #include "chitos/overlap.hpp"
 
+#include "chitos/plane.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -8,15 +10,6 @@ namespace chitos {
 namespace {
 
 constexpr double parallel_angle = M_PI / 6;
-
-double point_segment(const vec2& p, const vec2& a, const vec2& b)
-{
-    const vec2 d = b - a;
-    const double t = d.squaredNorm() > 0 ? std::clamp((p - a).dot(d) / d.squaredNorm(), 0.0, 1.0) : 0.0;
-    return (p - (a + t * d)).norm();
-}
-
-double cross2(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
 
 // Whether two segments cross at a point inside both.
 bool segments_cross(const vec2& a0, const vec2& a1, const vec2& b0, const vec2& b1)
@@ -46,7 +39,7 @@ double strip_overlap(const vec2& a0, const vec2& a1, const vec2& b0, const vec2&
     double close = 0;
     for (int i = 0; i < samples; ++i) {
         const vec2 q = a0 + da * ((cable + (i + 0.5) * ds) / len);
-        if (point_segment(q, b0, b1) < strip_touch_fraction * cable) close += ds;
+        if (segment_distance(q, b0, b1) < strip_touch_fraction * cable) close += ds;
     }
     return close;
 }
@@ -63,8 +56,8 @@ bool cables_clash(const vec2& a0, const vec2& a1, const vec2& b0, const vec2& b1
         for (const vec2& b : {b0, b1})
             if ((a - b).norm() < rounding) return same_strip(a0, a1, b0, b1, cable);
     if (segments_cross(a0, a1, b0, b1)) return true;
-    return std::min({point_segment(a0, b0, b1), point_segment(a1, b0, b1), point_segment(b0, a0, a1),
-                     point_segment(b1, a0, a1)}) < cable - rounding;
+    return std::min({segment_distance(a0, b0, b1), segment_distance(a1, b0, b1), segment_distance(b0, a0, a1),
+                     segment_distance(b1, a0, a1)}) < cable - rounding;
 }
 
 }  // namespace chitos

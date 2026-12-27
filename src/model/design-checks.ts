@@ -54,18 +54,6 @@ export function pinsOf(design: Design, joint: number): number | null {
   return design.jointPins[joint] ?? null;
 }
 
-/** What the router takes for a joint without a choice: a pin for each net that tiles share, as far as they fit */
-export function autoPins(design: Design, { maxPins }: Joint): number {
-  return Math.max(MIN_JOINT_PINS, Math.min(sharedNets(design), maxPins, MAX_JOINT_PINS));
-}
-
-function sharedNets({ parts, pads }: Design): number {
-  const tileOf = new Map(parts.map((p) => [p.id, p.tile]));
-  const tiles = new Map<string, Set<number | undefined>>();
-  for (const { part, net } of pads) tiles.set(net, (tiles.get(net) ?? new Set()).add(tileOf.get(part)));
-  return [...tiles.values()].filter((on) => on.size > 1).length;
-}
-
 /** Lowers pin counts the joints no longer have room for, to automatic where no connector fits */
 export function fitJointPins(design: Design, joints: readonly Joint[]): Design {
   const jointPins = design.jointPins.slice(0, joints.length).map((pins, i) => {

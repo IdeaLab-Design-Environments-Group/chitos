@@ -38,6 +38,9 @@ double folded_area(const net& n);
 // Whether two simple polygons share area; touching is allowed.
 bool polygons_overlap(const std::vector<vec2>& a, const std::vector<vec2>& b);
 
+// An OBJ file of v and f lines, unfolded.
+net load_obj_net(const std::string& path, double scale = 1.0);
+
 }  // namespace chitos::fixtures
 
 #endif  // CHITOS_TESTS_MESH_FIXTURES_HPP

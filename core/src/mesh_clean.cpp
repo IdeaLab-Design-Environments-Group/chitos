@@ -139,8 +139,6 @@ int close_cracks(const std::vector<vec3>& points, std::vector<std::vector<int>>&
     return added;
 }
 
-double cross2(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
-
 // Cuts a face into triangles by clipping the best shaped ear each time.
 class ear_clipper {
 public:
@@ -222,11 +220,6 @@ struct union_find {
         parent[std::max(a, b)] = std::min(a, b);
     }
 };
-
-vec3 normal_of(const tri_mesh& m, const std::array<int, 3>& t)
-{
-    return (m.points[t[1]] - m.points[t[0]]).cross(m.points[t[2]] - m.points[t[0]]);
-}
 
 // Volume seen from the middle of the surface; positive if the faces look outwards.
 double enclosed_volume(const tri_mesh& m, const std::vector<int>& tris)
@@ -341,6 +334,11 @@ void orient(tri_mesh& m, std::vector<std::string>& notes)
 }
 
 }  // namespace
+
+vec3 normal_of(const tri_mesh& m, const std::array<int, 3>& t)
+{
+    return (m.points[t[1]] - m.points[t[0]]).cross(m.points[t[2]] - m.points[t[0]]);
+}
 
 double extent_of(const std::vector<vec3>& points)
 {

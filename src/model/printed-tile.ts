@@ -1,11 +1,12 @@
 import { cableSizes } from "./cable-geometry.js";
 import { drillings } from "./export-drill.js";
 import { housingFootprints } from "./export-seats.js";
-import { courtyard, insetPolygon, sideGaps } from "./net-outlines.js";
+import { courtyard } from "./net-outlines.js";
 import type { NetScene } from "./net-scene.js";
 import type { Tile, Vec2 } from "./route-result.js";
-import { TILE_INSET_FRAC } from "./tile-subdiv.js";
 
+/** Share of its size by which kiri shrinks a printed tile towards its middle */
+const TILE_INSET_FRAC = 0.16;
 /** Tile kept between a hinge gap and whatever sits beside it */
 const RIM = 0.8;
 /** A shallower gap is not worth drawing */
@@ -72,11 +73,10 @@ function drawnBack([p, q]: readonly [Vec2, Vec2], { flat }: Tile, side: number, 
 export function printedTiles(scene: NetScene): Vec2[][] {
   const all = obstacles(scene);
   return scene.faces.map((tile) => {
-    const gaps = sideGaps(tile, scene.joints);
-    const plate = insetPolygon(tile.flat, gaps);
+    const { plate, sides } = tile;
     const beside = all.filter((o) => o.face === tile.id);
     return plate.flatMap((p, k) => {
-      const back = tile.sides[k]!.kind === "hinge" ? drawnBack([p, plate[(k + 1) % plate.length]!], tile, k, gaps[k]!, beside) : null;
+      const back = sides[k]!.kind === "hinge" ? drawnBack([p, plate[(k + 1) % plate.length]!], tile, k, sides[k]!.gap, beside) : null;
       return back ? [p, back] : [p];
     });
   });

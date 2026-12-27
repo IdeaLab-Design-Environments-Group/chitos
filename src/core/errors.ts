@@ -1,6 +1,6 @@
 /** App error types tagged by domain so callers can branch on kind */
 
-export type ErrorDomain = "parse" | "pipeline" | "sim" | "io" | "create";
+export type ErrorDomain = "parse" | "pipeline" | "io" | "create";
 
 export class AppError extends Error {
   readonly domain: ErrorDomain;
@@ -19,9 +19,4 @@ export function toAppError(err: unknown, fallbackDomain: ErrorDomain, prefix?: s
   if (err instanceof AppError) return err;
   const message = err instanceof Error ? err.message : String(err);
   return new AppError(fallbackDomain, prefix ? `${prefix}: ${message}` : message, err);
-}
-
-/** The single bridge from a thrown value into the AppStore status line. */
-export function statusFromError(err: unknown, fallbackDomain: ErrorDomain = "io", prefix?: string): { msg: string; kind: "bad" } {
-  return { msg: toAppError(err, fallbackDomain, prefix).message, kind: "bad" };
 }

@@ -18,14 +18,12 @@ constexpr double eps = 1e-9;
 constexpr int circle_sides = 32;
 constexpr double least_inset = 0.05;  // share of the gaps below which a sliver keeps its outline
 
-double cross(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
-
 vec2 left_normal(const vec2& d) { return {-d.y(), d.x()}; }
 
 double signed_area(const polygon& ring)
 {
     double sum = 0;
-    for (std::size_t i = 0; i < ring.size(); ++i) sum += cross(ring[i], ring[(i + 1) % ring.size()]);
+    for (std::size_t i = 0; i < ring.size(); ++i) sum += cross2(ring[i], ring[(i + 1) % ring.size()]);
     return sum / 2;
 }
 
@@ -90,7 +88,7 @@ bool on_segment(const vec2& p, const vec2& a, const vec2& b)
     const vec2 d = b - a;
     const double len = d.norm();
     if (len < eps) return (p - a).norm() <= eps;
-    if (std::abs(cross(d, p - a)) / len > eps) return false;
+    if (std::abs(cross2(d, p - a)) / len > eps) return false;
     const double t = d.dot(p - a) / (len * len);
     return t >= -eps / len && t <= 1 + eps / len;
 }
@@ -107,7 +105,7 @@ int winding(const polygon& ring, const vec2& p)
     int w = 0;
     each_side(ring, [&](const vec2& a, const vec2& b) {
         if ((a.y() <= p.y()) == (b.y() <= p.y())) return;
-        const double side = cross(b - a, p - a);
+        const double side = cross2(b - a, p - a);
         if (a.y() <= p.y()) w += side > 0 ? 1 : 0;
         else w -= side < 0 ? 1 : 0;
     });
@@ -130,10 +128,10 @@ void add_crossings(const vec2& a, const vec2& b, const vec2& c, const vec2& d, s
     for (const vec2& q : {c, d})
         if (on_segment(q, a, b)) ts.push_back(ab.dot(q - a) / len2);
     const vec2 cd = d - c;
-    const double denom = cross(ab, cd);
+    const double denom = cross2(ab, cd);
     if (std::abs(denom) < eps) return;
-    const double t = cross(c - a, cd) / denom;
-    const double u = cross(c - a, ab) / denom;
+    const double t = cross2(c - a, cd) / denom;
+    const double u = cross2(c - a, ab) / denom;
     if (t > 0 && t < 1 && u >= 0 && u <= 1) ts.push_back(t);
 }
 
@@ -210,7 +208,7 @@ polygon inset(const polygon& ring, const std::vector<double>& gaps)
             const std::size_t before = (i + n - 1) % n;
             const vec2& e = normals[before];
             const vec2& f = normals[i];
-            const double det = cross(e, f);
+            const double det = cross2(e, f);
             // where the two moved sides meet; on a straight line they only move along
             const vec2 by = std::abs(det) < eps ? vec2{f * gaps[i]}
                                                 : vec2{(gaps[before] * f.y() - gaps[i] * e.y()) / det, (gaps[i] * e.x() - gaps[before] * f.x()) / det};
@@ -222,13 +220,6 @@ polygon inset(const polygon& ring, const std::vector<double>& gaps)
         if (intact) return out;
     }
     return ring;
-}
-
-double segment_distance(const vec2& q, const vec2& a, const vec2& b)
-{
-    const vec2 d = b - a;
-    const double t = d.squaredNorm() > 0 ? std::clamp((q - a).dot(d) / d.squaredNorm(), 0.0, 1.0) : 0.0;
-    return (q - (a + t * d)).norm();
 }
 
 bool well_inside(const polygon& ring, const vec2& p, double clearance)
@@ -258,12 +249,6 @@ polygon circle_polygon(const vec2& centre, double radius)
         out.push_back(centre + r * vec2(std::cos(a), std::sin(a)));
     }
     return out;
-}
-
-double shared_area(const polygon& a, const polygon& b)
-{
-    using namespace Clipper2Lib;
-    return std::abs(Area(Intersect({to_path(a)}, {to_path(b)}, FillRule::NonZero, clip_precision)));
 }
 
 double area(const region& r)
@@ -331,7 +316,7 @@ std::vector<corner> free_corners(const region& r)
             const vec2& next = ring[(i + 1) % n];
             const vec2 d_in = (here - prev).normalized();
             const vec2 d_out = (next - here).normalized();
-            if (cross(d_in, d_out) >= -eps) continue;
+            if (cross2(d_in, d_out) >= -eps) continue;
             corners.push_back({here, (left_normal(d_in) + left_normal(d_out)).normalized()});
         }
     });
@@ -365,7 +350,7 @@ int locate(const triangulation& t, const vec2& p)
         for (int k = 0; k < 3 && inside; ++k) {
             const vec2& a = t.vertices[v[k]];
             const vec2& b = t.vertices[v[(k + 1) % 3]];
-            inside = cross(b - a, p - a) >= -eps * (b - a).norm();
+            inside = cross2(b - a, p - a) >= -eps * (b - a).norm();
         }
         if (inside) return i;
     }

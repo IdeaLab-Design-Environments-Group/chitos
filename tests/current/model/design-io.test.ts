@@ -3,7 +3,7 @@ import Ajv from "ajv";
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../../src/core/errors.js";
 import { addPart, assignPad, newDesign, setJointPins } from "../../../src/model/design-commands.js";
-import { clearDraft, type DraftStorage, loadDraft, parseDesign, saveDraft, serializeDesign } from "../../../src/model/design-io.js";
+import { type DraftStorage, loadDraft, parseDesign, saveDraft, serializeDesign } from "../../../src/model/design-io.js";
 import type { Design } from "../../../src/model/design.js";
 
 const mesh = { vertices: [[0, 0, 0], [1.5, 0, 0], [0, 1, -2e-7]], faces: [[0, 1, 2]] } as const;
@@ -112,17 +112,14 @@ describe("draft", () => {
         if (v.length > limit) throw new DOMException("full", "QuotaExceededError");
         items.set(k, v);
       },
-      removeItem: (k) => void items.delete(k),
     };
   }
 
-  it("is kept until cleared", () => {
+  it("is kept", () => {
     const storage = memory();
     expect(loadDraft(storage)).toBeNull();
     saveDraft(storage, sample());
     expect(loadDraft(storage)).toEqual(sample());
-    clearDraft(storage);
-    expect(loadDraft(storage)).toBeNull();
   });
 
   it("says so when the browser has no room, and keeps the last one", () => {

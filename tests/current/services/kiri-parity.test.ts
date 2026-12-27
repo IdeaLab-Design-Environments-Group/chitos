@@ -4,14 +4,21 @@ import { EXAMPLE_MESHES } from "../../../src/model/example-meshes.js";
 import { area } from "../../../src/model/polygon.js";
 import { hingeGapDepth } from "../../../src/model/printed-tile.js";
 import type { TileSet, Vec2, Vec3 } from "../../../src/model/route-result.js";
-import { parseMesh } from "../../../src/pipeline/import.js";
-import { kirigamize } from "../../../src/pipeline/kirigamize.js";
 import { importMesh } from "../../../src/pipeline/mesh-import.js";
 import type { CoreFactory, CoreModule } from "../../../src/services/core-module.js";
 import { makeTiles } from "../../../src/services/make-tiles.js";
 
 const CORE = new URL("../../../public/core/chitos.mjs", import.meta.url);
 const LONGEST_EDGE = 70;
+
+/** Sheets as the kiri app lays out the examples, points in the units of the file */
+interface KiriSheet {
+  flat: Vec2[];
+  solid: Vec3[];
+  faces: number[][];
+  edges: { ends: [number, number]; faces: number[]; fold: number }[];
+}
+const KIRI = JSON.parse(readFileSync(new URL("../fixtures/kiri-sheets.json", import.meta.url), "utf8")) as Record<string, KiriSheet>;
 
 /** An edge of the sheet and where its ends are on the solid */
 interface Edge {
@@ -39,16 +46,17 @@ function volume(polygons: readonly (readonly Vec3[])[]): number {
 const kirisGap = (face: readonly Vec2[]): number =>
   0.16 * 2 * ((2 * area(face)) / face.reduce((sum, p, i) => sum + apart(p, face[(i + 1) % face.length]!), 0));
 
-function kirisSheet(bytes: Uint8Array): { edges: Edge[]; area: number } {
-  const { sheet } = kirigamize(parseMesh(bytes, "stl"), { verify: false });
-  const flat = sheet.vertices.map(({ x, y }): Vec2 => [x, y]);
-  const solid = sheet.goalPos.map(({ x, y, z }): Vec3 => [x, y, z]);
-  const edges = sheet.edges.flatMap(({ a, b, faces }, i): Edge[] => {
-    if (faces.length === 2 && Math.abs(sheet.foldAngle[i]!) < 1e-4) return [];
-    const gaps = faces.length === 2 ? faces.map((f) => kirisGap(sheet.faces[f]!.map((v) => flat[v]!))) : [];
-    return [{ kind: faces.length === 2 ? "hinge" : "cut", flat: [flat[a]!, flat[b]!], solid: [solid[a]!, solid[b]!], gaps }];
-  });
-  return { edges, area: sheet.faces.reduce((sum, f) => sum + area(f.map((v) => flat[v]!)), 0) };
+function kirisSheet(slug: string): { edges: Edge[]; area: number } {
+  const { flat, solid, faces, edges } = KIRI[slug]!;
+  const ringOf = (f: number): Vec2[] => faces[f]!.map((v) => flat[v]!);
+  return {
+    edges: edges.flatMap(({ ends: [a, b], faces: beside, fold }): Edge[] => {
+      if (beside.length === 2 && Math.abs(fold) < 1e-4) return [];
+      const gaps = beside.length === 2 ? beside.map((f) => kirisGap(ringOf(f))) : [];
+      return [{ kind: beside.length === 2 ? "hinge" : "cut", flat: [flat[a]!, flat[b]!], solid: [solid[a]!, solid[b]!], gaps }];
+    }),
+    area: faces.reduce((sum, _, f) => sum + area(ringOf(f)), 0),
+  };
 }
 
 const ourEdges = ({ faces }: TileSet): Edge[] => faces.flatMap(({ id, flat, folded, sides }) => sides.flatMap(({ kind, partnerFace }, k): Edge[] => {
@@ -69,21 +77,21 @@ describe.skipIf(!existsSync(CORE))("a tile set, made with the core that `npm run
   const tilesOf = async (file: string) => {
     const bytes = new Uint8Array(readFileSync(new URL(`../../../public/examples/${file}`, import.meta.url)));
     const mesh = await importMesh(file, bytes);
-    return { bytes, mesh, tiles: JSON.parse(makeTiles(core, JSON.stringify({ mesh, longestEdge: LONGEST_EDGE, maxTiles: 12 }))) as TileSet };
+    return { mesh, tiles: JSON.parse(makeTiles(core, JSON.stringify({ mesh, longestEdge: LONGEST_EDGE, maxTiles: 12 }))) as TileSet };
   };
 
   it("keeps whole the two end walls of the church tower, which kiri cuts at the eaves", async () => {
-    const { bytes, tiles } = await tilesOf("church-tower.stl");
-    const { edges } = kirisSheet(bytes);
+    const { tiles } = await tilesOf("church-tower.stl");
+    const { edges } = kirisSheet("church-tower");
     const eaves = edges.filter(({ kind, solid: [a, b] }) => kind === "cut" && [a, b].every((p) => Math.abs(p[2] - 1.05) < 1e-6) && Math.abs(a[1] - b[1]) < 1e-6);
     expect(eaves).toHaveLength(4);
     expect(tiles.faces.map((f) => f.flat.length).sort()).toEqual([4, 4, 4, 4, 4, 5, 5]);
     expect(tiles.notes).toEqual([]);
   });
 
-  it.each(EXAMPLE_MESHES.filter((m) => m.slug !== "church-tower"))("is the sheet that kiri cuts from the $title, as it lies there", async ({ file }) => {
-    const { bytes, mesh, tiles } = await tilesOf(file);
-    const kiri = kirisSheet(bytes);
+  it.each(EXAMPLE_MESHES.filter((m) => m.slug !== "church-tower"))("is the sheet that kiri cuts from the $title, as it lies there", async ({ slug, file }) => {
+    const { mesh, tiles } = await tilesOf(file);
+    const kiri = kirisSheet(slug);
     const scale = Math.sqrt(tiles.faces.reduce((sum, f) => sum + area(f.flat), 0) / kiri.area);
     const ours = ourEdges(tiles);
     const [from, to] = [lowest(kiri.edges), lowest(ours)];

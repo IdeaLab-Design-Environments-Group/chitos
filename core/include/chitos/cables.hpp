@@ -34,7 +34,10 @@ std::vector<obstacle> part_obstacles(const board& b, int face, layer_side side);
 // pass no housing whichever are chosen.
 face_sides clear_of_housings(const board& b, face_sides fs);
 
-// A face's tile as printed: smaller, so that folded neighbours do not meet. sideGaps in net-outlines.ts draws the same.
+// From each side of a face to its printed tile, so that folded neighbours do not meet.
+std::vector<double> side_gaps(const net& net, int face);
+
+// A face's tile as printed, side_gaps smaller. The app draws and prints the same from the faces' plates.
 polygon printed_tile(const net& net, int face);
 
 // Part pad outlines on a face, in face coordinates.

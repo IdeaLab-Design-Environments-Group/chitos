@@ -1,4 +1,5 @@
 #include "chitos/pogo.hpp"
+#include "chitos/plane.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,8 +17,6 @@ namespace {
 
 constexpr int fewest_pins = 2;  // EDAC MPM/MPF VB0
 constexpr int most_pins = 5;
-
-vec3 lift(const vec2& p) { return {p.x(), p.y(), 0}; }
 
 vec2 inward_normal(const face& f, int side)
 {

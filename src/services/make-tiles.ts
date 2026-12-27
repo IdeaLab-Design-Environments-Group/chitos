@@ -10,7 +10,7 @@ const SHEETS_NOTE = /^laid out as \d+ sheets$/;
 /**
  * Tiles as JSON, or {error}. A {pattern} is joined as it is.
  * From {mesh, longestEdge, maxTiles} the core makes the surface, which is then cut and folded unless its own unfolding will do.
- * A mesh the core has nothing to say about is itself cut, so that the sheet is the one of kirigamize.
+ * A mesh the core has nothing to say about is itself cut, so that the sheet is the one of kiri.
  */
 export function makeTiles(core: Pick<CoreModule, "tiles" | "pattern">, input: string, coreUnfolding = false): string {
   const given = JSON.parse(input) as { mesh: PolyMesh } | { pattern: unknown };

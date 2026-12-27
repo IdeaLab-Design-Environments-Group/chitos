@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addPart, assignPad, movePart, newDesign, setJointPins } from "../../../src/model/design-commands.js";
-import { autoPins, fitJointPins, partProblems, pinChoices, pinsOf, routeBlocker } from "../../../src/model/design-checks.js";
+import { fitJointPins, partProblems, pinChoices, pinsOf, routeBlocker } from "../../../src/model/design-checks.js";
 import type { Joint, Tile } from "../../../src/model/route-result.js";
 
 const faces = [{ id: 0, flat: [[0, 0], [50, 0], [50, 50], [0, 50]] }] as unknown as Tile[];
@@ -55,24 +55,6 @@ describe("joint pins", () => {
     expect(pinsOf(setJointPins(empty, 0, 4), 0)).toBe(4);
     expect(pinsOf(empty, 0)).toBeNull();
     expect(pinsOf(setJointPins(empty, 1, 4), 0)).toBeNull();
-  });
-
-  /** `count` nets, each between a part on tile 0 and one on tile 1, and one net that stays on tile 0 */
-  const shared = (count: number) => {
-    const names = Array.from({ length: count }, (_, i) => `N${i}`);
-    const parts = names.flatMap((n) => [{ id: `A${n}`, tile: 0 }, { id: `B${n}`, tile: 1 }]);
-    const pads = parts.map(({ id }) => ({ part: id, pad: "1", net: id.slice(1) }));
-    return {
-      ...empty,
-      parts: [...parts, { id: "X", tile: 0 }, { id: "Y", tile: 0 }].map((p) => ({ ...p, footprint: "LED_1206", pos: [0, 0] as const, rot: 0 })),
-      pads: [...pads, { part: "X", pad: "1", net: "HOME" }, { part: "Y", pad: "1", net: "HOME" }],
-    };
-  };
-
-  it("takes a pin for each net that tiles share, as far as the joint has room", () => {
-    expect([0, 2, 3, 5, 7].map((count) => autoPins(shared(count), joint(5)))).toEqual([2, 2, 3, 5, 5]);
-    expect(autoPins(shared(4), joint(3))).toBe(3);
-    expect(autoPins(shared(4), joint(0))).toBe(2);
   });
 
   it("lowers choices that no longer fit, and drops one where nothing fits", () => {

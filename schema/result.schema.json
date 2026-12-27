@@ -149,6 +149,7 @@
           "sheet",
           "parent",
           "flat",
+          "plate",
           "folded",
           "rotation",
           "offset",
@@ -195,7 +196,8 @@
               "required": [
                 "kind",
                 "partnerFace",
-                "partnerSide"
+                "partnerSide",
+                "gap"
               ],
               "additionalProperties": false,
               "properties": {
@@ -214,6 +216,10 @@
                 "partnerSide": {
                   "type": "integer",
                   "minimum": -1
+                },
+                "gap": {
+                  "description": "From this side to the printed tile, wider where two tiles close onto their outer sides",
+                  "type": "number"
                 }
               }
             }
@@ -255,6 +261,14 @@
             "description": "Connected flat piece this tile belongs to",
             "type": "integer",
             "minimum": 0
+          },
+          "plate": {
+            "description": "The printed tile: flat with side k moved in by sides[k].gap, corner by corner",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/vec2"
+            },
+            "minItems": 3
           }
         }
       }
@@ -801,6 +815,7 @@
         "type": "object",
         "required": [
           "id",
+          "name",
           "faceA",
           "sideA",
           "faceB",
@@ -847,6 +862,10 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 5
+          },
+          "name": {
+            "description": "Such as seam 2 or hinge 1, as in the threading steps",
+            "type": "string"
           }
         }
       }

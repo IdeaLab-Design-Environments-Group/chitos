@@ -8,7 +8,7 @@ import type { Vec2, Vec3 } from "./route-result.js";
 const VERSION = 1;
 const DRAFT_KEY = "chitos.draft";
 
-export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type DraftStorage = Pick<Storage, "getItem" | "setItem">;
 
 export const serializeDesign = (design: Design): string => JSON.stringify(design);
 
@@ -44,10 +44,6 @@ export function saveDraft(storage: DraftStorage, design: Design): void {
 export function loadDraft(storage: DraftStorage): Design | null {
   const text = storage.getItem(DRAFT_KEY);
   return text === null ? null : parseDesign(text);
-}
-
-export function clearDraft(storage: DraftStorage): void {
-  storage.removeItem(DRAFT_KEY);
 }
 
 function readDesign(json: unknown): Design {

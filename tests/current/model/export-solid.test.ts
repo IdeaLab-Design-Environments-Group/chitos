@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TILE_THICK } from "../../../src/model/cable-geometry.js";
 import { tilesStl, tileSolids } from "../../../src/model/export-solid.js";
 import { applyPose, foldPoses } from "../../../src/model/fold-pose.js";
-import { insetPolygon, sideGaps, stadium } from "../../../src/model/net-outlines.js";
+import { stadium } from "../../../src/model/net-outlines.js";
 import type { NetScene } from "../../../src/model/net-scene.js";
 import { area } from "../../../src/model/polygon.js";
 import type { PogoConnector, Vec2, Vec3 } from "../../../src/model/route-result.js";
@@ -30,7 +30,7 @@ const boundsOf = (points: readonly Vec3[]): [Vec3, Vec3] =>
   [Math.min, Math.max].map((pick) => [0, 1, 2].map((k) => points.reduce((v, p) => pick(v, p[k]!), points[0]![k]!))) as unknown as [Vec3, Vec3];
 const inBounds = ([low, high]: [Vec3, Vec3], p: Vec3): boolean => p.every((v, k) => v >= low[k]! && v <= high[k]!);
 
-const plate = (scene: NetScene, i: number): number => area(insetPolygon(scene.faces[i]!.flat, sideGaps(scene.faces[i]!, scene.joints)));
+const plate = (scene: NetScene, i: number): number => area(scene.faces[i]!.plate);
 /** A round hole drawn as 32 sides about the circle */
 const drilled = (diameter: number): number => 32 * (diameter / 2) ** 2 * Math.tan(Math.PI / 32);
 

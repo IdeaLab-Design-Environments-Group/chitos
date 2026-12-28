@@ -39,7 +39,7 @@ type Row = Omit<FabFootprint, "name" | "courtyard" | "body"> & { courtyard: Exte
 
 const box = ([x0, y0, x1, y1]: Extent): Box => ({ min: [x0, y0], max: [x1, y1] });
 
-/** Written by `npm run parts` from footprints/fab */
+/** Written by `npm run parts` from core/footprints/fab */
 const PARTS = new Map(Object.entries(table as unknown as Record<string, Row>).map(([name, row]): [string, FabFootprint] =>
   [name, { ...row, name, courtyard: box(row.courtyard), body: box(row.body) }]));
 

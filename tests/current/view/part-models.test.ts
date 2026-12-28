@@ -26,7 +26,7 @@ describe("partMatrix", () => {
 
 describe("the LED model", () => {
   it("lies along footprint x, above the tile", () => {
-    const model = JSON.parse(readFileSync("public/models/LED_1206.json", "utf8")) as PartModel;
+    const model = JSON.parse(readFileSync("public/parts/LED_1206.json", "utf8")) as PartModel;
     const m = modelMatrix(model);
     const box = new THREE.Box3();
     for (const { position } of model.meshes) for (let i = 0; i < position.length; i += 3) {
@@ -48,7 +48,7 @@ describe("loadPartModels", () => {
     expect(partModel("Known")).toEqual(base);
     expect(partModel("Missing")).toBeNull();
     expect(await loadPartModels(["Known", "Missing"])).toBe(false);
-    expect(fetch.mock.calls.map((c) => c[0])).toEqual(["models/Known.json", "models/Missing.json"]);
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual(["parts/Known.json", "parts/Missing.json"]);
   });
 
   it("does without a model when the page answers with something else", async () => {

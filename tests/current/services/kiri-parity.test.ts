@@ -75,7 +75,7 @@ describe.skipIf(!existsSync(CORE))("a tile set, made with the core that `npm run
   });
 
   const tilesOf = async (file: string) => {
-    const bytes = new Uint8Array(readFileSync(new URL(`../../../models/${file}`, import.meta.url)));
+    const bytes = new Uint8Array(readFileSync(new URL(`../../../public/examples/models/${file}`, import.meta.url)));
     const mesh = await importMesh(file, bytes);
     const made = JSON.parse(makeTiles(core, JSON.stringify({ mesh, longestEdge: LONGEST_EDGE, maxTiles: 12 }))) as MadeTiles;
     return { mesh, tiles: made.tiles, pattern: made.pattern };

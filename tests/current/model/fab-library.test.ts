@@ -5,7 +5,7 @@ import { COIN_CELL_HOLDER, FAB_NAMES, fabFootprint, wireable } from "../../../sr
 // core/tests/part_table_test.cpp checks the table itself against the files
 describe("fab library", () => {
   it("has every footprint file under its KiCad name", () => {
-    const files = readdirSync(new URL("../../../footprints/fab/", import.meta.url)).filter((f) => f.endsWith(".kicad_mod")).map((f) => f.replace(".kicad_mod", ""));
+    const files = readdirSync(new URL("../../../core/footprints/fab/", import.meta.url)).filter((f) => f.endsWith(".kicad_mod")).map((f) => f.replace(".kicad_mod", ""));
     expect([...FAB_NAMES].sort()).toEqual(files.sort());
     expect(fabFootprint("no such part")).toBeUndefined();
     expect(fabFootprint("toString")).toBeUndefined();

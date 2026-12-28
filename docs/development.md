@@ -2,8 +2,6 @@
 
 Design electronics on rigid tiles that fold into a solid: load an FKLD pattern or a mesh, place parts, wire the nets, press Route, fold it, thread it, export it. Cables run on the tiles and through holes, and pogo connectors join tiles where they meet. Everything runs in the browser: <https://idealab-design-environments-group.github.io/chitos/>
 
-How a mesh is cut: [cut and fold](cut-and-fold.md).
-
 ## Run it
 
 Needs Node 20 and, for the core, CMake, Ninja and Emscripten (`brew install cmake ninja emscripten`).
@@ -18,8 +16,8 @@ npm run dev
 |---|---|
 | `npm run build` | type check, then the site into `dist/` |
 | `npm test` | app tests. Those that need the core are skipped until `npm run wasm` has run |
-| `npm run parts` | writes `src/model/fab-parts.generated.json` from `footprints/fab/*.kicad_mod` |
-| `npm run examples` | makes `public/examples/*.fkld` and their pictures from `models/*.stl`. Circuits that changed are routed with `core/build/chitos` |
+| `npm run parts` | writes `src/model/fab-parts.generated.json` from `core/footprints/fab/*.kicad_mod` |
+| `npm run examples` | makes `public/examples/*.fkld` and their pictures from `public/examples/models/*.stl`. Circuits that changed are routed with `core/build/chitos` |
 | `npm run models` | converts the 3D models of the parts |
 
 The core on its own:
@@ -37,25 +35,27 @@ Designs are [FKLD](https://github.com/IdeaLab-Design-Environments-Group/FKLD) fi
 
 An FKLD or FOLD file without a circuit opens too if it has a folded form, scaled to 70 mm along its longest side. A mesh is made that large and cut into at most 12 tiles.
 
-The circuits of the microcontroller examples are listed in `scripts/example-circuits.ts`.
+The circuits of the microcontroller examples are listed in `scripts/examples/circuits.ts`.
 
 ## Layout
 
 ```text
-core/          C++ core: mesh to tiles, KiCad footprints, router, checks. Command line and WASM
-schema/        JSON between core and app
-footprints/    KiCad fab library
-models/        meshes of the examples
-src/core/      errors and vectors, imports nothing
-src/model/     design, commands, exports
-src/pipeline/  mesh files, cut and fold
-src/services/  the core in a worker
-src/view/      DOM, SVG, three.js
+core/             C++ core: mesh to tiles, router, checks. Command line and WASM
+core/footprints/  KiCad fab library
+core/schema/      JSON between core and app
+public/examples/  FKLD files, their pictures, and the meshes both are made from
+public/parts/     3D models of parts
+scripts/          builds the WASM, the examples and the part models
+src/core/         errors and vectors, imports nothing
+src/model/        design, commands, exports
+src/pipeline/     mesh files, cut and fold
+src/services/     the core in a worker
+src/view/         DOM, SVG, three.js
 src/controller/
-tests/current/ app tests, core/tests/ core tests
+tests/current/    app tests, core/tests/ core tests
 ```
 
-A layer imports only those above it in this list, except that views and services do not import each other and views do not import the pipeline (`tests/current/architecture`). The core alone reads footprints, joins tiles, names joints and outlines printed tiles; the app takes these from its JSON.
+A layer of `src/` imports only those above it in this list, except that views and services do not import each other and views do not import the pipeline (`tests/current/architecture`). The core alone reads footprints, joins tiles, names joints and outlines printed tiles; the app takes these from its JSON.
 
 Every push to `main` publishes the site (`.github/workflows/deploy.yml`).
 

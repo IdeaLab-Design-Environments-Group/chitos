@@ -17,7 +17,7 @@
     "test:view": "vitest run tests/current/view",
     "parts": "cmake -S core -B core/build -G Ninja && cmake --build core/build --target chitos_cli && core/build/chitos parts src/model/fab-parts.generated.json",
     "wasm": "sh scripts/build-wasm.sh",
-    "examples": "vite-node scripts/make-examples.ts",
+    "examples": "vite-node scripts/examples/make-examples.ts",
     "models": "node scripts/convert-models.mjs"
   },
   "devDependencies": {

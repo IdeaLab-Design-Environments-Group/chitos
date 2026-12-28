@@ -1,4 +1,4 @@
-/** public/examples/<slug>.fkld with pictures/<model>.svg and <model>-flat.svg, made from models/<model>.stl by `npm run examples` */
+/** public/examples/<slug>.fkld with pictures/<model>.svg and <model>-flat.svg, made from models/<model>.stl there by `npm run examples` */
 export interface Example {
   slug: string;
   title: string;
@@ -18,7 +18,7 @@ export const CIRCUIT_EXAMPLES: readonly Example[] = [
   { slug: "church-tower", title: "Church tower" },
 ];
 
-/** Their circuits are in scripts/example-circuits.ts */
+/** Their circuits are in scripts/examples/circuits.ts */
 export const BOARD_EXAMPLES: readonly Example[] = [
   { slug: "mood-light", title: "Mood light", model: "tetrahedron", about: "XIAO board and three WS2812B pixels" },
   { slug: "pixel-cube", title: "Pixel cube", model: "cube", about: "XIAO board, button and five WS2812B pixels, one a side" },

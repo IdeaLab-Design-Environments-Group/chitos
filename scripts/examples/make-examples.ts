@@ -2,14 +2,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseDesign, serializeDesign } from "../src/model/design-io.js";
-import type { Design } from "../src/model/design.js";
-import { BOARD_EXAMPLES, CIRCUIT_EXAMPLES, modelOf, TRACEFORM_1_EXAMPLES } from "../src/model/examples.js";
-import type { RouteResult } from "../src/model/route-result.js";
+import { parseDesign, serializeDesign } from "../../src/model/design-io.js";
+import type { Design } from "../../src/model/design.js";
+import { BOARD_EXAMPLES, CIRCUIT_EXAMPLES, modelOf, TRACEFORM_1_EXAMPLES } from "../../src/model/examples.js";
+import type { RouteResult } from "../../src/model/route-result.js";
 import { makeExample, type MadeExample } from "./make-example.js";
 
-const EXAMPLES = resolve(import.meta.dirname, "../public/examples");
-const ROUTER = resolve(import.meta.dirname, "../core/build/chitos");
+const EXAMPLES = resolve(import.meta.dirname, "../../public/examples");
+const ROUTER = resolve(import.meta.dirname, "../../core/build/chitos");
 
 /** The routing in the example's file if that is still of this design, since routing takes up to a few minutes */
 function routingOf(path: string, { design, tiles }: MadeExample): RouteResult {

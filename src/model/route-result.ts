@@ -1,4 +1,4 @@
-/** What the C++ router returns, see schema/result.schema.json and schema/tiles.schema.json. mm and rad. */
+/** What the C++ router returns, see core/schema/result.schema.json and core/schema/tiles.schema.json. mm and rad. */
 
 export type Vec2 = readonly [number, number];
 export type Vec3 = readonly [number, number, number];

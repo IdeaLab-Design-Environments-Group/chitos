@@ -9,13 +9,13 @@
 // JSON for the app.
 namespace chitos {
 
-// schema/result.schema.json
+// core/schema/result.schema.json
 nlohmann::json result_json(const solution& s);
 
 // {tiles, notes}, each tile with its corners flat and folded.
 nlohmann::json surface_json(const tile_surface& surface);
 
-// schema/tiles.schema.json without the notes, which the app gathers.
+// core/schema/tiles.schema.json without the notes, which the app gathers.
 nlohmann::json net_json(const net& n);
 
 }  // namespace chitos

@@ -3,7 +3,7 @@ import Ajv from "ajv";
 import { describe, expect, it } from "vitest";
 
 const read = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"));
-const compile = (name: string) => new Ajv({ allErrors: true, strict: false }).compile(read(`schema/${name}.schema.json`) as object);
+const compile = (name: string) => new Ajv({ allErrors: true, strict: false }).compile(read(`core/schema/${name}.schema.json`) as object);
 
 describe("router contracts", () => {
   it.each(["tetra", "cube"])("%s fixtures match the result and tiles schemas", (shape) => {

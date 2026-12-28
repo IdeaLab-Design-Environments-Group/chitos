@@ -49,7 +49,7 @@ const loading = new Map<string, Promise<boolean>>();
 async function load(footprint: string): Promise<boolean> {
   let model: PartModel | null = null;
   try {
-    const response = await fetch(`models/${encodeURIComponent(footprint)}.json`);
+    const response = await fetch(`parts/${encodeURIComponent(footprint)}.json`);
     // a dev server answers a missing file with the page itself, which does not parse
     if (response.ok) model = (await response.json()) as PartModel;
   } catch {

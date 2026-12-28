@@ -12,7 +12,7 @@
 #include "chitos/net.hpp"
 #include "chitos/params.hpp"
 
-// The router's input, as schema/design.schema.json describes it.
+// The router's input, as core/schema/design.schema.json describes it.
 namespace chitos {
 
 // A design that cannot be built, said the way the person who drew it can act on.

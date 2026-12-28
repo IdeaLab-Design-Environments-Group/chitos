@@ -101,7 +101,7 @@ target_include_directories(kicad PUBLIC third_party/kicad)
 target_link_libraries(chitos PRIVATE kicad)
 target_compile_options(chitos PRIVATE -Wall -Wextra -Wpedantic)
 
-set(CHITOS_FOOTPRINT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../footprints/fab")
+set(CHITOS_FOOTPRINT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/footprints/fab")
 if(EMSCRIPTEN)
   add_executable(chitos_wasm src/wasm_main.cpp)
   set_target_properties(chitos_wasm PROPERTIES OUTPUT_NAME chitos SUFFIX .mjs)

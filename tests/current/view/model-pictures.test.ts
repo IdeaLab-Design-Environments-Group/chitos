@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CIRCUITS } from "../../../scripts/example-circuits.js";
+import { CIRCUITS } from "../../../scripts/examples/circuits.js";
 import { CORE } from "../../../scripts/load-core.js";
-import { makeExample } from "../../../scripts/make-example.js";
-import { modelPictures } from "../../../scripts/model-pictures.js";
+import { makeExample } from "../../../scripts/examples/make-example.js";
+import { modelPictures } from "../../../scripts/examples/model-pictures.js";
 import { parseDesign, serializeDesign } from "../../../src/model/design-io.js";
 import { BOARD_EXAMPLES, CIRCUIT_EXAMPLES, modelOf, TRACEFORM_1_EXAMPLES } from "../../../src/model/examples.js";
 import type { Vec2 } from "../../../src/model/route-result.js";

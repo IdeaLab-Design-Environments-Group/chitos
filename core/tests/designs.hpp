@@ -10,7 +10,7 @@
 
 namespace chitos::testing {
 
-// Every footprint of footprints/fab.
+// Every footprint of core/footprints/fab.
 const footprint_texts& fab_library();
 footprint_info fab_footprint(const std::string& name);
 

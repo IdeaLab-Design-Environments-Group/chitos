@@ -27,7 +27,7 @@ TEST(PartTable, HasEveryFootprintOfTheLibrary)
 
 TEST(PartTable, OfTheAppIsUpToDate)
 {
-    std::ifstream file{CHITOS_FOOTPRINT_DIR "/../../src/model/fab-parts.generated.json"};
+    std::ifstream file{CHITOS_FOOTPRINT_DIR "/../../../src/model/fab-parts.generated.json"};
     EXPECT_TRUE(nlohmann::ordered_json::parse(file) == table()) << "run `npm run parts`";
 }
 

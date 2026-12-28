@@ -1,4 +1,4 @@
-/** A circuit on a cut and folded pattern, also the router's input. See schema/design.schema.json. mm and degrees. */
+/** A circuit on a cut and folded pattern, also the router's input. See core/schema/design.schema.json. mm and degrees. */
 import type { Vec2, Vec3 } from "./route-result.js";
 
 export interface PolyMesh {

@@ -148,7 +148,7 @@ describe("NetModel", () => {
     const lit = (scene: NetScene): number => meshes(named(new NetModel(scene), "body")[1]!).length;
     const scene = routedScene("tetra");
     expect(lit(scene)).toBe(1);
-    vi.stubGlobal("fetch", async () => ({ ok: true, json: async () => JSON.parse(readFileSync("public/models/LED_1206.json", "utf8")) }));
+    vi.stubGlobal("fetch", async () => ({ ok: true, json: async () => JSON.parse(readFileSync("public/parts/LED_1206.json", "utf8")) }));
     await loadPartModels(["LED_1206"]);
     expect(lit(scene)).toBe(4);
   });

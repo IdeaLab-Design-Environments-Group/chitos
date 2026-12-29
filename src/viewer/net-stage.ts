@@ -1,9 +1,13 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { NetScene } from "../design/net-scene.js";
+import type { PatternTile } from "../schema/design.js";
 import type { Vec3 } from "../schema/route-result.js";
 import { el } from "../ui/dom.js";
 import { prefersReducedMotion } from "./net-controls.js";
-import { LYING, type Stance } from "./solid-stance.js";
+import { disposeMaterials, makeMaterials, NetModel } from "./net-model.js";
+import { loadPartModels } from "./part-models.js";
+import { baseOf, stanceOf } from "./solid-stance.js";
 import { ViewCube } from "./view-cube.js";
 
 const BACKGROUND = 0xf4f4f6;
@@ -27,11 +31,20 @@ const directionOf = ({ yaw, polar }: Angles): THREE.Vector3 =>
   new THREE.Vector3(Math.sin(yaw) * Math.sin(polar), -Math.cos(yaw) * Math.sin(polar), Math.cos(polar));
 const offPole = (polar: number): number => THREE.MathUtils.clamp(polar, POLE, Math.PI - POLE);
 
-/** A three.js viewport that draws only while it is on screen and something changed */
+export interface StageOptions {
+  /** Before each drawing, with the seconds since the last one; true asks for another frame */
+  onFrame(seconds: number): boolean;
+  /** The model was made again: on a new scene, and once more when the 3D models of its parts have arrived */
+  onModel(model: NetModel | null): void;
+  cables?: boolean;
+  viewCube?: boolean;
+}
+
+/** A net in a three.js viewport that draws only while it is on screen and something changed */
 export class NetStage {
   readonly element = el("div", "net-stage");
-  /** Holds the model */
-  readonly content = new THREE.Group();
+  private readonly content = new THREE.Group();
+  private readonly materials = makeMaterials();
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.5, 5000);
   private readonly controls: OrbitControls;
@@ -41,6 +54,9 @@ export class NetStage {
   private shown = false;
   private request: number | null = null;
   private last: number | null = null;
+  private net: NetScene | null = null;
+  private model: NetModel | null = null;
+  /** Kept in view until the user takes the camera */
   private points: readonly THREE.Vector3[] = [];
   /** From where the content is seen at first */
   private home = new THREE.Vector3();
@@ -51,10 +67,8 @@ export class NetStage {
   /** Off once the user has moved the camera, on again after a double click */
   private following = true;
 
-  /** `onFrame` runs before each drawing with the seconds since the last one; true asks for another frame */
-  constructor(private readonly onFrame: (seconds: number) => boolean, { viewCube = false } = {}) {
+  constructor(private readonly options: StageOptions) {
     this.scene.background = new THREE.Color(BACKGROUND);
-    this.pose(LYING);
     const key = new THREE.DirectionalLight(0xffffff, 1.6);
     key.position.set(1, -1, 2);
     const fill = new THREE.DirectionalLight(0xffffff, 0.7);
@@ -72,7 +86,7 @@ export class NetStage {
     });
     this.controls.addEventListener("change", () => this.invalidate());
     this.element.addEventListener("dblclick", () => this.goHome());
-    this.cube = viewCube ? new ViewCube({
+    this.cube = options.viewCube ? new ViewCube({
       look: ([x, y, z]) => {
         const { yaw, polar } = anglesOf(new THREE.Vector3(x, y, z));
         // from above and below as if from the front, so that the labels are upright
@@ -94,19 +108,35 @@ export class NetStage {
     if (this.request === null && this.shown && this.renderer) this.request = requestAnimationFrame(this.draw);
   }
 
-  /** How the content is turned and from where it is seen */
-  pose({ turn, from }: Stance): void {
-    this.content.quaternion.copy(turn);
-    this.home = from;
+  /** `pattern` tells which way up the solid stands */
+  setScene(scene: NetScene | null, pattern: readonly PatternTile[] | null): void {
+    this.net = scene;
+    this.build(pattern);
+    if (!scene) return;
+    void loadPartModels(scene.components.map((c) => c.footprint)).then((arrived) => {
+      if (arrived && this.net === scene) this.build(pattern);
+    });
   }
 
-  /** Keep these points, in the content's coordinates, in view until the user takes the camera */
-  fit(points: readonly THREE.Vector3[]): void {
-    this.points = points;
-    if (this.following) this.aim();
+  private build(pattern: readonly PatternTile[] | null): void {
+    this.model?.dispose();
+    this.model = null;
+    if (this.net) {
+      const stance = stanceOf(pattern);
+      this.model = new NetModel(this.net, this.materials, baseOf(this.net.faces, stance), this.options.cables);
+      this.content.add(this.model.group);
+      this.content.quaternion.copy(stance.turn);
+      this.home = stance.from;
+      this.points = this.net.faces.flatMap((f) => f.folded.map((p) => new THREE.Vector3(...p)));
+      if (this.following) this.aim();
+    }
+    this.options.onModel(this.model);
+    this.invalidate();
   }
 
   dispose(): void {
+    this.setScene(null, null);
+    disposeMaterials(this.materials);
     this.shown = false;
     if (this.request !== null) cancelAnimationFrame(this.request);
     this.request = null;
@@ -232,7 +262,7 @@ export class NetStage {
     const seconds = this.last === null ? 0 : Math.min(LONGEST_STEP, (now - this.last) / 1000);
     this.last = now;
     const turning = this.turn(seconds);
-    const again = this.onFrame(seconds) || turning;
+    const again = this.options.onFrame(seconds) || turning;
     this.controls.update();
     this.showCube();
     this.renderer.render(this.scene, this.camera);

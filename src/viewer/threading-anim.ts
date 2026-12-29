@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { cableLevels, locate, pathLength, slicePath, stepMarks, wireShape, type WireShape } from "../threading/cable-geometry.js";
 import type { ThreadCable, Vec3 } from "../schema/route-result.js";
-import { cableMesh, wireGeometry } from "./net-cable-mesh.js";
+import { cablePieces, type Merged, mergePieces, type Piece, wireGeometry } from "./net-cable-mesh.js";
 import type { NetModel } from "./net-model.js";
 
 const NEEDLE_COLOR = "#1f6feb";
@@ -17,33 +17,43 @@ interface Wire {
   shape: WireShape;
   length: number;
   marks: number[];
-  mesh: THREE.Group;
-  tile: THREE.Group;
+  face: number;
 }
+
+/** Shown from cable `from` on, the end of a cable half a cable later */
+type TimedPiece = Piece & { from: number };
 
 /** Grows one net's cables on the folded model, in threading order */
 export class ThreadAnimator {
   /** All cables end to end, mm */
   readonly total: number;
   private readonly wires: Wire[];
-  private readonly head: THREE.Mesh;
-  private readonly needle: THREE.Mesh;
+  /** The pieces of each mesh come in threading order, so that those to be shown are the first ones */
+  private readonly merged: Merged<TimedPiece>[] = [];
+  private readonly head: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+  private readonly needle: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
 
-  constructor(model: NetModel, net: string, cables: readonly ThreadCable[], private readonly wireRadius: number) {
-    const laid = new Map<number, Vec3[][]>();
-    const material = model.netMaterial(net);
-    this.wires = cables.map((cable) => {
+  constructor(private readonly model: NetModel, color: string, cables: readonly ThreadCable[], private readonly wireRadius: number) {
+    const { paints } = model.materials;
+    const tiles = new Map<number, { laid: Vec3[][]; pieces: TimedPiece[] }>();
+    this.wires = cables.map((cable, i) => {
       const face = cable.steps[0]!.at.face;
-      const below = laid.get(face) ?? [];
-      const shape = wireShape(cable, below, wireRadius);
-      laid.set(face, [...below, shape.path]);
-      const mesh = cableMesh(shape, wireRadius, material, model.cableMaterials);
-      const tile = model.tile(face);
-      tile.add(mesh);
-      return { shape, mesh, tile, length: pathLength(shape.path), marks: stepMarks(cable, cableLevels(wireRadius), shape.path) };
+      const tile = tiles.get(face) ?? { laid: [], pieces: [] };
+      tiles.set(face, tile);
+      const shape = wireShape(cable, tile.laid, wireRadius);
+      tile.laid.push(shape.path);
+      const { start, rest } = cablePieces(shape, wireRadius, color);
+      tile.pieces.push(...start.map((p) => ({ ...p, from: i })), ...rest.map((p) => ({ ...p, from: i + 0.5 })));
+      return { shape, face, length: pathLength(shape.path), marks: stepMarks(cable, cableLevels(wireRadius), shape.path) };
     });
+    for (const [face, { pieces }] of tiles) {
+      const merged = mergePieces(pieces, paints);
+      for (const { mesh } of merged) mesh.name = "threaded";
+      model.tile(face).add(...merged.map((m) => m.mesh));
+      this.merged.push(...merged);
+    }
     this.total = this.wires.reduce((sum, w) => sum + w.length, 0);
-    this.head = new THREE.Mesh(new THREE.BufferGeometry(), material);
+    this.head = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color, roughness: paints.wire.roughness }));
     this.needle = new THREE.Mesh(new THREE.SphereGeometry(wireRadius * NEEDLE_SIZE, 20, 14), new THREE.MeshStandardMaterial({ color: NEEDLE_COLOR, roughness: 0.4 }));
   }
 
@@ -56,30 +66,29 @@ export class ThreadAnimator {
   show(run: number): ThreadPosition | null {
     const at = locate(this.wires.map((w) => w.length), run);
     if (!at) return null;
-    const { shape, length, marks, tile } = this.wires[at.cable]!;
+    const { shape, length, marks, face } = this.wires[at.cable]!;
     const finished = at.along >= length - 1e-6;
-    this.wires.forEach(({ mesh }, i) => {
-      mesh.visible = i <= at.cable;
-      for (const part of mesh.children) part.visible = i < at.cable || finished || part.name === "start";
-    });
+    for (const { mesh, pieces, ends } of this.merged) {
+      const hidden = pieces.findIndex(({ from }) => from > at.cable + (finished ? 0.5 : 0));
+      mesh.geometry.setDrawRange(0, hidden < 0 ? Infinity : (ends[hidden - 1] ?? 0));
+    }
     const strip = (length - pathLength(shape.jacket)) / 2;
     const grown = finished ? [] : slicePath(shape.path, strip, at.along);
     this.head.geometry.dispose();
     this.head.geometry = wireGeometry(grown, this.wireRadius) ?? new THREE.BufferGeometry();
     this.head.visible = grown.length > 1;
-    const tip = slicePath(shape.path, 0, at.along).at(-1)!;
-    this.needle.position.set(...tip);
+    this.needle.position.set(...slicePath(shape.path, 0, at.along).at(-1)!);
     this.needle.visible = !finished;
-    tile.add(this.head, this.needle);
+    this.model.tile(face).add(this.head, this.needle);
     const next = marks.findIndex((mark) => mark >= at.along - 1e-6);
     return { cable: at.cable, step: finished || next < 0 ? marks.length - 1 : next };
   }
 
   dispose(): void {
-    for (const object of [...this.wires.map((w) => w.mesh), this.head, this.needle]) {
-      object.removeFromParent();
-      object.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    for (const mesh of [...this.merged.map((m) => m.mesh), this.head, this.needle]) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
     }
-    (this.needle.material as THREE.Material).dispose();
+    for (const { material } of [this.head, this.needle]) material.dispose();
   }
 }

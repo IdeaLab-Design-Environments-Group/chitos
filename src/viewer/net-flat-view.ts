@@ -5,7 +5,7 @@ import type { NetScene } from "../design/net-scene.js";
 import { printedTiles } from "../fabrication/printed-tile.js";
 import type { Housing, PogoConnector, RoutedComponent, RouteResult, Tile, Vec2 } from "../schema/route-result.js";
 import { el } from "../ui/dom.js";
-import { textButton, toggle, type Toggle } from "./net-controls.js";
+import { type Layer, LayerBar, textButton } from "./net-controls.js";
 import { NAME_SIZE, placeLabels } from "./net-labels.js";
 import {
   BODY_COLOR, CELL_COLOR, FEMALE_COLOR, FLAT_CLOTH_COLOR, FLAT_TILE_COLOR, GOLD_COLOR, HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR, MAGNET_COLOR, netColor,
@@ -23,13 +23,13 @@ export interface FlatLayers {
   names: boolean;
 }
 
-const LAYERS: readonly { key: keyof FlatLayers; text: string; routed: boolean }[] = [
-  { key: "cables", text: "Cables", routed: true },
-  { key: "holes", text: "Holes", routed: true },
-  { key: "connectors", text: "Connectors", routed: true },
-  { key: "spares", text: "Unused connectors", routed: true },
-  { key: "parts", text: "Parts", routed: false },
-  { key: "names", text: "Names", routed: false },
+const LAYERS: readonly Layer<keyof FlatLayers>[] = [
+  { key: "cables", text: "Cables", routed: true, on: true },
+  { key: "holes", text: "Holes", routed: true, on: true },
+  { key: "connectors", text: "Connectors", routed: true, on: true },
+  { key: "spares", text: "Unused connectors", routed: true, on: false },
+  { key: "parts", text: "Parts", routed: false, on: true },
+  { key: "names", text: "Names", routed: false, on: true },
 ];
 
 const HOUSING_NAME_SIZE = 1.5;
@@ -66,31 +66,36 @@ export class NetFlatView {
   readonly svg: SVGSVGElement;
   /** Drawn above everything in net coordinates (mm, y up). Yours to fill; it survives setScene(). */
   readonly overlay: SVGGElement;
+  /** Holds the overlay, so that changing it does not paint the net again */
+  private readonly top: SVGSVGElement;
   private readonly drawing: SVGGElement;
-  private readonly toggles: (Toggle & { key: keyof FlatLayers; routed: boolean })[] = [];
-  private layers: FlatLayers = { cables: true, holes: true, connectors: true, spares: false, parts: true, names: true };
+  private readonly bar = new LayerBar(LAYERS, () => this.applyLayers());
   private groups: { key: keyof FlatLayers; node: SVGGElement }[] = [];
-  private scene: NetScene | null = null;
   private home: Box = { x: 0, y: 0, w: 100, h: 100 };
   private view: Box = this.home;
   private drag: { x: number; y: number; view: Box; moving: boolean } | null = null;
 
   constructor({ toolbar = true } = {}) {
     this.svg = svgEl("svg", { preserveAspectRatio: "xMidYMid meet", role: "img", "aria-label": "Flat net" });
-    const flipped = svgEl("g", { transform: "scale(1 -1)" }, this.svg);
-    this.drawing = svgEl("g", {}, flipped);
-    this.overlay = svgEl("g", {}, flipped);
-    if (toolbar) this.buildToolbar();
-    this.element.append(this.svg);
+    this.top = svgEl("svg", { preserveAspectRatio: "xMidYMid meet" });
+    this.drawing = svgEl("g", { transform: "scale(1 -1)" }, this.svg);
+    this.overlay = svgEl("g", { transform: "scale(1 -1)" }, this.top);
+    if (toolbar) {
+      this.bar.element.append(textButton("Fit", () => this.fit()));
+      this.bar.element.addEventListener("pointerdown", (e) => e.stopPropagation());
+      this.element.append(this.bar.element);
+    }
+    const sheets = el("div", "net-flat-sheets");
+    sheets.append(this.svg, this.top);
+    this.element.append(sheets);
     this.listen();
     this.show(this.home);
   }
 
   setScene(scene: NetScene | null): void {
-    this.scene = scene;
     this.drawing.replaceChildren();
     this.groups = [];
-    for (const { routed, item } of this.toggles) item.hidden = routed && !scene?.result;
+    this.bar.showRouted(Boolean(scene?.result));
     if (!scene) return;
     this.drawTiles(scene);
     this.drawConnectors(scene);
@@ -108,7 +113,7 @@ export class NetFlatView {
   }
 
   setLayers(layers: Partial<FlatLayers>): void {
-    this.layers = { ...this.layers, ...layers };
+    this.bar.set(layers);
     this.applyLayers();
   }
 
@@ -139,26 +144,12 @@ export class NetFlatView {
 
   private show(view: Box): void {
     this.view = view;
-    this.svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
-  }
-
-  private buildToolbar(): void {
-    const bar = el("div", "net-toolbar");
-    for (const { key, text, routed } of LAYERS) {
-      const made = toggle(key, text, (on) => this.setLayers({ [key]: on }));
-      made.item.hidden = routed;
-      this.toggles.push({ key, routed, ...made });
-      bar.append(made.item);
-    }
-    bar.append(textButton("Fit", () => this.fit()));
-    bar.addEventListener("pointerdown", (e) => e.stopPropagation());
-    this.element.append(bar);
-    this.applyLayers();
+    for (const svg of [this.svg, this.top]) svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
   }
 
   private applyLayers(): void {
-    for (const { key, node } of this.groups) node.setAttribute("display", this.layers[key] ? "inline" : "none");
-    for (const { key, box } of this.toggles) box.checked = this.layers[key];
+    const { shown } = this.bar;
+    for (const { key, node } of this.groups) node.setAttribute("display", shown[key] ? "inline" : "none");
   }
 
   private listen(): void {

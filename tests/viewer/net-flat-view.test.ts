@@ -158,7 +158,10 @@ describe("NetFlatView", () => {
     view.setScene(mixedRouted);
     const overlay = view.overlay as unknown as MockElement;
     expect(overlay.children).toEqual([mark]);
-    expect(overlay.parent!.children.at(-1)).toBe(overlay);
+    const [net, top] = [view.svg as unknown as MockElement, overlay.parent!];
+    expect(top.parent!.children).toEqual([net, top]);
+    drag(view, [0, 0], [10, 5]);
+    expect(top.getAttribute("viewBox")).toBe(net.getAttribute("viewBox"));
   });
 
   it("clears when there is nothing to show", () => {

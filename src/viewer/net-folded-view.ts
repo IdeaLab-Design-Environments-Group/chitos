@@ -1,16 +1,14 @@
 import type { PatternTile } from "../schema/design.js";
 import type { NetScene } from "../design/net-scene.js";
 import { el } from "../ui/dom.js";
-import { prefersReducedMotion, slider, textButton, toggle, type Toggle } from "./net-controls.js";
-import { NetModel, type ModelLayers } from "./net-model.js";
+import { type Layer, LayerBar, prefersReducedMotion, slider, textButton } from "./net-controls.js";
+import type { ModelLayers, NetModel } from "./net-model.js";
 import { NetStage } from "./net-stage.js";
-import { loadPartModels } from "./part-models.js";
-import { baseOf, LYING, type Stance, stanceOf } from "./solid-stance.js";
 
-const LAYERS: readonly { key: keyof ModelLayers; text: string; routed: boolean }[] = [
-  { key: "cables", text: "Cables", routed: true },
-  { key: "connectors", text: "Connectors", routed: true },
-  { key: "parts", text: "Parts", routed: false },
+const LAYERS: readonly Layer<keyof ModelLayers>[] = [
+  { key: "cables", text: "Cables", routed: true, on: true },
+  { key: "connectors", text: "Connectors", routed: true, on: true },
+  { key: "parts", text: "Parts", routed: false, on: true },
 ];
 
 /** Share of the remaining fold closed in one second is 1 - e^-FOLD_RATE */
@@ -21,89 +19,52 @@ const FOLD_SNAP = 2e-3;
 export class NetFoldedView {
   readonly element = el("div", "net-folded");
   private readonly stage: NetStage;
-  private readonly toggles: (Toggle & { key: keyof ModelLayers; routed: boolean })[] = [];
+  private readonly bar = new LayerBar(LAYERS, () => this.applyLayers());
   private readonly slider = slider("Fold", (value) => this.setFold(value / 100));
   private readonly amount = el("output", "net-value");
   private readonly button = textButton("Unfold", () => this.animateTo(this.target < 0.5 ? 1 : 0));
-  private layers: ModelLayers = { cables: true, connectors: true, parts: true };
-  private scene: NetScene | null = null;
   private model: NetModel | null = null;
-  private stance: Stance = LYING;
+  /** 0 flat, 1 folded */
   private current = 1;
   private target = 1;
-  private foldCb: ((t: number) => void) | null = null;
 
   constructor({ viewCube = false } = {}) {
-    this.stage = new NetStage((seconds) => this.ease(seconds), { viewCube });
-    const bar = el("div", "net-toolbar");
-    for (const { key, text, routed } of LAYERS) {
-      const made = toggle(key, text, (on) => this.setLayers({ [key]: on }));
-      made.box.checked = true;
-      made.item.hidden = routed;
-      this.toggles.push({ key, routed, ...made });
-      bar.append(made.item);
-    }
+    this.stage = new NetStage({
+      viewCube,
+      onFrame: (seconds) => this.ease(seconds),
+      onModel: (model) => {
+        this.model = model;
+        this.applyLayers();
+        this.applyFold();
+      },
+    });
     const controls = el("div", "net-player");
     const name = el("span");
     name.textContent = "Fold";
     controls.append(name, this.slider, this.amount, this.button);
-    this.element.append(bar, this.stage.element, controls);
+    this.element.append(this.bar.element, this.stage.element, controls);
     this.showFold();
-  }
-
-  /** 0 flat, 1 folded */
-  get fold(): number {
-    return this.current;
-  }
-
-  /** Called with every change of the fold */
-  onFold(cb: (t: number) => void): void {
-    this.foldCb = cb;
   }
 
   /** `pattern` tells which way up the solid stands */
   setScene(scene: NetScene | null, pattern: readonly PatternTile[] | null = null): void {
-    this.scene = scene;
-    this.stance = stanceOf(pattern);
-    for (const { item, routed } of this.toggles) item.hidden = routed && !scene?.result;
-    this.rebuild();
-    if (!scene) return;
-    void loadPartModels(scene.components.map((c) => c.footprint)).then((arrived) => {
-      if (arrived && this.scene === scene) this.rebuild();
-    });
+    this.bar.showRouted(Boolean(scene?.result));
+    this.stage.setScene(scene, pattern);
   }
 
   setFold(t: number): void {
     this.target = t;
     this.current = t;
     this.applyFold();
-    this.foldCb?.(t);
-  }
-
-  setLayers(layers: Partial<ModelLayers>): void {
-    this.layers = { ...this.layers, ...layers };
-    for (const { key, box } of this.toggles) box.checked = this.layers[key];
-    this.model?.setLayers(this.layers);
-    this.stage.invalidate();
   }
 
   dispose(): void {
-    this.scene = null;
-    this.model?.dispose();
-    this.model = null;
     this.stage.dispose();
   }
 
-  private rebuild(): void {
-    this.model?.dispose();
-    this.model = this.scene && new NetModel(this.scene, { base: baseOf(this.scene.faces, this.stance) });
-    if (this.model) {
-      this.stage.content.add(this.model.group);
-      this.model.setLayers(this.layers);
-      this.stage.pose(this.stance);
-      this.stage.fit(this.model.corners(1));
-    }
-    this.applyFold();
+  private applyLayers(): void {
+    this.model?.setLayers(this.bar.shown);
+    this.stage.invalidate();
   }
 
   private animateTo(t: number): void {
@@ -121,7 +82,6 @@ export class NetFoldedView {
     const next = this.target + (this.current - this.target) * Math.exp(-FOLD_RATE * seconds);
     this.current = Math.abs(next - this.target) < FOLD_SNAP ? this.target : next;
     this.applyFold();
-    this.foldCb?.(this.current);
     return this.current !== this.target;
   }
 

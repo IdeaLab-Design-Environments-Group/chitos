@@ -1,40 +1,50 @@
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NetModel } from "../../src/viewer/net-model.js";
+import { makeMaterials, NetModel } from "../../src/viewer/net-model.js";
+import { FEMALE_COLOR, GOLD_COLOR, HOUSING_COLOR } from "../../src/viewer/net-shapes.js";
 import { loadPartModels } from "../../src/viewer/part-models.js";
 import type { NetScene } from "../../src/design/net-scene.js";
+import type { PogoConnector } from "../../src/schema/route-result.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
 import { tailExits, tailScene } from "../fixtures/tail-scene.js";
 import { routedScene, tilesScene } from "../fixtures/net-dom.js";
 
-const named = (model: NetModel, name: string | RegExp): THREE.Object3D[] => {
-  const out: THREE.Object3D[] = [];
-  model.group.traverse((o) => { if (typeof name === "string" ? o.name === name : name.test(o.name)) out.push(o); });
-  return out;
-};
-const meshes = (root: THREE.Object3D): THREE.Mesh[] => {
+const materials = makeMaterials();
+const build = (scene: NetScene, ...rest: [base?: number, cables?: boolean]): NetModel => new NetModel(scene, materials, ...rest);
+
+const all = (root: THREE.Object3D, match: (mesh: THREE.Mesh) => boolean): THREE.Mesh[] => {
   const out: THREE.Mesh[] = [];
-  root.traverse((o) => { if (o instanceof THREE.Mesh) out.push(o); });
+  root.traverse((o) => { if (o instanceof THREE.Mesh && match(o)) out.push(o); });
   return out;
 };
-/** Every vertex under an object, in the frame of another */
-function vertices(root: THREE.Object3D, frame: THREE.Object3D): THREE.Vector3[] {
+const named = (model: NetModel, name: string): THREE.Mesh[] => all(model.group, (o) => o.name === name);
+const isRiser = (o: THREE.Mesh): boolean => o.material === materials.riser;
+
+/** Every vertex of some colour (all without one) under an object, in the frame of another */
+function vertices(root: THREE.Object3D, frame: THREE.Object3D, color?: string): THREE.Vector3[] {
   root.updateWorldMatrix(true, true);
   frame.updateWorldMatrix(true, false);
   const into = frame.matrixWorld.clone().invert();
-  return meshes(root).flatMap((m) => {
-    const p = m.geometry.getAttribute("position");
-    return Array.from({ length: p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld).applyMatrix4(into));
+  const wanted = color && [...new Float32Array(new THREE.Color(color).toArray())].join();
+  return all(root, () => true).flatMap((m) => {
+    const [position, colors] = [m.geometry.getAttribute("position"), m.geometry.getAttribute("color")];
+    return Array.from({ length: position.count }, (_, i) => i)
+      .filter((i) => !wanted || (colors && [colors.getX(i), colors.getY(i), colors.getZ(i)].join() === wanted))
+      .map((i) => new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(m.matrixWorld).applyMatrix4(into));
   });
 }
-const colorOf = (o: THREE.Object3D): string => `#${((o as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHexString()}`;
+const heights = (points: readonly THREE.Vector3[]): number[] => points.map((v) => v.z);
+
+/** The scene once per connector in use, with only that one */
+const perConnector = (scene: NetScene): { c: PogoConnector; model: NetModel }[] =>
+  scene.result!.pogoConnectors.filter((c) => c.used).map((c) => ({ c, model: build({ ...scene, result: { ...scene.result!, pogoConnectors: [c] } }) }));
 
 describe("NetModel", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("puts each tile on its folded corners at 1 and flat at 0", () => {
-    const model = new NetModel(mixedUnrouted);
+    const model = build(mixedUnrouted);
     for (const t of [0, 1]) {
       model.setFold(t);
       mixedUnrouted.faces.forEach((f, i) => f.flat.forEach((p, k) => {
@@ -46,13 +56,13 @@ describe("NetModel", () => {
   });
 
   it("shows bare tiles solid and tiles with wiring see-through", () => {
-    const opacity = (scene: NetScene): number => ((named(new NetModel(scene), "tile")[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).opacity;
+    const opacity = (scene: NetScene): number => (named(build(scene), "tile")[0]!.material as THREE.MeshStandardMaterial).opacity;
     expect(opacity({ ...tilesScene("cube"), components: [] })).toBe(1);
     expect(opacity(routedScene("cube"))).toBeLessThan(0.5);
   });
 
   it("keeps two tiles in a valley from cutting into each other", () => {
-    const model = new NetModel(mixedUnrouted);
+    const model = build(mixedUnrouted);
     model.setFold(1);
     const [below, above] = [named(model, "tile")[2]!, named(model, "tile")[3]!];
     const edge = Math.max(...vertices(below, model.tile(2)).map((v) => v.x));
@@ -60,117 +70,116 @@ describe("NetModel", () => {
   });
 
   it("has no cables or connectors before routing", () => {
-    const model = new NetModel(mixedUnrouted);
-    for (const name of ["cable", /male/]) expect(named(model, name)).toHaveLength(0);
-    expect(named(model, "part")).toHaveLength(3);
+    const model = build(mixedUnrouted);
+    for (const name of ["cables", "connectors"]) expect(named(model, name)).toHaveLength(0);
+    expect(named(model, "parts")).not.toHaveLength(0);
+  });
+
+  it("draws each tile's solid pieces with one mesh per layer and paint", () => {
+    const model = build(routedScene("cube"));
+    for (const tile of model.group.children) {
+      const drawn = all(tile, (o) => o.name !== "tile" && !isRiser(o)).map((o) => `${o.name} ${(o.material as THREE.Material).uuid}`);
+      expect(new Set(drawn).size).toBe(drawn.length);
+    }
   });
 
   it("lays each cable on its tile in its net's colour, with bare ends", () => {
-    const model = new NetModel(mixedRouted);
-    const cables = named(model, "cable");
-    expect(cables.map((c) => colorOf(c.children[0]!))).toEqual(["#16a34a", "#9333ea"]);
-    expect(cables.every((c) => c.parent === model.tile(0))).toBe(true);
-    const heights = vertices(cables[0]!, model.tile(0)).map((v) => v.z);
-    expect(Math.min(...heights)).toBeCloseTo(-1.57, 1);
-    expect(Math.max(...heights)).toBeCloseTo(1.5 + 1.57, 1);
+    const model = build(mixedRouted);
+    // the second goes under the first where they cross
+    for (const [color, lowest] of [["#16a34a", -1.57], ["#9333ea", -2 * 1.57]] as const) {
+      const cable = heights(vertices(model.tile(0), model.tile(0), color));
+      expect(cable.length).toBeGreaterThan(0);
+      expect(vertices(model.group, model.tile(0), color)).toHaveLength(cable.length);
+      expect(Math.min(...cable)).toBeCloseTo(lowest, 1);
+      expect(Math.max(...cable)).toBeCloseTo(1.5 + 1.57, 1);
+    }
   });
 
   it("can leave the cables out", () => {
-    expect(named(new NetModel(mixedRouted, { cables: false }), "cable")).toHaveLength(0);
+    expect(named(build(mixedRouted, 0, false), "cables")).toHaveLength(0);
   });
 
   it("mates every used connector face to face when folded", () => {
-    const scene = routedScene("tetra");
-    const model = new NetModel(scene);
-    model.setFold(1);
-    const used = scene.result!.pogoConnectors.filter((c) => c.used);
-    expect(named(model, /male/)).toHaveLength(2 * used.length);
-    for (const c of used) {
-      const [male, female] = [named(model, `male-${c.id}`)[0]!, named(model, `female-${c.id}`)[0]!];
+    const models = perConnector(routedScene("tetra"));
+    expect(models).toHaveLength(3);
+    for (const { c, model } of models) {
       const padTile = model.tile(c.female.face);
-      expect(male.parent === model.tile(c.male.face)).toBe(true);
-      expect(Math.max(...vertices(male, padTile).map((v) => v.z))).toBeCloseTo(-c.standoff, 1);
-      expect(Math.min(...vertices(female, padTile).map((v) => v.z))).toBeCloseTo(-c.standoff, 1);
+      expect(Math.max(...heights(vertices(model.tile(c.male.face), padTile, HOUSING_COLOR)))).toBeCloseTo(-c.standoff, 1);
+      expect(Math.min(...heights(vertices(padTile, padTile, FEMALE_COLOR)))).toBeCloseTo(-c.standoff, 1);
     }
   });
 
   it("keeps housings clear of the tile they hang from", () => {
-    for (const name of ["tetra", "cube"] as const) {
-      const scene = routedScene(name);
-      const model = new NetModel(scene);
-      model.setFold(1);
-      for (const c of scene.result!.pogoConnectors.filter((c) => c.used)) {
-        const top = (part: string, face: number): number =>
-          Math.max(...named(model, `${part}-${c.id}`).flatMap((o) => vertices(o, model.tile(face)).map((v) => v.z)));
-        expect(top("male", c.male.face)).toBeLessThan(-0.01);
-        expect(top("female", c.female.face)).toBeLessThan(-0.01);
-        expect(top("riser", c.male.face)).toBeLessThan(-0.01);
+    for (const name of ["tetra", "cube"] as const) for (const { c, model } of perConnector(routedScene(name))) {
+      for (const [face, color] of [[c.male.face, HOUSING_COLOR], [c.female.face, FEMALE_COLOR]] as const) {
+        const tile = model.tile(face);
+        expect(Math.max(...heights(vertices(tile, tile, color)))).toBeLessThan(-0.01);
+        for (const riser of all(tile, isRiser)) expect(Math.max(...heights(vertices(riser, tile)))).toBeLessThan(-0.01);
       }
     }
   });
 
   it("puts a riser only under a housing that leans away from its tile", () => {
-    expect(named(new NetModel(routedScene("tetra")), /riser/)).not.toHaveLength(0);
+    const risersOnMale = (name: "tetra" | "cube"): THREE.Mesh[] =>
+      perConnector(routedScene(name)).flatMap(({ c, model }) => all(model.tile(c.male.face), isRiser));
+    expect(risersOnMale("tetra")).not.toHaveLength(0);
     // square corners: the housing lies on the tile with its side
-    expect(named(new NetModel(routedScene("cube")), /riser/)).toHaveLength(0);
+    expect(risersOnMale("cube")).toHaveLength(0);
   });
 
   it("runs each male solder tail from its hole to the back of the housing", () => {
     for (const degrees of [50, 70, 90, 110]) {
       const scene = tailScene((degrees * Math.PI) / 180, 3);
-      const model = new NetModel(scene);
-      const tails = named(model, /^tail-/).filter((t) => t.parent === model.tile(0));
+      const model = build(scene);
       const exits = tailExits(scene).map((p) => new THREE.Vector3(...p));
-      expect(tails).toHaveLength(3);
-      tails.forEach((tail, i) => {
+      const gold = vertices(model.tile(0), model.tile(0), GOLD_COLOR);
+      expect(exits).toHaveLength(3);
+      exits.forEach((exit, i) => {
         const [x, y] = scene.result!.pogoPairs[i]!.pin.pos;
-        const wire = vertices(tail, model.tile(0));
+        // the contacts in the mating face are gold too, but further back than the exits
+        const wire = gold.filter((v) => Math.abs(v.y - y) < 0.5 && v.x < exit.x + 0.5 && v.z > exit.z - 0.5);
         const nearest = (p: THREE.Vector3): number => Math.min(...wire.map((v) => v.distanceTo(p)));
-        expect(nearest(exits[i]!), `${degrees} degrees`).toBeLessThan(0.5);
-        expect(nearest(new THREE.Vector3(x, y, exits[i]!.z))).toBeLessThan(0.5);
+        expect(nearest(exit), `${degrees} degrees`).toBeLessThan(0.5);
+        expect(nearest(new THREE.Vector3(x, y, exit.z))).toBeLessThan(0.5);
         expect(Math.max(...wire.map((v) => v.z))).toBeGreaterThan(1.5);
-        expect(wire.every((v) => v.x < exits[i]!.x + 0.5 && v.x > x - 0.5)).toBe(true);
+        expect(wire.every((v) => v.x > x - 0.5)).toBe(true);
       });
     }
   });
 
   it("shows and hides a layer", () => {
-    const model = new NetModel(routedScene("cube"));
-    model.setLayers({ cables: false });
-    expect(named(model, "cable").every((o) => !o.visible)).toBe(true);
-    expect(named(model, "part").every((o) => o.visible)).toBe(true);
+    const model = build(routedScene("cube"));
+    const visible = (): string[] => ["cables", "parts", "connectors"].filter((name) => {
+      const meshes = named(model, name);
+      expect(new Set(meshes.map((o) => o.visible)).size).toBe(1);
+      return meshes[0]!.visible;
+    });
+    model.setLayers({ cables: false, parts: true, connectors: true });
+    expect(visible()).toEqual(["parts", "connectors"]);
     model.setLayers({ cables: true, parts: false, connectors: false });
-    expect(named(model, "cable").every((o) => o.visible)).toBe(true);
-    expect([...named(model, "part"), ...named(model, /male/)].some((o) => o.visible)).toBe(false);
+    expect(visible()).toEqual(["cables"]);
   });
 
   it("draws a plain body for an unknown part and the fab model once it is loaded", async () => {
-    const lit = (scene: NetScene): number => meshes(named(new NetModel(scene), "body")[1]!).length;
-    const scene = routedScene("tetra");
-    expect(lit(scene)).toBe(1);
+    const bodies = (): string[] => (["body", "fab"] as const).filter((paint) => all(build(routedScene("tetra")).group, (o) => o.material === materials.paints[paint]).length > 0);
+    expect(bodies()).toEqual(["body"]);
     vi.stubGlobal("fetch", async () => ({ ok: true, json: async () => JSON.parse(readFileSync("public/parts/LED_1206.json", "utf8")) }));
     await loadPartModels(["LED_1206"]);
-    expect(lit(scene)).toBe(4);
+    expect(bodies()).toContain("fab");
   });
 
-  it("gives the corners to frame at any fold", () => {
-    const scene = routedScene("cube");
-    const size = (t: number): THREE.Vector3 => new THREE.Box3().setFromPoints(new NetModel(scene).corners(t)).getSize(new THREE.Vector3());
-    expect(size(1).toArray().map(Math.round)).toEqual([70, 70, 70]);
-    expect(size(0).toArray().map(Math.round)).toEqual([210, 280, 0]);
-  });
-
-  it("frees every geometry and material", () => {
-    const model = new NetModel(routedScene("tetra"));
-    const owned = new Set<THREE.BufferGeometry | THREE.Material>();
+  it("frees every geometry and leaves the materials to the view", () => {
+    const model = build(routedScene("tetra"));
+    const owned = new Set<THREE.BufferGeometry>();
     model.group.traverse((o) => {
-      const { geometry, material } = o as THREE.Mesh;
+      const { geometry } = o as THREE.Mesh;
       if (geometry) owned.add(geometry);
-      if (material) owned.add(material as THREE.Material);
     });
     const freed = new Set<unknown>();
-    for (const thing of owned) (thing as THREE.BufferGeometry).addEventListener("dispose", () => freed.add(thing));
+    for (const geometry of owned) geometry.addEventListener("dispose", () => freed.add(geometry));
+    for (const material of Object.values(materials.paints)) material.addEventListener("dispose", () => freed.add(material));
     model.dispose();
-    expect(freed.size).toBe(owned.size);
+    expect(owned.size).toBeGreaterThan(0);
+    expect([...freed]).toEqual([...owned]);
   });
 });

@@ -19,10 +19,14 @@ const ROOMY = 6;
 /** Above first, then below and the sides, then the corners */
 const DIRECTIONS: readonly Vec2[] = [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]];
 
-function distance([a, b, radius]: Obstacle, p: Vec2): number {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const t = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy) - radius;
+function distance([a, b, radius]: Obstacle, x: number, y: number): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const px = x - a[0];
+  const py = y - a[1];
+  const t = Math.min(1, Math.max(0, (px * dx + py * dy) / (dx * dx + dy * dy || 1)));
+  // Math.hypot is several times slower
+  return Math.sqrt((px - t * dx) ** 2 + (py - t * dy) ** 2) - radius;
 }
 
 /** Middle of a rectangle */
@@ -62,13 +66,26 @@ export function placeLabels(scene: NetScene): PartLabel[] {
       Math.max(...outline.map((p) => p[0])) - part.bodyCentre[0] + width / 2 + CLEARANCE,
       Math.max(...outline.map((p) => p[1])) - part.bodyCentre[1] + NAME_SIZE / 2 + CLEARANCE,
     ];
-    const line = ([x, y]: Vec2): Vec2[] => [-0.5, -0.25, 0, 0.25, 0.5].map((s) => [x + s * width, y]);
-    // room left around the name's middle line, less half its height
-    const room = (at: Vec2): number =>
-      Math.min(...line(at).flatMap((p) => taken[part.face]!.map((o) => distance(o, p)))) - NAME_SIZE / 2;
-    const spots = DIRECTIONS.map(([dx, dy]): Vec2 => [part.bodyCentre[0] + dx * reach[0], part.bodyCentre[1] + dy * reach[1]]);
-    const at = spots.find((spot) => room(spot) >= 0) ?? spots.reduce((best, spot) => (room(spot) > room(best) ? spot : best));
-    taken[part.face]!.push([[at[0] - width / 2, at[1]], [at[0] + width / 2, at[1]], NAME_SIZE / 2]);
-    return { part, at };
+    const beside = taken[part.face]!;
+    let best = { at: part.bodyCentre, room: -Infinity };
+    for (const [dx, dy] of DIRECTIONS) {
+      const at: Vec2 = [part.bodyCentre[0] + dx * reach[0], part.bodyCentre[1] + dy * reach[1]];
+      const room = roomAround(at, width, beside, best.room);
+      if (room > best.room) best = { at, room };
+      if (room >= 0) break;
+    }
+    const [x, y] = best.at;
+    beside.push([[x - width / 2, y], [x + width / 2, y], NAME_SIZE / 2]);
+    return { part, at: best.at };
   });
+}
+
+/** Room left around a name's middle line, less half its height. It need not be exact once it is under `least`. */
+function roomAround([x, y]: Vec2, width: number, beside: readonly Obstacle[], least: number): number {
+  let room = Infinity;
+  for (const obstacle of beside) {
+    for (let s = -0.5; s <= 0.5; s += 0.25) room = Math.min(room, distance(obstacle, x + s * width, y) - NAME_SIZE / 2);
+    if (room <= least) break;
+  }
+  return room;
 }

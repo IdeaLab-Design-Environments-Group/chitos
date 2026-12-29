@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadPartModels, modelMatrix, partMatrix, partModel, type PartModel } from "../../src/viewer/part-models.js";
+import { loadPartModels, modelMatrix, partMatrix, partMeshes, type PartModel } from "../../src/viewer/part-models.js";
 
 const base: PartModel = { source: "x.step", offset: [0, 0, 0], scale: [1, 1, 1], rotate: [0, 0, 0], meshes: [] };
 const apply = (m: THREE.Matrix4, p: [number, number, number]): number[] => new THREE.Vector3(...p).applyMatrix4(m).toArray();
@@ -45,8 +45,8 @@ describe("loadPartModels", () => {
     const fetch = vi.fn(async (url: string) => (url.includes("Known") ? { ok: true, json: async () => base } : { ok: false }));
     vi.stubGlobal("fetch", fetch);
     expect(await loadPartModels(["Known", "Known", "Missing"])).toBe(true);
-    expect(partModel("Known")).toEqual(base);
-    expect(partModel("Missing")).toBeNull();
+    expect(partMeshes("Known")).toEqual([]);
+    expect(partMeshes("Missing")).toBeNull();
     expect(await loadPartModels(["Known", "Missing"])).toBe(false);
     expect(fetch.mock.calls.map((c) => c[0])).toEqual(["parts/Known.json", "parts/Missing.json"]);
   });
@@ -54,7 +54,7 @@ describe("loadPartModels", () => {
   it("does without a model when the page answers with something else", async () => {
     vi.stubGlobal("fetch", async () => ({ ok: true, json: async () => JSON.parse("<!doctype html>") }));
     expect(await loadPartModels(["Fallback"])).toBe(false);
-    expect(partModel("Fallback")).toBeNull();
+    expect(partMeshes("Fallback")).toBeNull();
   });
 
   it("lets two callers wait for the same model", async () => {

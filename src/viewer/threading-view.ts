@@ -6,12 +6,10 @@ import { cableTitle, netTotal, stepText } from "../threading/threading-steps.js"
 import { el } from "../ui/dom.js";
 import { prefersReducedMotion, slider, textButton } from "./net-controls.js";
 import { NetFlatView } from "./net-flat-view.js";
-import { NetModel } from "./net-model.js";
+import type { NetModel } from "./net-model.js";
 import { netColor } from "./net-shapes.js";
 import { NetStage } from "./net-stage.js";
 import { circle, line } from "./net-svg.js";
-import { loadPartModels } from "./part-models.js";
-import { LYING, type Stance, stanceOf } from "./solid-stance.js";
 import { ThreadAnimator, type ThreadPosition } from "./threading-anim.js";
 
 /** mm of cable per second */
@@ -32,13 +30,17 @@ export class ThreadingView {
   private readonly captionStep = el("strong");
   private readonly captionText = el("span");
   private readonly flat = new NetFlatView({ toolbar: false });
-  private readonly stage = new NetStage((seconds) => this.advance(seconds), { viewCube: true });
+  private readonly stage = new NetStage({
+    cables: false,
+    viewCube: true,
+    onFrame: (seconds) => this.advance(seconds),
+    onModel: (model) => this.showNet(model),
+  });
   private readonly playButton = textButton("Play", () => this.togglePlay());
   private readonly scrubber = slider("Position", (run) => this.seek(run));
   private readonly speed = el("select", "net-select") as HTMLSelectElement;
   private scene: NetScene | null = null;
   private model: NetModel | null = null;
-  private stance: Stance = LYING;
   private animator: ThreadAnimator | null = null;
   private net = "";
   private run = 0;
@@ -74,27 +76,18 @@ export class ThreadingView {
   /** `pattern` tells which way up the solid stands */
   setScene(scene: NetScene | null, pattern: readonly PatternTile[] | null = null): void {
     this.scene = scene;
-    this.stance = stanceOf(pattern);
     this.flat.setScene(scene);
     const nets = this.threading();
     this.note.hidden = nets.length > 0;
     this.panes.hidden = nets.length === 0;
     if (!nets.some((n) => n.net === this.net)) this.net = nets[0]?.net ?? "";
     this.run = 0;
-    this.build();
+    this.stage.setScene(nets.length > 0 ? scene : null, pattern);
     this.setPlaying(nets.length > 0 && !prefersReducedMotion());
-    if (!scene || nets.length === 0) return;
-    void loadPartModels(scene.components.map((c) => c.footprint)).then((arrived) => {
-      if (arrived && this.scene === scene) this.build();
-    });
   }
 
   dispose(): void {
     this.scene = null;
-    this.animator?.dispose();
-    this.animator = null;
-    this.model?.dispose();
-    this.model = null;
     this.flat.setScene(null);
     this.stage.dispose();
   }
@@ -107,28 +100,16 @@ export class ThreadingView {
     return this.threading().find((n) => n.net === this.net)?.cables ?? [];
   }
 
-  /** The folded model, then the chosen net on it */
-  private build(): void {
+  /** The chosen net on the folded model */
+  private showNet(model: NetModel | null): void {
+    this.model = model;
     this.animator?.dispose();
     this.animator = null;
-    this.model?.dispose();
-    this.model = this.scene && this.threading().length > 0 ? new NetModel(this.scene, { cables: false }) : null;
-    if (this.model) {
-      this.stage.content.add(this.model.group);
-      this.stage.pose(this.stance);
-      this.stage.fit(this.model.corners(1));
-    }
-    this.showNet();
-  }
-
-  private showNet(): void {
-    this.animator?.dispose();
-    this.animator = null;
-    const { scene, model } = this;
     this.nets.replaceChildren(...this.threading().map(({ net }) => this.netButton(net)));
     this.total.textContent = netTotal(this.cables());
-    if (scene?.result && model) {
-      this.animator = new ThreadAnimator(model, this.net, this.cables(), cableSizes(scene.result.params).wireRadius);
+    if (model && this.scene?.result) {
+      const color = netColor(this.scene.colors, this.net);
+      this.animator = new ThreadAnimator(model, color, this.cables(), cableSizes(this.scene.result.params).wireRadius);
       this.scrubber.max = String(this.animator.total);
     }
     this.at = null;
@@ -140,7 +121,7 @@ export class ThreadingView {
     const button = textButton("", () => {
       this.net = net;
       this.run = 0;
-      this.showNet();
+      this.showNet(this.model);
     });
     button.className = "threading-net";
     button.setAttribute("aria-pressed", String(net === this.net));

@@ -27,37 +27,39 @@ export function partMatrix(pos: Vec2, axis: Vec2, z: number): THREE.Matrix4 {
     .setPosition(pos[0], pos[1], z);
 }
 
-/** The model in its footprint's frame */
-export function buildModel(model: PartModel): THREE.Group {
-  const group = new THREE.Group();
-  for (const { color, position, normal, index } of model.meshes) {
+/** One colour of a model, in its footprint's frame */
+export interface PartMesh {
+  color: THREE.Color;
+  geometry: THREE.BufferGeometry;
+}
+
+function buildMeshes(model: PartModel): PartMesh[] {
+  const placed = modelMatrix(model);
+  return model.meshes.map(({ color, position, normal, index }) => {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
     geometry.setIndex(index);
     if (normal) geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
     else geometry.computeVertexNormals();
-    const paint = color ? new THREE.Color(...color) : new THREE.Color(DEFAULT_COLOR);
-    group.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: paint, roughness: 0.5, metalness: 0.2 })));
-  }
-  group.applyMatrix4(modelMatrix(model));
-  return group;
+    return { color: color ? new THREE.Color(...color) : new THREE.Color(DEFAULT_COLOR), geometry: geometry.applyMatrix4(placed) };
+  });
 }
 
-const models = new Map<string, PartModel | null>();
+const models = new Map<string, PartMesh[] | null>();
 const loading = new Map<string, Promise<boolean>>();
 
 async function load(footprint: string): Promise<boolean> {
-  let model: PartModel | null = null;
+  let meshes: PartMesh[] | null = null;
   try {
     const response = await fetch(`parts/${encodeURIComponent(footprint)}.json`);
     // a dev server answers a missing file with the page itself, which does not parse
-    if (response.ok) model = (await response.json()) as PartModel;
+    if (response.ok) meshes = buildMeshes((await response.json()) as PartModel);
   } catch {
-    model = null;
+    meshes = null;
   }
-  models.set(footprint, model);
+  models.set(footprint, meshes);
   loading.delete(footprint);
-  return model !== null;
+  return meshes !== null;
 }
 
 /** Fetch the models not asked for before. True when at least one arrived. */
@@ -72,6 +74,6 @@ export async function loadPartModels(footprints: Iterable<string>): Promise<bool
 }
 
 /** The loaded model, or null for a footprint without one */
-export function partModel(footprint: string): PartModel | null {
+export function partMeshes(footprint: string): readonly PartMesh[] | null {
   return models.get(footprint) ?? null;
 }

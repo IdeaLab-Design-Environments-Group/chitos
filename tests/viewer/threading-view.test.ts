@@ -26,10 +26,20 @@ describe("ThreadingView", () => {
     range.dispatch("input");
     dom.frame(0);
   };
-  const cables = (): THREE.Object3D[] => {
-    const out: THREE.Object3D[] = [];
-    (gpu.lastScene as THREE.Scene).traverse((o) => { if (o.name === "cable") out.push(o); });
+  const threaded = (): THREE.Mesh[] => {
+    const out: THREE.Mesh[] = [];
+    (gpu.lastScene as THREE.Scene).traverse((o) => { if (o.name === "threaded") out.push(o as THREE.Mesh); });
     return out;
+  };
+  /** Drops of solder on the cables drawn so far: one on a cable being laid, two on a finished one */
+  const drops = (): number => {
+    const solder = new Float32Array(new THREE.Color("#c4c8ce").toArray())[0]!;
+    const corners = threaded().map(({ geometry }) => {
+      const { count } = geometry.drawRange;
+      const colors = geometry.getAttribute("color");
+      return Array.from(geometry.index!.array).slice(0, count).filter((v) => colors.getX(v) === solder).length;
+    });
+    return corners.reduce((sum, n) => sum + n, 0) / new THREE.SphereGeometry(1, 12, 8).index!.count;
   };
 
   beforeEach(() => {
@@ -62,7 +72,7 @@ describe("ThreadingView", () => {
       root.updateMatrixWorld(true);
       const tiles: THREE.Matrix4[] = [];
       root.traverse((o) => { if (o.name === "tile") tiles.push(o.matrixWorld.clone()); });
-      return { turn: tiles.length ? new THREE.Quaternion().setFromRotationMatrix(tiles[0]!) : new THREE.Quaternion(), tiles, cables: cables().map((c) => c.matrixWorld.clone()) };
+      return { turn: tiles.length ? new THREE.Quaternion().setFromRotationMatrix(tiles[0]!) : new THREE.Quaternion(), tiles, cables: threaded().map((c) => c.matrixWorld.clone()) };
     };
     const [before, after] = [drawn(false), drawn(true)];
     expect(before.cables.length).toBeGreaterThan(0);
@@ -99,10 +109,9 @@ describe("ThreadingView", () => {
     const marked = withAttribute(view.element, "data-run", "now");
     expect(marked).toHaveLength(1);
     expect(marked[0]!.getAttribute("stroke-dasharray")).not.toBeNull();
-    const [cable] = cables();
-    expect(cable!.children.filter((c) => c.visible).every((c) => c.name === "start")).toBe(true);
+    expect(drops()).toBe(1);
     scrub(view, 1e6);
-    expect(cable!.children.every((c) => c.visible)).toBe(true);
+    expect(drops()).toBe(2);
   });
 
   it("goes to a cable or a step that is clicked", () => {
@@ -115,7 +124,7 @@ describe("ThreadingView", () => {
     by(view, "threading-step")[2]!.click();
     dom.frame(0);
     expect(text(by(view, "threading-caption"))[0]).toContain("Pull through hole 1 to the top");
-    expect(cables().filter((c) => c.visible)).toHaveLength(2);
+    expect(drops()).toBe(2 + 1);
   });
 
   it("plays at the chosen speed, stops at the end and starts over", () => {

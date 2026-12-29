@@ -20,11 +20,6 @@ describe("stanceOf", () => {
     expect(stanceOf(moved).turn.angleTo(turn)).toBeLessThan(1e-4);
   });
 
-  it("answers the same for a pattern it has seen", () => {
-    const pattern = stood(tilesScene("cube").faces, turn);
-    expect(stanceOf(pattern)).toBe(stanceOf(pattern));
-  });
-
   it("leaves tiles without a pattern lying", () => {
     expect(stanceOf(null)).toBe(LYING);
     expect(stanceOf([])).toBe(LYING);

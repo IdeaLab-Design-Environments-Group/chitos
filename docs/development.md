@@ -16,22 +16,22 @@ npm run dev
 |---|---|
 | `npm run build` | type check, then the site into `dist/` |
 | `npm test` | app tests. Those that need the core are skipped until `npm run wasm` has run |
-| `npm run parts` | writes `src/model/fab-parts.generated.json` from `core/footprints/fab/*.kicad_mod` |
-| `npm run examples` | makes `public/examples/*.fkld` and their pictures from `public/examples/models/*.stl`. Circuits that changed are routed with `core/build/chitos` |
+| `npm run parts` | writes `src/parts/fab-parts.generated.json` from `src/parts/fab/*.kicad_mod` |
+| `npm run examples` | makes `public/examples/*.fkld` and their pictures from `public/examples/models/*.stl`. Circuits that changed are routed with `build/chitos` |
 | `npm run models` | converts the 3D models of the parts |
 
 The core on its own:
 
 ```sh
-cmake -S core -B core/build -G Ninja && cmake --build core/build
-ctest --test-dir core/build -LE slow   # without -LE slow: full solves too
+cmake -S . -B build -G Ninja && cmake --build build
+ctest --test-dir build -LE slow   # without -LE slow: full solves too
 npx vite-node scripts/router-input.ts public/examples/house.fkld > design.json
-core/build/chitos route design.json result.json
+build/chitos route design.json result.json
 ```
 
 ## Files
 
-Designs are [FKLD](https://github.com/IdeaLab-Design-Environments-Group/FKLD) files: the flat pattern, its folded form, and the circuit in FKLD's [circuit extension](https://github.com/IdeaLab-Design-Environments-Group/FKLD/blob/main/extensions/circuit/README.md), with the routing once there is one. `src/model/fkld-pattern.ts` and `src/model/design-io.ts` read and write them. FKLD is a dependency pinned to a commit in `package.json`, it is not copied here.
+Designs are [FKLD](https://github.com/IdeaLab-Design-Environments-Group/FKLD) files: the flat pattern, its folded form, and the circuit in FKLD's [circuit extension](https://github.com/IdeaLab-Design-Environments-Group/FKLD/blob/main/extensions/circuit/README.md), with the routing once there is one. `src/design/fkld-pattern.ts` and `src/design/design-io.ts` read and write them. FKLD is a dependency pinned to a commit in `package.json`, it is not copied here.
 
 An FKLD or FOLD file without a circuit opens too if it has a folded form, scaled to 70 mm along its longest side. A mesh is made that large and cut into at most 12 tiles.
 
@@ -39,23 +39,30 @@ The circuits of the microcontroller examples are listed in `scripts/examples/cir
 
 ## Layout
 
+C++ (the core, a command line and WASM) and TypeScript (the app) sit side by side, sorted by what they are about:
+
 ```text
-core/             C++ core: mesh to tiles, router, checks. Command line and WASM
-core/footprints/  KiCad fab library
-core/schema/      JSON between core and app
+src/base/         errors, sizes and rules of the hardware
+src/schema/       JSON between core and app, and its types
+src/geometry/     vectors, polygons, the net of tiles, room for cables
+src/mesh/         mesh files, cut and fold, mesh to tiles
+src/parts/        KiCad fab library (fab/), its reader, pogo connectors
+src/design/       the design: commands, checks, files, examples
+src/routing/      router and verifier
+src/threading/    cables as they are threaded by hand
+src/fabrication/  printed tiles and exports
+src/engine/       entry points of the core, and the worker that runs it
+src/ui/           DOM helpers
+src/viewer/       flat and folded views, threading animation
+src/editor/       the Electronics page
+src/app/          start, controller, the other screens, styles
+tests/            the same sections, plus architecture/ and fixtures/
 public/examples/  FKLD files, their pictures, and the meshes both are made from
 public/parts/     3D models of parts
 scripts/          builds the WASM, the examples and the part models
-src/core/         errors and vectors, imports nothing
-src/model/        design, commands, exports
-src/pipeline/     mesh files, cut and fold
-src/services/     the core in a worker
-src/view/         DOM, SVG, three.js
-src/controller/
-tests/current/    app tests, core/tests/ core tests
 ```
 
-A layer of `src/` imports only those above it in this list, except that views and services do not import each other and views do not import the pipeline (`tests/current/architecture`). The core alone reads footprints, joins tiles, names joints and outlines printed tiles; the app takes these from its JSON.
+A section imports only those above it in this list, in both languages, and screens leave meshes and the core to `src/app/main.ts` and `src/app/design-controller.ts` (`tests/architecture`). The core alone reads footprints, joins tiles, names joints and outlines printed tiles; the app takes these from its JSON.
 
 Every push to `main` publishes the site (`.github/workflows/deploy.yml`).
 

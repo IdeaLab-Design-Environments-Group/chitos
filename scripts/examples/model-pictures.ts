@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import type { PatternTile } from "../../src/model/design.js";
-import { printedTiles } from "../../src/model/printed-tile.js";
-import type { Tile, Vec2 } from "../../src/model/route-result.js";
-import { FLAT_CLOTH_COLOR, FLAT_TILE_COLOR, HINGE_COLOR, OPEN_COLOR, SEAM_COLOR } from "../../src/view/net-shapes.js";
-import { stanceOf } from "../../src/view/solid-stance.js";
+import type { PatternTile } from "../../src/schema/design.js";
+import { printedTiles } from "../../src/fabrication/printed-tile.js";
+import type { Tile, Vec2 } from "../../src/schema/route-result.js";
+import { FLAT_CLOTH_COLOR, FLAT_TILE_COLOR, HINGE_COLOR, OPEN_COLOR, SEAM_COLOR } from "../../src/viewer/net-shapes.js";
+import { stanceOf } from "../../src/viewer/solid-stance.js";
 
 export interface Pictures {
   folded: string;

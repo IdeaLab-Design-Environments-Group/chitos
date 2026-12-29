@@ -1,9 +1,9 @@
 /** The circuits of the microcontroller examples */
-import { addNet, addPart, assignPad } from "../../src/model/design-commands.js";
-import type { Design } from "../../src/model/design.js";
-import { fitsOnTile } from "../../src/model/placed-components.js";
-import { area, inPolygon } from "../../src/model/polygon.js";
-import type { Tile, Vec2 } from "../../src/model/route-result.js";
+import { addNet, addPart, assignPad } from "../../src/design/design-commands.js";
+import type { Design } from "../../src/schema/design.js";
+import { fitsOnTile } from "../../src/design/placed-components.js";
+import { area, inPolygon } from "../../src/geometry/polygon.js";
+import type { Tile, Vec2 } from "../../src/schema/route-result.js";
 
 export interface CircuitPart {
   footprint: string;

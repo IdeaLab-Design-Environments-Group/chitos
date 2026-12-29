@@ -32,7 +32,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: public/core
-          key: core-${{ env.EMSCRIPTEN }}-${{ hashFiles('core/**', 'scripts/build-wasm.sh') }}
+          key: core-${{ env.EMSCRIPTEN }}-${{ hashFiles('CMakeLists.txt', 'src/**/*.cpp', 'src/**/*.hpp', 'scripts/build-wasm.sh') }}
       - if: steps.core.outputs.cache-hit != 'true'
         uses: emscripten-core/setup-emsdk@v16
         with:

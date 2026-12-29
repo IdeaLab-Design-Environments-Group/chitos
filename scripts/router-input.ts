@@ -1,7 +1,7 @@
-/** Prints a saved .fkld as input for `core/build/chitos route`: vite-node scripts/router-input.ts lamp.fkld > design.json */
+/** Prints a saved .fkld as input for `build/chitos route`: vite-node scripts/router-input.ts lamp.fkld > design.json */
 import { readFileSync } from "node:fs";
-import { parseDesign, withConnectors } from "../src/model/design-io.js";
-import { type MadeTiles, makeTiles } from "../src/services/make-tiles.js";
+import { parseDesign, withConnectors } from "../src/design/design-io.js";
+import { type MadeTiles, makeTiles } from "../src/engine/make-tiles.js";
 import { loadCore } from "./load-core.js";
 
 const opened = parseDesign(readFileSync(process.argv[2]!, "utf8"));

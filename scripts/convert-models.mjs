@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import occtimportjs from 'occt-import-js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const lib = path.resolve(here, '../core/footprints/fab');
+const lib = path.resolve(here, '../src/parts/fab');
 const out = path.resolve(here, '../public/parts');
 const footprints = ['LED_1206', 'Battery-Holder_Coin-Cell_CR2032_Linx_BAT-HLD-001'];
 

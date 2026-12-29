@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { CoreFactory, CoreModule } from "../src/services/core-module.js";
+import type { CoreFactory, CoreModule } from "../src/engine/core-module.js";
 
 const FOLDER = resolve(import.meta.dirname, "../public/core");
 /** Built by `npm run wasm` */

@@ -9,8 +9,8 @@ dist/
 .scratch/
 
 # C++ core
-core/build*/
-core/.cache/
+/build*/
+.cache/
 public/core/
 
 # local

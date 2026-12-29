@@ -6,8 +6,6 @@
 #include <functional>
 #include <iterator>
 #include <limits>
-#include <numeric>
-#include <optional>
 #include <queue>
 #include <tuple>
 #include <utility>
@@ -101,10 +99,7 @@ public:
     }
 
 private:
-    vec3 normal(const std::array<int, 3>& t) const
-    {
-        return (m_.points[t[1]] - m_.points[t[0]]).cross(m_.points[t[2]] - m_.points[t[0]]);
-    }
+    vec3 normal(const std::array<int, 3>& t) const { return normal_of(m_, t); }
 
     tri_mesh compact() const
     {

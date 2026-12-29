@@ -22,15 +22,9 @@ double rounded(double v) { return std::round(v * grid) / grid + 0.0; }
 
 json pair(const vec2& p) { return json::array({rounded(p.x()), rounded(p.y())}); }
 
-json box(const polygon& ring)
+json box(const extent& e)
 {
-    vec2 lo = ring.front();
-    vec2 hi = ring.front();
-    for (const vec2& p : ring) {
-        lo = lo.cwiseMin(p);
-        hi = hi.cwiseMax(p);
-    }
-    return json::array({rounded(lo.x()), rounded(lo.y()), rounded(hi.x()), rounded(hi.y())});
+    return json::array({rounded(e.min().x()), rounded(e.min().y()), rounded(e.max().x()), rounded(e.max().y())});
 }
 
 bool is_url(const std::string& word)
@@ -72,10 +66,10 @@ std::string blocked(const footprint_info& fp, const params& p)
 
 std::string part_note(const std::string& name, const std::string& text)
 {
-    const kicad::sexp_list items = kicad::top_items(kicad::parse(text));
+    const kicad::sexp doc = kicad::parse(text);
     for (const char* key : {"descr", "tags"})
-        if (const auto value = kicad::named(items, key); !value.empty())
-            if (std::string note = tidy(kicad::text(value[0])); !note.empty()) return note;
+        if (const kicad::sexp& value = kicad::child(doc, key); value.items.size() > 1)
+            if (std::string note = tidy(value.items[1].text); !note.empty()) return note;
     std::string words = name;
     std::replace(words.begin(), words.end(), '_', ' ');
     return tidy(words);
@@ -93,7 +87,7 @@ nlohmann::ordered_json part_table(const footprint_texts& footprints, const param
                             {"size", pair(pad.size)},
                             {"round", pad.round},
                             {"side", pad.leg || pad.covered ? "bottom" : "top"}});
-        json part{{"note", part_note(name, text)}, {"pads", pads}, {"courtyard", box(fp.courtyard)}, {"body", box(fp.body)}};
+        json part{{"note", part_note(name, text)}, {"pads", pads}, {"courtyard", box(extent_of(fp.courtyard))}, {"body", box(extent_of(fp.body))}};
         if (fp.cell) part["cell"] = *fp.cell;
         if (const std::string why = blocked(fp, p); !why.empty()) part["blocked"] = why;
         out[name] = part;

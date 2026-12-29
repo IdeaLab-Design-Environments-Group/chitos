@@ -1,7 +1,6 @@
 #include "mesh/mesh.hpp"
 
 #include <algorithm>
-#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -14,27 +13,53 @@ namespace chitos {
 
 namespace {
 
+struct piece {
+    std::vector<int> tris;  // in order
+    double area{};
+    bool closed{true};
+};
+
+std::vector<piece> pieces_of(const tri_mesh& m)
+{
+    const tri_neighbours across = neighbours_of(m);
+    std::vector<piece> out;
+    std::vector<bool> seen(m.tris.size(), false);
+    for (int seed = 0; seed < static_cast<int>(m.tris.size()); ++seed) {
+        if (seen[seed]) continue;
+        seen[seed] = true;
+        piece p{{seed}};
+        for (std::size_t head = 0; head < p.tris.size(); ++head)
+            for (const int j : across[p.tris[head]]) {
+                if (j < 0) p.closed = false;
+                if (j < 0 || seen[j]) continue;
+                seen[j] = true;
+                p.tris.push_back(j);
+            }
+        std::sort(p.tris.begin(), p.tris.end());
+        for (const int t : p.tris) p.area += normal_of(m, m.tris[t]).norm() / 2;
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
 // Keeps the pieces that fit within max_tiles as they are, largest first, and those big enough to earn a share
 // of the tiles once simplified.
 tri_mesh without_small_pieces(const tri_mesh& m, int max_tiles, std::vector<std::string>& notes)
 {
     constexpr int fewest_closed = 4;
-    const tri_neighbours across = neighbours_of(m);
-    std::vector<std::vector<int>> pieces = pieces_of(m);
+    std::vector<piece> pieces = pieces_of(m);
     if (pieces.size() == 1) return m;
     double total = 0;
-    for (const std::vector<int>& p : pieces) total += area_of(m, p);
-    std::stable_sort(pieces.begin(), pieces.end(),
-                     [&](const auto& a, const auto& b) { return area_of(m, a) > area_of(m, b) * (1 + 1e-9); });
+    for (const piece& p : pieces) total += p.area;
+    std::stable_sort(pieces.begin(), pieces.end(), [](const piece& a, const piece& b) { return a.area > b.area * (1 + 1e-9); });
     std::vector<int> kept;
     int room = max_tiles;
     int count = 0;
-    for (const std::vector<int>& p : pieces) {
-        const bool closed = std::all_of(p.begin(), p.end(), [&](int t) { return std::ranges::min(across[t]) >= 0; });
-        const int tiles = merge_coplanar(subset(m, p)).mesh.tiles();
-        const bool earns_share = max_tiles * area_of(m, p) / total >= (closed ? fewest_closed : 1);
+    for (const piece& p : pieces) {
+        const int tiles = merge_coplanar(subset(m, p.tris)).mesh.tiles();
+        const bool earns_share = max_tiles * p.area / total >= (p.closed ? fewest_closed : 1);
         if (count > 0 && !earns_share && tiles > room) continue;
-        kept.insert(kept.end(), p.begin(), p.end());
+        kept.insert(kept.end(), p.tris.begin(), p.tris.end());
         room -= tiles;
         ++count;
     }
@@ -57,9 +82,7 @@ double longest_side(const tile_mesh& m)
 
 pattern_tile in_plane(std::vector<vec3> corners)
 {
-    std::vector<int> order(corners.size());
-    std::iota(order.begin(), order.end(), 0);
-    const vec3 z = area_normal(corners, order).normalized();
+    const vec3 z = area_normal(corners).normalized();
     const vec3 edge = corners[1] - corners[0];
     const vec3 x = (edge - z * z.dot(edge)).normalized();
     const vec3 y = z.cross(x);
@@ -93,11 +116,7 @@ tile_surface make_tiles(const mesh& m, const tile_options& o)
     flatten(tiles.mesh);
     const double scale = o.longest_edge / longest_side(tiles.mesh);
     for (vec3& p : tiles.mesh.points) p *= scale;
-    for (const std::vector<int>& ring : tiles.mesh.corners) {
-        std::vector<vec3> corners;
-        for (const int v : ring) corners.push_back(tiles.mesh.points[v]);
-        out.tiles.push_back(in_plane(std::move(corners)));
-    }
+    for (const std::vector<int>& ring : tiles.mesh.corners) out.tiles.push_back(in_plane(corners_of(tiles.mesh.points, ring)));
     return out;
 }
 

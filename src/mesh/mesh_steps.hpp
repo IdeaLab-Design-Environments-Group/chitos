@@ -36,11 +36,6 @@ std::vector<int> weld(const std::vector<vec3>& points, double tol);
 
 tri_neighbours neighbours_of(const tri_mesh& m);
 
-// Triangle ids of each connected piece, in the order of their first triangle.
-std::vector<std::vector<int>> pieces_of(const tri_mesh& m);
-
-double area_of(const tri_mesh& m, const std::vector<int>& tris);
-
 // Length is twice the triangle's area.
 vec3 normal_of(const tri_mesh& m, const std::array<int, 3>& t);
 
@@ -67,8 +62,32 @@ void flatten(tile_mesh& m);
 // Open edges stay open and closed surfaces closed. Areas that are flat already collapse first, at no cost.
 tri_mesh simplify(const tri_mesh& m, int max_tiles);
 
+std::vector<vec3> corners_of(const std::vector<vec3>& points, const std::vector<int>& ring);
+
 // Newell's normal: length is twice the polygon's area.
-vec3 area_normal(const std::vector<vec3>& points, const std::vector<int>& ring);
+vec3 area_normal(const std::vector<vec3>& ring);
+
+// Coordinates in the plane square to a normal.
+struct plane_axes {
+    vec3 x;
+    vec3 y;
+
+    explicit plane_axes(const vec3& normal);
+    vec2 operator()(const vec3& p) const { return {x.dot(p), y.dot(p)}; }
+};
+
+struct foot {
+    double t{};  // along the segment, 0 to 1
+    double distance{};
+};
+
+foot drop_foot(const vec3& p, const vec3& a, const vec3& b);
+
+// Whether a-b and c-d cross; touching is no crossing.
+inline bool segments_cross(const vec2& a, const vec2& b, const vec2& c, const vec2& d)
+{
+    return cross2(b - a, c - a) * cross2(b - a, d - a) < 0 && cross2(d - c, a - c) * cross2(d - c, b - c) < 0;
+}
 
 }  // namespace chitos
 

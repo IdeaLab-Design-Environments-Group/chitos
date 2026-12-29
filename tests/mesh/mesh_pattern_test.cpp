@@ -45,7 +45,6 @@ void expect_same_net(const net& a, const net& b, double tol)
         SCOPED_TRACE("face " + std::to_string(i));
         const auto& f = a.faces[i];
         const auto& g = b.faces[i];
-        EXPECT_EQ(f.role, g.role);
         EXPECT_EQ(f.parent, g.parent);
         EXPECT_EQ(f.sheet, g.sheet);
         EXPECT_EQ(f.hinge_side, g.hinge_side);
@@ -96,8 +95,8 @@ TEST(Pattern, FindsTheTetrahedronsHingesAndSeams)
     const net tet = chitos::make_tet_net(70);
     const net n = net_from_pattern(pattern_of(tet));
     fx::expect_valid_net(n);
-    EXPECT_EQ(n.hinges.size(), 3u);
-    EXPECT_EQ(n.seams.size(), 3u);
+    EXPECT_EQ(fx::count_joints(n, true), 3);
+    EXPECT_EQ(fx::count_joints(n, false), 3);
     for (int i = 1; i < 4; ++i) {
         EXPECT_EQ(n.faces[i].parent, 0);
         EXPECT_NEAR(n.faces[i].fold_angle, tet.faces[i].fold_angle, 1e-9);
@@ -122,8 +121,8 @@ TEST(Pattern, TilesKeepTheirPlaceInTheList)
     std::reverse(p.begin(), p.end());
     const net n = net_from_pattern(p);
     fx::expect_valid_net(n);
-    EXPECT_EQ(n.hinges.size(), 5u);
-    EXPECT_EQ(n.seams.size(), 7u);
+    EXPECT_EQ(fx::count_joints(n, true), 5);
+    EXPECT_EQ(fx::count_joints(n, false), 7);
     for (std::size_t i = 0; i < p.size(); ++i) EXPECT_EQ(n.faces[i].flat, p[i].flat);
 }
 
@@ -154,7 +153,7 @@ TEST(Pattern, RoundedCornersStillMeet)
 TEST(Pattern, SidesThatMeetOnlyInPartAreOpen)
 {
     pattern p = folded_pair();
-    EXPECT_EQ(net_from_pattern(p).hinges.size(), 1u);
+    EXPECT_EQ(fx::count_joints(net_from_pattern(p), true), 1);
     p[1].flat[3] = {70, 50};
     p[1].folded[3] = {70, 50, 0};
     const net n = net_from_pattern(p);
@@ -164,7 +163,7 @@ TEST(Pattern, SidesThatMeetOnlyInPartAreOpen)
     p[0] = lying({{0, 0}, {70, 0}, {70, 50}, {70, 70}, {0, 70}});
     const net matched = net_from_pattern(p);
     fx::expect_valid_net(matched);
-    EXPECT_EQ(matched.hinges.size(), 1u);
+    EXPECT_EQ(fx::count_joints(matched, true), 1);
 }
 
 // Laid flat the two outer tiles touch, folded they stand apart.
@@ -174,8 +173,8 @@ TEST(Pattern, SidesThatTouchOnlyWhenFlatAreOpen)
               {{{70, 70}, {140, 70}, {140, 140}, {70, 140}}, {{70, 70, 0}, {140, 70, 0}, {140, 140, 0}, {70, 140, 0}}},
               {{{70, 0}, {140, 0}, {140, 70}, {70, 70}}, {{70, 0, 0}, {70, 0, -70}, {70, 70, -70}, {70, 70, 0}}}};
     const net n = net_from_pattern(p);
-    EXPECT_EQ(n.hinges.size(), 1u);
-    EXPECT_EQ(n.seams.size(), 0u);
+    EXPECT_EQ(fx::count_joints(n, true), 1);
+    EXPECT_EQ(fx::count_joints(n, false), 0);
     EXPECT_EQ(n.faces[2].parent, 0);
     EXPECT_EQ(n.faces[1].sheet, 1);
 }
@@ -187,8 +186,8 @@ TEST(Pattern, TilesRoundAFlatCornerAreCutOnce)
         p.push_back(lying({at, at + vec2{70, 0}, at + vec2{70, 70}, at + vec2{0, 70}}));
     const net n = net_from_pattern(p);
     fx::expect_valid_net(n);
-    EXPECT_EQ(n.hinges.size(), 3u);
-    EXPECT_EQ(n.seams.size(), 1u);
+    EXPECT_EQ(fx::count_joints(n, true), 3);
+    EXPECT_EQ(fx::count_joints(n, false), 1);
     EXPECT_EQ(n.faces[1].parent, 0);
     EXPECT_EQ(n.faces[2].parent, 1);
     EXPECT_EQ(n.faces[3].parent, 0);
@@ -200,8 +199,8 @@ TEST(Pattern, TwoTilesRoundAHoleHangOnOneOfTheirSides)
                     lying({{30, 0}, {40, 0}, {40, 30}, {30, 30}, {30, 20}, {30, 10}})};
     const net n = net_from_pattern(p);
     fx::expect_valid_net(n);
-    EXPECT_EQ(n.hinges.size(), 1u);
-    EXPECT_EQ(n.seams.size(), 1u);
+    EXPECT_EQ(fx::count_joints(n, true), 1);
+    EXPECT_EQ(fx::count_joints(n, false), 1);
     EXPECT_EQ(fx::count_sheets(n), 1);
 }
 
@@ -211,7 +210,7 @@ TEST(Pattern, CubesTouchingAlongAnEdgeStayClosed)
     const pattern one = pattern_of(fx::cube_net(70));
     const auto seam_edge = [&] {
         const net n = net_from_pattern(one);
-        const auto& s = n.seams.front();
+        const auto s = chitos::net_joints(n).front();
         const auto& f = n.faces[s.face_a];
         return std::pair{f.folded[s.side_a], f.folded[(s.side_a + 1) % f.corners()]};
     }();
@@ -228,10 +227,10 @@ TEST(Pattern, CubesTouchingAlongAnEdgeStayClosed)
     const net n = net_from_pattern(both);
     fx::expect_valid_net(n);
     EXPECT_EQ(fx::count_sheets(n), 2);
-    EXPECT_EQ(n.hinges.size(), 10u);
-    EXPECT_EQ(n.seams.size(), 14u);
+    EXPECT_EQ(fx::count_joints(n, true), 10);
+    EXPECT_EQ(fx::count_joints(n, false), 14);
     EXPECT_EQ(fx::count_sides(n, side_kind::boundary), 0);
-    for (const auto& s : n.seams) EXPECT_EQ(n.faces[s.face_a].sheet, n.faces[s.face_b].sheet);
+    for (const auto& s : chitos::net_joints(n)) EXPECT_EQ(n.faces[s.face_a].sheet, n.faces[s.face_b].sheet);
 }
 
 // Nothing tells which two of the three belong together.

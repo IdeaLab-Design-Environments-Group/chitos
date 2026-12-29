@@ -6,6 +6,14 @@
 #include "mesh/mesh.hpp"
 #include "geometry/net.hpp"
 
+namespace chitos {
+
+// Regular tetrahedron cut along three edges into one large triangle: a centre face and three flaps that
+// fold down, so the top side of every tile ends up outside.
+net make_tet_net(double edge);
+
+}  // namespace chitos
+
 namespace chitos::fixtures {
 
 mesh box(const vec3& lo, const vec3& hi);
@@ -30,6 +38,7 @@ struct tile_checks {
 void expect_valid_net(const net& n, const tile_checks& c = {});
 
 int count_sides(const net& n, side_kind kind);
+int count_joints(const net& n, bool hinges);  // hinges, or else seams
 int count_sheets(const net& n);
 int count_pieces(const net& n);  // of the folded surface
 double longest_side(const net& n);

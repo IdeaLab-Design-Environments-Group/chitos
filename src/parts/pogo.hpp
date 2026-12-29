@@ -1,7 +1,6 @@
 #ifndef CHITOS_POGO_HPP
 #define CHITOS_POGO_HPP
 
-#include <utility>
 #include <vector>
 
 #include "geometry/net.hpp"
@@ -28,8 +27,6 @@ std::vector<joint> net_joints(const net& net);
 // Connector section across one joint. A sharp joint moves the pads in until the male housing clears the pin
 // tile; an obtuse one lifts the female housing on a spacer until the male one sits on its own tile.
 struct joint_geometry {
-    double dihedral{};     // inside angle between the two tiles when folded
-    double riser_angle{};  // pin tile to male housing face
     double standoff{};  // pad tile to mating face: MPF height plus any spacer
     double pad_setback{};
     // from the joint along the pin tile, seen square on
@@ -85,7 +82,6 @@ struct pogo_set {
 };
 
 double pogo_housing_length(int pins, const params& p);
-double pogo_female_length(int pins, const params& p);
 
 // Up to params::pogoCandidatesPerJoint housings of params::pogoPins pins per joint, one at least wherever max_pins has
 // them. Those of different joints may clash (pogo_clash), those of one joint never. Every pin lies inside a
@@ -99,9 +95,6 @@ pogo_set pogo_candidates(const net& net, const params& p);
 // Flat and inward joints take none.
 int max_pins(const net& net, const joint& j, const params& p);
 
-// Intervals of t in [0, 1] along joint side_a where a pin closes within params::pogoMaxAxisAngle of its axis.
-std::vector<std::pair<double, double>> closing_intervals(const net& net, const joint& j, const params& p);
-
 // Whether q, on the given face, lies within margin of either housing of c.
 bool pogo_covers(const pogo_connector& c, int face, const vec2& q, double margin, const params& p);
 
@@ -111,14 +104,8 @@ inline bool crowds_tail(const vec2& h, const vec2& tail, const params& p)
     return (h - tail).norm() < (p.hole_diameter() + tail_hole) / 2 + p.holeWeb - 1e-6;
 }
 
-// Whether any housing of a overlaps a housing of b on the same face.
-bool pogo_overlap(const pogo_connector& a, const pogo_connector& b, const params& p);
-
 // Whether a and b are too close to both be built: housings nearer than params::pogoConnectorGap, or tails.
 bool pogo_clash(const pogo_connector& a, const pogo_connector& b, const params& p);
-
-// Unit normal of the face's top side in the folded pose.
-vec3 folded_normal(const face& f);
 
 }  // namespace chitos
 

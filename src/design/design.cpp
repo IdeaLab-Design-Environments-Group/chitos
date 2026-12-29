@@ -12,7 +12,6 @@ namespace {
 
 using nlohmann::json;
 
-
 const json& field(const json& j, const char* key, const std::string& where)
 {
     if (!j.is_object()) throw design_error{where + " must be an object"};
@@ -47,7 +46,12 @@ std::string name(const json& j, const char* key, const std::string& where)
     return v.get<std::string>();
 }
 
-std::string at(const char* list, std::size_t i) { return std::string{list} + "[" + std::to_string(i) + "]"; }
+// Calls visit(item, where) for each item of a list, where being such as parts[3].
+template <typename Visit>
+void each(const json& items, const std::string& where, Visit visit)
+{
+    for (std::size_t i = 0; i < items.size(); ++i) visit(items[i], where + "[" + std::to_string(i) + "]");
+}
 
 template <typename Vector>
 Vector vector_of(const json& v, const std::string& where)
@@ -65,21 +69,17 @@ mesh parse_mesh(const json& j)
 {
     const json& in = field(j, "mesh", "design");
     mesh m;
-    const json& vertices = list(in, "vertices", "mesh");
-    for (std::size_t i = 0; i < vertices.size(); ++i)
-        m.vertices.push_back(vector_of<vec3>(vertices[i], at("mesh.vertices", i)));
-    const json& faces = list(in, "faces", "mesh");
-    for (std::size_t i = 0; i < faces.size(); ++i) {
-        const std::string where = at("mesh.faces", i);
-        if (!faces[i].is_array() || faces[i].size() < 3) throw design_error{where + " needs at least three corners"};
-        std::vector<int> f;
-        for (const json& v : faces[i]) {
-            f.push_back(whole(v, where));
-            if (f.back() < 0 || f.back() >= static_cast<int>(m.vertices.size()))
-                throw design_error{where + " uses vertex " + std::to_string(f.back()) + ", which does not exist"};
+    each(list(in, "vertices", "mesh"), "mesh.vertices",
+         [&](const json& v, const std::string& where) { m.vertices.push_back(vector_of<vec3>(v, where)); });
+    each(list(in, "faces", "mesh"), "mesh.faces", [&](const json& f, const std::string& where) {
+        if (!f.is_array() || f.size() < 3) throw design_error{where + " needs at least three corners"};
+        std::vector<int>& face = m.faces.emplace_back();
+        for (const json& v : f) {
+            face.push_back(whole(v, where));
+            if (face.back() < 0 || face.back() >= static_cast<int>(m.vertices.size()))
+                throw design_error{where + " uses vertex " + std::to_string(face.back()) + ", which does not exist"};
         }
-        m.faces.push_back(std::move(f));
-    }
+    });
     if (m.faces.empty()) throw design_error{"mesh has no faces"};
     return m;
 }
@@ -97,15 +97,13 @@ tile_options parse_tile_options(const json& j)
 std::vector<pattern_tile> parse_pattern(const json& j)
 {
     std::vector<pattern_tile> out;
-    const json& tiles = list(j, "pattern", "design");
-    for (std::size_t i = 0; i < tiles.size(); ++i) {
-        const std::string where = at("pattern", i);
-        const json& flat = list(tiles[i], "flat", where);
-        const json& folded = list(tiles[i], "folded", where);
+    each(list(j, "pattern", "design"), "pattern", [&](const json& tile, const std::string& where) {
         pattern_tile& t = out.emplace_back();
-        for (std::size_t k = 0; k < flat.size(); ++k) t.flat.push_back(vector_of<vec2>(flat[k], where + "." + at("flat", k)));
-        for (std::size_t k = 0; k < folded.size(); ++k) t.folded.push_back(vector_of<vec3>(folded[k], where + "." + at("folded", k)));
-    }
+        each(list(tile, "flat", where), where + ".flat",
+             [&](const json& p, const std::string& at) { t.flat.push_back(vector_of<vec2>(p, at)); });
+        each(list(tile, "folded", where), where + ".folded",
+             [&](const json& p, const std::string& at) { t.folded.push_back(vector_of<vec3>(p, at)); });
+    });
     if (out.empty()) throw design_error{"pattern has no tiles"};
     return out;
 }
@@ -118,49 +116,36 @@ design parse_design(const json& j)
     d.pattern = parse_pattern(j);
 
     std::set<std::string> ids;
-    const json& parts = list(j, "parts", "design");
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        const std::string where = at("parts", i);
-        design_part p;
-        p.id = name(parts[i], "id", where);
-        p.footprint = name(parts[i], "footprint", where);
-        p.tile = whole(field(parts[i], "tile", where), where + ".tile");
-        p.pos = vector_of<vec2>(field(parts[i], "pos", where), where + ".pos");
-        p.rot = number(field(parts[i], "rot", where), where + ".rot");
+    each(list(j, "parts", "design"), "parts", [&](const json& part, const std::string& where) {
+        const design_part p{name(part, "id", where), name(part, "footprint", where), whole(field(part, "tile", where), where + ".tile"),
+                            vector_of<vec2>(field(part, "pos", where), where + ".pos"), number(field(part, "rot", where), where + ".rot")};
         if (!ids.insert(p.id).second) throw design_error{"two parts are called " + p.id};
-        d.parts.push_back(std::move(p));
-    }
+        d.parts.push_back(p);
+    });
 
     std::set<std::string> nets;
-    const json& in_nets = list(j, "nets", "design");
-    for (std::size_t i = 0; i < in_nets.size(); ++i) {
-        d.nets.push_back(name(in_nets[i], "name", at("nets", i)));
+    each(list(j, "nets", "design"), "nets", [&](const json& net, const std::string& where) {
+        d.nets.push_back(name(net, "name", where));
         if (!nets.insert(d.nets.back()).second) throw design_error{"two nets are called " + d.nets.back()};
-    }
+    });
 
     std::map<std::pair<std::string, std::string>, std::string> net_of;
-    const json& pads = list(j, "pads", "design");
-    for (std::size_t i = 0; i < pads.size(); ++i) {
-        const std::string where = at("pads", i);
-        const design_pad p{name(pads[i], "part", where), name(pads[i], "pad", where), name(pads[i], "net", where)};
+    each(list(j, "pads", "design"), "pads", [&](const json& pad, const std::string& where) {
+        const design_pad p{name(pad, "part", where), name(pad, "pad", where), name(pad, "net", where)};
         if (!ids.count(p.part)) throw design_error{where + ": no part is called " + p.part};
         if (!nets.count(p.net)) throw design_error{where + ": no net is called " + p.net};
         const auto [it, added] = net_of.try_emplace({p.part, p.pad}, p.net);
         if (added) d.pads.push_back(p);
         else if (it->second != p.net)
             throw design_error{p.part + " pad " + p.pad + " is on both " + it->second + " and " + p.net};
-    }
+    });
 
-    const json& pins = list(j, "jointPins", "design");
-    for (std::size_t i = 0; i < pins.size(); ++i) {
-        std::optional<int> chosen;
-        if (!pins[i].is_null()) {
-            chosen = whole(pins[i], at("jointPins", i));
-            if (*chosen < min_connector_pins || *chosen > max_connector_pins)
-                throw design_error{at("jointPins", i) + " must be 2 to 5"};
-        }
-        d.joint_pins.push_back(chosen);
-    }
+    each(list(j, "jointPins", "design"), "jointPins", [&](const json& pins, const std::string& where) {
+        std::optional<int>& chosen = d.joint_pins.emplace_back();
+        if (pins.is_null()) return;
+        chosen = whole(pins, where);
+        if (*chosen < min_connector_pins || *chosen > max_connector_pins) throw design_error{where + " must be 2 to 5"};
+    });
 
     if (const auto it = j.find("params"); it != j.end()) {
         if (!it->is_object()) throw design_error{"params must be an object"};

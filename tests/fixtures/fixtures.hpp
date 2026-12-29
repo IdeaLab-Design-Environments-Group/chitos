@@ -1,7 +1,6 @@
 #ifndef CHITOS_TESTS_FIXTURES_HPP
 #define CHITOS_TESTS_FIXTURES_HPP
 
-#include <string>
 #include <vector>
 
 #include "routing/graph.hpp"

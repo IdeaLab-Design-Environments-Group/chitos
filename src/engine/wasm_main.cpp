@@ -23,15 +23,12 @@ std::string answer(Work work)
 
 std::string surface(const std::string& input)
 {
-    return answer([&] {
-        const json j = json::parse(input);
-        return chitos::surface_json(chitos::make_tiles(chitos::parse_mesh(j), chitos::parse_tile_options(j)));
-    });
+    return answer([&] { return chitos::surface_json(json::parse(input)); });
 }
 
 std::string pattern(const std::string& input)
 {
-    return answer([&] { return chitos::net_json(chitos::net_from_pattern(chitos::parse_pattern(json::parse(input)))); });
+    return answer([&] { return chitos::pattern_json(json::parse(input)); });
 }
 
 std::string route(const std::string& design, const std::string& footprints, const emscripten::val& on_solution)

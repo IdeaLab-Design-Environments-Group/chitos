@@ -13,8 +13,9 @@ namespace chitos::testing {
 // Every footprint of src/parts/fab.
 const footprint_texts& fab_library();
 footprint_info fab_footprint(const std::string& name);
+const footprint_pad& pad_called(const footprint_info& fp, const std::string& name);
 
-// tests/data/<name>.design.json
+// tests/fixtures/designs/<name>.design.json
 nlohmann::json design_json(const std::string& name);
 board design_board(const std::string& name);
 

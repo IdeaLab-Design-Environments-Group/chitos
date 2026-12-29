@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <cmath>
-#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -19,11 +18,6 @@ constexpr double same_place = 1e-3;  // mm, well above the rounding of corners o
 constexpr double thinnest = 1e-6;    // mm, a tile narrower than this somewhere touches itself
 constexpr double at_rest = 1e-9;     // mm
 constexpr int clip_precision = 8;
-
-struct side_ref {
-    int tile{-1};
-    int side{-1};
-};
 
 [[noreturn]] void reject(std::size_t tile, const std::string& why)
 {
@@ -52,17 +46,8 @@ Eigen::Isometry3d best_fit(const pattern_tile& t)
 
 bool is_flat(const std::vector<vec3>& ring)
 {
-    std::vector<int> order(ring.size());
-    std::iota(order.begin(), order.end(), 0);
-    const vec3 normal = area_normal(ring, order).normalized();
+    const vec3 normal = area_normal(ring).normalized();
     return std::all_of(ring.begin(), ring.end(), [&](const vec3& p) { return std::abs(normal.dot(p - ring[0])) <= same_place; });
-}
-
-double ring_area(const std::vector<vec2>& ring)
-{
-    double sum = 0;
-    for (std::size_t i = 0; i < ring.size(); ++i) sum += cross2(ring[i], ring[(i + 1) % ring.size()]) / 2;
-    return sum;
 }
 
 // Whether a corner comes within tol of another side, or two sides cross.
@@ -76,7 +61,7 @@ bool touches_itself(const std::vector<vec2>& ring, double tol)
             if (i != j && i != (j + 1) % n && segment_distance(ring[i], a, b) <= tol) return true;
             const vec2& c = ring[i];
             const vec2& d = ring[(i + 1) % n];
-            if (cross2(b - a, c - a) * cross2(b - a, d - a) < 0 && cross2(d - c, a - c) * cross2(d - c, b - c) < 0) return true;
+            if (segments_cross(a, b, c, d)) return true;
         }
     return false;
 }
@@ -108,14 +93,18 @@ void check(const pattern_tile& t, std::size_t id)
 
 void check_apart(const std::vector<pattern_tile>& pattern)
 {
+    std::vector<Eigen::AlignedBox2d> boxes(pattern.size());
+    for (std::size_t i = 0; i < pattern.size(); ++i)
+        for (const vec2& p : pattern[i].flat) boxes[i].extend(p);
     for (std::size_t i = 0; i < pattern.size(); ++i)
         for (std::size_t j = i + 1; j < pattern.size(); ++j)
-            if (rings_overlap(pattern[i].flat, pattern[j].flat))
+            if (boxes[i].intersects(boxes[j]) && rings_overlap(pattern[i].flat, pattern[j].flat))
                 throw std::runtime_error{"pattern: tiles " + std::to_string(i) + " and " + std::to_string(j) + " overlap when flat"};
 }
 
 struct tile_side {
-    side_ref at;
+    int tile{};
+    int side{};
     vec2 flat_from, flat_to;
     vec3 folded_from, folded_to;
     int partner{-1};
@@ -129,7 +118,7 @@ std::vector<tile_side> sides_of(const std::vector<pattern_tile>& pattern)
         const auto& [flat, folded] = pattern[i];
         for (std::size_t k = 0; k < flat.size(); ++k) {
             const std::size_t next = (k + 1) % flat.size();
-            out.push_back({{static_cast<int>(i), static_cast<int>(k)}, flat[k], flat[next], folded[k], folded[next]});
+            out.push_back({static_cast<int>(i), static_cast<int>(k), flat[k], flat[next], folded[k], folded[next]});
         }
     }
     return out;
@@ -155,7 +144,7 @@ void pair_up(std::vector<tile_side>& sides, bool hinges, Meet meet)
         for (int j = i + 1; j < count; ++j) {
             const tile_side& a = sides[i];
             const tile_side& b = sides[j];
-            if (a.partner >= 0 || b.partner >= 0 || a.at.tile == b.at.tile || !meet(a, b)) continue;
+            if (a.partner >= 0 || b.partner >= 0 || a.tile == b.tile || !meet(a, b)) continue;
             found[i].push_back(j);
             found[j].push_back(i);
         }
@@ -171,9 +160,9 @@ void pair_up(std::vector<tile_side>& sides, bool hinges, Meet meet)
 int round_corner(const std::vector<tile_side>& sides, const std::vector<int>& first, int i, int step)
 {
     for (std::size_t n = 0; n < sides.size(); ++n) {
-        const int tile = sides[i].at.tile;
+        const int tile = sides[i].tile;
         const int count = first[tile + 1] - first[tile];
-        const int next = first[tile] + (sides[i].at.side + step + count) % count;
+        const int next = first[tile] + (sides[i].side + step + count) % count;
         if (sides[next].partner < 0) return next;
         i = sides[next].partner;
     }
@@ -185,7 +174,7 @@ void pair_round_corners(std::vector<tile_side>& sides)
 {
     std::vector<int> first;
     for (int i = 0; i < static_cast<int>(sides.size()); ++i)
-        if (sides[i].at.side == 0) first.push_back(i);
+        if (sides[i].side == 0) first.push_back(i);
     first.push_back(static_cast<int>(sides.size()));
     std::vector<std::pair<int, int>> found;
     for (int i = 0; i < static_cast<int>(sides.size()); ++i) {
@@ -215,40 +204,29 @@ double fold_angle_of(const face& f, const face& parent)
     return std::atan2(sine, cosine);
 }
 
-// Hangs every tile its sheet reaches from the root, nearest first.
-void hang(net& n, int root, int sheet, std::vector<bool>& done)
+// Hangs every tile its sheet reaches from the root, nearest first. A hinge that would close a ring becomes a seam.
+void hang(net& n, int root, int sheet, std::vector<int>& depth)
 {
     std::vector<int> queue{root};
-    done[root] = true;
+    depth[root] = 0;
     for (std::size_t head = 0; head < queue.size(); ++head) {
-        const int id = queue[head];
-        n.faces[id].sheet = sheet;
-        for (const face_side& s : n.faces[id].sides) {
-            if (s.kind != side_kind::hinge || done[s.partner_face]) continue;
-            done[s.partner_face] = true;
-            n.faces[s.partner_face].parent = id;
-            n.faces[s.partner_face].hinge_side = s.partner_side;
-            queue.push_back(s.partner_face);
-        }
-    }
-}
-
-// Fills in the seams, hinges and fold order that the faces' sides and parents describe.
-void list_joints(net& n)
-{
-    std::vector<int> depth(n.faces.size(), 0);
-    for (const face& f : n.faces) {
-        for (int up = f.parent; up >= 0; up = n.faces[up].parent) ++depth[f.id];
+        face& f = n.faces[queue[head]];
+        f.sheet = sheet;
         for (int k = 0; k < f.corners(); ++k) {
-            const face_side& s = f.sides[k];
-            if (s.kind == side_kind::seam && std::pair{f.id, k} < std::pair{s.partner_face, s.partner_side})
-                n.seams.push_back({f.id, k, s.partner_face, s.partner_side});
+            face_side& s = f.sides[k];
+            if (s.kind != side_kind::hinge || f.hinge_side == k) continue;
+            if (depth[s.partner_face] >= 0) {
+                s.kind = side_kind::seam;
+                continue;
+            }
+            depth[s.partner_face] = depth[f.id] + 1;
+            face& child = n.faces[s.partner_face];
+            child.parent = f.id;
+            child.hinge_side = s.partner_side;
+            child.fold_angle = fold_angle_of(child, f);
+            queue.push_back(child.id);
         }
-        if (!f.hinge_side) continue;
-        n.hinges.push_back({f.parent, f.sides[*f.hinge_side].partner_side, f.id, *f.hinge_side});
-        n.fold_order.push_back(f.id);
     }
-    std::stable_sort(n.fold_order.begin(), n.fold_order.end(), [&](int a, int b) { return depth[a] > depth[b]; });
 }
 
 net join_tiles(std::vector<pattern_tile> pattern)
@@ -270,7 +248,6 @@ net join_tiles(std::vector<pattern_tile> pattern)
     for (std::size_t i = 0; i < pattern.size(); ++i) {
         face f;
         f.id = static_cast<int>(i);
-        f.role = i == 0 ? face_role::centre : face_role::flap;
         f.flat = pattern[i].flat;
         f.folded = pattern[i].folded;
         if (i > 0) {
@@ -283,25 +260,17 @@ net join_tiles(std::vector<pattern_tile> pattern)
     }
     for (const tile_side& s : sides) {
         if (s.partner < 0) continue;
-        const side_ref to = sides[s.partner].at;
-        out.faces[s.at.tile].sides[s.at.side] = {s.hinge ? side_kind::hinge : side_kind::seam, to.tile, to.side};
+        const tile_side& to = sides[s.partner];
+        out.faces[s.tile].sides[s.side] = {s.hinge ? side_kind::hinge : side_kind::seam, to.tile, to.side};
     }
 
-    std::vector<bool> done(pattern.size(), false);
+    std::vector<int> depth(pattern.size(), -1);
     int sheets = 0;
     for (const face& f : out.faces)
-        if (!done[f.id]) hang(out, f.id, sheets++, done);
-    for (face& f : out.faces) {
-        if (f.parent >= 0) f.fold_angle = fold_angle_of(f, out.faces[f.parent]);
-        for (int k = 0; k < f.corners(); ++k) {
-            face_side& s = f.sides[k];
-            const bool to_parent = f.hinge_side == k;
-            const bool to_child = s.kind == side_kind::hinge && out.faces[s.partner_face].parent == f.id &&
-                                  out.faces[s.partner_face].hinge_side == s.partner_side;
-            if (s.kind == side_kind::hinge && !to_parent && !to_child) s.kind = side_kind::seam;
-        }
-    }
-    list_joints(out);
+        if (depth[f.id] < 0) hang(out, f.id, sheets++, depth);
+    for (const face& f : out.faces)
+        if (f.parent >= 0) out.fold_order.push_back(f.id);
+    std::stable_sort(out.fold_order.begin(), out.fold_order.end(), [&](int a, int b) { return depth[a] > depth[b]; });
     return out;
 }
 

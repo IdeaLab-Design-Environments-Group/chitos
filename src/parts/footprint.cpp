@@ -20,35 +20,24 @@ constexpr double line_join = 0.05;         // courtyard lines whose ends come th
 constexpr double same = 1e-6;
 
 // KiCad's y points down; flip it so footprints read the same way up as the flat net.
-vec2 xy(const kicad::sexp_list& args)
+vec2 xy(const kicad::sexp& item)
 {
-    if (args.size() < 2) return vec2::Zero();
-    return {kicad::num(args[0]), -kicad::num(args[1])};
+    if (item.items.size() < 3) return vec2::Zero();
+    return {kicad::num(item.items[1]), -kicad::num(item.items[2])};
 }
 
-bool on_layer(const kicad::sexp_list& item, const char* name)
+bool on_layer(const kicad::sexp& item, const char* name)
 {
-    const auto layer = kicad::named(item, "layer");
-    return !layer.empty() && kicad::text(layer[0]) == name;
+    const kicad::sexp& layer = kicad::child(item, "layer");
+    return layer.items.size() > 1 && layer.items[1].text == name;
 }
 
-struct extent {
-    vec2 lo{vec2::Constant(std::numeric_limits<double>::infinity())};
-    vec2 hi{vec2::Constant(-std::numeric_limits<double>::infinity())};
-    void add(const vec2& p)
-    {
-        lo = lo.cwiseMin(p);
-        hi = hi.cwiseMax(p);
-    }
-    bool empty() const { return lo.x() > hi.x(); }
-    polygon box() const { return {lo, {hi.x(), lo.y()}, hi, {lo.x(), hi.y()}}; }
-};
+polygon corners(const extent& e) { return {e.min(), {e.max().x(), e.min().y()}, e.max(), {e.min().x(), e.max().y()}}; }
 
-extent extent_of(const polygon& ring)
+void add_pad(extent& e, const footprint_pad& p)
 {
-    extent e;
-    for (const vec2& p : ring) e.add(p);
-    return e;
+    e.extend(vec2{p.pos - p.size / 2});
+    e.extend(vec2{p.pos + p.size / 2});
 }
 
 // One drawn item as a chain of points; rectangles, circles and polygons are closed rings.
@@ -57,30 +46,24 @@ struct stroke {
     bool closed{};
 };
 
-stroke read_stroke(const kicad::sexp_list& item)
+stroke read_stroke(const kicad::sexp& item)
 {
-    const std::string head = kicad::text(item[0]);
-    stroke s;
-    if (head == "fp_rect") {
-        extent e;
-        e.add(xy(kicad::named(item, "start")));
-        e.add(xy(kicad::named(item, "end")));
-        return {e.box(), true};
-    }
+    const std::string& head = item.items[0].text;
+    const vec2 end = xy(kicad::child(item, "end"));
+    if (head == "fp_rect") return {corners(extent_of({xy(kicad::child(item, "start")), end})), true};
     if (head == "fp_circle") {
-        const vec2 c = xy(kicad::named(item, "center"));
-        return {circle_polygon(c, (xy(kicad::named(item, "end")) - c).norm()), true};
+        const vec2 c = xy(kicad::child(item, "center"));
+        return {circle_polygon(c, (end - c).norm()), true};
     }
+    stroke s;
     if (head == "fp_poly") {
-        if (const auto pts = kicad::child(item, "pts"))
-            for (std::size_t i = 1; i < pts->size(); ++i)
-                if (const auto* p = std::get_if<kicad::sexp_list>(&(*pts)[i].value); p && kicad::text((*p)[0]) == "xy")
-                    s.points.push_back(xy({p->begin() + 1, p->end()}));
+        for (const kicad::sexp& p : kicad::child(item, "pts").items)
+            if (!p.items.empty() && p.items[0].text == "xy") s.points.push_back(xy(p));
         s.closed = true;
         return s;
     }
     for (const char* key : {"start", "mid", "end"})
-        if (const auto args = kicad::named(item, key); args.size() >= 2) s.points.push_back(xy(args));
+        if (const kicad::sexp& at = kicad::child(item, key); at.items.size() > 2) s.points.push_back(xy(at));
     return s;
 }
 
@@ -91,7 +74,7 @@ polygon outline_of(std::vector<stroke> strokes)
         if (s.closed && strokes.size() == 1) return s.points;
     extent all;
     for (const stroke& s : strokes)
-        for (const vec2& p : s.points) all.add(p);
+        for (const vec2& p : s.points) all.extend(p);
     polygon ring = strokes.back().points;
     bool open = strokes.back().closed || ring.empty();
     strokes.pop_back();
@@ -108,37 +91,31 @@ polygon outline_of(std::vector<stroke> strokes)
         ring.insert(ring.end(), next->points.begin() + (shared ? 1 : 0), next->points.end());
         strokes.erase(next);
     }
-    if (open || (ring.front() - ring.back()).norm() > line_join) return all.box();
+    if (open || (ring.front() - ring.back()).norm() > line_join) return corners(all);
     if ((ring.front() - ring.back()).norm() < same) ring.pop_back();
-    return ring.size() < 3 ? all.box() : ring;
+    return ring.size() < 3 ? corners(all) : ring;
 }
 
-footprint_pad read_pad(const kicad::sexp_list& item)
+footprint_pad read_pad(const kicad::sexp& item)
 {
     footprint_pad p;
-    p.name = kicad::text(item[1]);
-    p.leg = item.size() > 2 && kicad::text(item[2]) != "smd";
-    p.round = item.size() > 3 && kicad::text(item[3]) == "circle";
-    const auto at = kicad::named(item, "at");
+    p.name = item.items[1].text;
+    p.leg = item.items.size() > 2 && item.items[2].text != "smd";
+    p.round = item.items.size() > 3 && item.items[3].text == "circle";
+    const kicad::sexp& at = kicad::child(item, "at");
     p.pos = xy(at);
-    const auto size = kicad::named(item, "size");
-    if (size.size() < 2) return p;
-    const double turn = at.size() > 2 ? kicad::num(at[2]) * M_PI / 180 : 0;
+    const double turn = at.items.size() > 3 ? kicad::num(at.items[3]) * M_PI / 180 : 0;
     const double c = std::abs(std::cos(turn));
     const double s = std::abs(std::sin(turn));
-    const double w = kicad::num(size[0]);
-    const double h = kicad::num(size[1]);
-    p.size = {c * w + s * h, s * w + c * h};
+    const vec2 size = xy(kicad::child(item, "size")).cwiseAbs();
+    p.size = {c * size.x() + s * size.y(), s * size.x() + c * size.y()};
     return p;
 }
 
-bool has_copper(const kicad::sexp_list& pad)
+bool has_copper(const kicad::sexp& pad)
 {
-    const auto layers = kicad::named(pad, "layers");
-    return std::any_of(layers.begin(), layers.end(), [](const kicad::sexp& l) {
-        const std::string name = kicad::text(l);
-        return name.size() > 3 && name.compare(name.size() - 3, 3, ".Cu") == 0;
-    });
+    const std::vector<kicad::sexp>& layers = kicad::child(pad, "layers").items;
+    return std::any_of(layers.begin(), layers.end(), [](const kicad::sexp& l) { return l.text.size() > 3 && l.text.ends_with(".Cu"); });
 }
 
 // Radius of the cell a coin-cell footprint is named after, as in CR2032: 20 mm across, 3.2 mm high.
@@ -169,14 +146,11 @@ bool way_blocked(const std::vector<footprint_pad>& pads, std::size_t i, const ve
 void find_access(footprint_info& fp)
 {
     const extent body = extent_of(fp.body);
-    const vec2 middle = (body.lo + body.hi) / 2;
-    const vec2 half = (body.hi - body.lo) / 2;
+    const vec2 middle = body.center();
+    const vec2 half = body.sizes() / 2;
     extent row;
-    for (const footprint_pad& p : fp.pads) {
-        row.add(p.pos - p.size / 2);
-        row.add(p.pos + p.size / 2);
-    }
-    const vec2 row_middle = (row.lo + row.hi) / 2;
+    for (const footprint_pad& p : fp.pads) add_pad(row, p);
+    const vec2 row_middle = row.center();
     const std::array<vec2, 4> sides{vec2{1, 0}, vec2{-1, 0}, vec2{0, 1}, vec2{0, -1}};
     for (std::size_t i = 0; i < fp.pads.size(); ++i) {
         footprint_pad& p = fp.pads[i];
@@ -202,11 +176,11 @@ void find_access(footprint_info& fp)
 
 }  // namespace
 
-const footprint_pad& footprint_info::pad(std::string_view pad_name) const
+extent extent_of(const polygon& ring)
 {
-    for (const footprint_pad& p : pads)
-        if (p.name == pad_name) return p;
-    throw std::out_of_range(name + " has no pad " + std::string(pad_name));
+    extent e;
+    for (const vec2& p : ring) e.extend(p);
+    return e;
 }
 
 footprint_info parse_footprint(const std::string& name, const std::string& text)
@@ -217,18 +191,17 @@ footprint_info parse_footprint(const std::string& name, const std::string& text)
     std::vector<stroke> court;
     extent drawn;  // stands in for a missing courtyard
     try {
-        for (const kicad::sexp& s : kicad::top_items(kicad::parse(text))) {
-            const auto* item = std::get_if<kicad::sexp_list>(&s.value);
-            if (item == nullptr || item->empty()) continue;
-            const std::string head = kicad::text((*item)[0]);
-            if (head == "pad" && item->size() > 1 && has_copper(*item)) {
-                fp.pads.push_back(read_pad(*item));
-                drawn.add(fp.pads.back().pos - fp.pads.back().size / 2);
-                drawn.add(fp.pads.back().pos + fp.pads.back().size / 2);
-            } else if (head.rfind("fp_", 0) == 0 && head != "fp_text") {
-                if (on_layer(*item, "F.CrtYd")) court.push_back(read_stroke(*item));
-                if (on_layer(*item, "F.Fab"))
-                    for (const vec2& p : read_stroke(*item).points) drawn.add(p);
+        const kicad::sexp doc = kicad::parse(text);
+        for (const kicad::sexp& item : doc.items) {
+            if (item.items.empty()) continue;
+            const std::string& head = item.items[0].text;
+            if (head == "pad" && item.items.size() > 1 && has_copper(item)) {
+                fp.pads.push_back(read_pad(item));
+                add_pad(drawn, fp.pads.back());
+            } else if (head.starts_with("fp_") && head != "fp_text") {
+                if (on_layer(item, "F.CrtYd")) court.push_back(read_stroke(item));
+                if (on_layer(item, "F.Fab"))
+                    for (const vec2& p : read_stroke(item).points) drawn.extend(p);
             }
         }
     } catch (const kicad::parse_error& e) {
@@ -236,7 +209,7 @@ footprint_info parse_footprint(const std::string& name, const std::string& text)
     }
     if (fp.pads.empty()) throw std::runtime_error("footprint " + name + " has no pads");
     if (court.empty()) {
-        fp.body = drawn.box();
+        fp.body = corners(drawn);
         fp.courtyard = grown(fp.body, courtyard_excess);
     } else {
         fp.courtyard = counter_clockwise(outline_of(std::move(court)));
@@ -244,8 +217,8 @@ footprint_info parse_footprint(const std::string& name, const std::string& text)
         if (fp.body.empty()) fp.body = fp.courtyard;
     }
     const extent e = extent_of(fp.courtyard);
-    fp.size = e.hi - e.lo;
-    fp.centre = (e.lo + e.hi) / 2;
+    fp.size = e.sizes();
+    fp.centre = e.center();
     find_access(fp);
     return fp;
 }

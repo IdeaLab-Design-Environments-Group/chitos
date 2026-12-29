@@ -74,23 +74,16 @@ std::string summary(const chitos::solution& s)
     double wire = 0;
     for (const auto& r : s.routes)
         for (const int e : r.edges) wire += s.b.graph.edges[e].length;
+    const auto whole = [](double v) { return std::to_string(std::lround(v)); };
     const std::size_t left = s.stats.pads_left;
-    return (left > 0 ? std::to_string(left) + " pads left out, " : "") + std::to_string(s.b.holes.size()) + " holes, " + std::to_string(std::lround(wire)) + " mm of wire, " +
-           std::to_string(chitos::connectors_used(s).size()) + " connectors, cost " +
-           std::to_string(std::lround(s.stats.objective)) + ", " + std::to_string(std::lround(s.stats.seconds)) + " s";
+    return (left > 0 ? std::to_string(left) + " pads left out, " : "") + std::to_string(s.b.holes.size()) + " holes, " + whole(wire) +
+           " mm of wire, " + std::to_string(chitos::connectors_used(s).size()) + " connectors, cost " + whole(s.stats.objective) + ", " +
+           whole(s.stats.seconds) + " s";
 }
 
-int make_surface(const std::string& in, const std::string& out)
+int convert(const std::string& in, const std::string& out, nlohmann::json (*work)(const nlohmann::json&))
 {
-    const auto j = nlohmann::json::parse(read_text(in));
-    write_json(out, chitos::surface_json(chitos::make_tiles(chitos::parse_mesh(j), chitos::parse_tile_options(j))));
-    return verified;
-}
-
-int join_pattern(const std::string& in, const std::string& out)
-{
-    const auto pattern = chitos::parse_pattern(nlohmann::json::parse(read_text(in)));
-    write_json(out, chitos::net_json(chitos::net_from_pattern(pattern)));
+    write_json(out, work(nlohmann::json::parse(read_text(in))));
     return verified;
 }
 
@@ -112,13 +105,16 @@ int route(const std::string& in, const std::string& out, const std::string& foot
 int main(int argc, char** argv)
 {
     std::vector<std::string> args(argv + 1, argv + argc);
+    std::string footprints = CHITOS_FOOTPRINT_DIR;
     try {
-        if (args.size() == 3 && args[0] == "surface") return make_surface(args[1], args[2]);
-        if (args.size() == 3 && args[0] == "pattern") return join_pattern(args[1], args[2]);
-        if (args.size() == 2 && args[0] == "parts") return list_parts(args[1], CHITOS_FOOTPRINT_DIR);
-        if (args.size() == 4 && args[0] == "parts" && args[2] == "--footprints") return list_parts(args[1], args[3]);
-        if (args.size() == 3 && args[0] == "route") return route(args[1], args[2], CHITOS_FOOTPRINT_DIR);
-        if (args.size() == 5 && args[0] == "route" && args[3] == "--footprints") return route(args[1], args[2], args[4]);
+        if (args.size() == 3 && args[0] == "surface") return convert(args[1], args[2], chitos::surface_json);
+        if (args.size() == 3 && args[0] == "pattern") return convert(args[1], args[2], chitos::pattern_json);
+        if (args.size() > 3 && args[args.size() - 2] == "--footprints") {
+            footprints = args.back();
+            args.resize(args.size() - 2);
+        }
+        if (args.size() == 2 && args[0] == "parts") return list_parts(args[1], footprints);
+        if (args.size() == 3 && args[0] == "route") return route(args[1], args[2], footprints);
     } catch (const std::exception& e) {
         std::cerr << "chitos: " << e.what() << '\n';
         return bad_input;

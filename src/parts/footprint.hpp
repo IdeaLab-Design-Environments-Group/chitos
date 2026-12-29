@@ -4,8 +4,9 @@
 #include <map>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
+
+#include <Eigen/Geometry>
 
 #include "geometry/freespace.hpp"
 #include "geometry/net.hpp"
@@ -31,10 +32,10 @@ struct footprint_info {
     vec2 size{vec2::Zero()};      // courtyard extent
     vec2 centre{vec2::Zero()};    // of that extent
     std::optional<double> cell;   // radius of the coin cell it holds, centred on the origin
-
-    // First pad with this name; throws std::out_of_range if there is none.
-    const footprint_pad& pad(std::string_view pad_name) const;
 };
+
+using extent = Eigen::AlignedBox2d;
+extent extent_of(const polygon& ring);
 
 // .kicad_mod texts by footprint name.
 using footprint_texts = std::map<std::string, std::string>;

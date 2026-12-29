@@ -8,7 +8,6 @@
 #include <set>
 #include <stdexcept>
 #include <tuple>
-#include <unordered_map>
 #include <utility>
 
 #include <Eigen/Geometry>
@@ -20,40 +19,31 @@ namespace {
 constexpr double weld_tolerance = 1e-5;  // of the mesh's extent
 constexpr double flat_volume = 1e-3;     // of area^1.5: less than this encloses nothing
 
-using cell = std::array<std::int64_t, 3>;
-
-struct cell_hash {
-    std::size_t operator()(const cell& c) const
-    {
-        std::uint64_t h = 1469598103934665603ULL;
-        for (const std::int64_t v : c) h = (h ^ static_cast<std::uint64_t>(v)) * 1099511628211ULL;
-        return static_cast<std::size_t>(h ^ (h >> 32));
-    }
-};
-
 // One side of a face, keyed by its two ends.
 struct half_edge {
-    int lo{};
-    int hi{};
+    std::uint64_t ends{};  // the lower point first
     int face{};
     int side{};
-    bool forward{};  // runs lo to hi
+    bool forward{};  // runs from the lower point to the higher
+
+    int lo() const { return static_cast<int>(ends >> 32); }
+    int hi() const { return static_cast<int>(ends & 0xffffffff); }
 };
 
 template <typename Ring>
 std::vector<half_edge> sorted_edges(const std::vector<Ring>& faces)
 {
     std::vector<half_edge> out;
+    out.reserve(3 * faces.size());
     for (int i = 0; i < static_cast<int>(faces.size()); ++i) {
         const int n = static_cast<int>(faces[i].size());
         for (int k = 0; k < n; ++k) {
-            const int a = faces[i][k];
-            const int b = faces[i][(k + 1) % n];
-            out.push_back({std::min(a, b), std::max(a, b), i, k, a < b});
+            const auto [lo, hi] = std::minmax({faces[i][k], faces[i][(k + 1) % n]});
+            out.push_back({static_cast<std::uint64_t>(lo) << 32 | static_cast<std::uint64_t>(hi), i, k, faces[i][k] == lo});
         }
     }
     std::sort(out.begin(), out.end(), [](const half_edge& x, const half_edge& y) {
-        return std::tie(x.lo, x.hi, x.face, x.side) < std::tie(y.lo, y.hi, y.face, y.side);
+        return std::tie(x.ends, x.face, x.side) < std::tie(y.ends, y.face, y.side);
     });
     return out;
 }
@@ -63,22 +53,10 @@ template <typename Visit>
 void each_edge(const std::vector<half_edge>& edges, Visit visit)
 {
     for (auto first = edges.begin(); first != edges.end();) {
-        const auto last = std::find_if(first, edges.end(), [&](const half_edge& e) { return e.lo != first->lo || e.hi != first->hi; });
+        const auto last = std::find_if(first, edges.end(), [&](const half_edge& e) { return e.ends != first->ends; });
         visit(first, last);
         first = last;
     }
-}
-
-struct foot {
-    double t{};         // along the segment, 0 to 1
-    double distance{};
-};
-
-foot drop_foot(const vec3& p, const vec3& a, const vec3& b)
-{
-    const vec3 d = b - a;
-    const double t = std::clamp((p - a).dot(d) / d.squaredNorm(), 0.0, 1.0);
-    return {t, (p - a - t * d).norm()};
 }
 
 // All corners within tol of one line.
@@ -105,8 +83,8 @@ int close_cracks(const std::vector<vec3>& points, std::vector<std::vector<int>>&
     each_edge(sorted_edges(faces), [&](auto first, auto last) {
         if (last - first != 1) return;
         open_sides[first->face].push_back(first->side);
-        rim.push_back(first->lo);
-        rim.push_back(first->hi);
+        rim.push_back(first->lo());
+        rim.push_back(first->hi());
     });
     std::sort(rim.begin(), rim.end(), [&](int a, int b) { return std::pair{points[a].x(), a} < std::pair{points[b].x(), b}; });
     rim.erase(std::unique(rim.begin(), rim.end()), rim.end());
@@ -145,25 +123,24 @@ public:
     // Corners within slack of an ear block it, so none is left to form a sliver on its own.
     ear_clipper(const std::vector<vec3>& points, std::vector<int> ring, double slack) : ring_{std::move(ring)}, slack_{slack}
     {
-        const vec3 z = area_normal(points, ring_).normalized();
-        const vec3 x = z.unitOrthogonal();
-        for (const int v : ring_) flat_.emplace_back(x.dot(points[v] - points[ring_[0]]), z.cross(x).dot(points[v] - points[ring_[0]]));
-        for (int i = 0; i < size(); ++i) quality_.push_back(quality(i));
+        const plane_axes flat{area_normal(corners_of(points, ring_))};
+        for (const int v : ring_) flat_.push_back(flat(points[v] - points[ring_[0]]));
+        measure();
     }
 
     void clip(std::vector<std::array<int, 3>>& out)
     {
         while (size() >= 3) {
-            const int best = best_ear();
+            int best = best_ear();
             if (quality_[best] <= 0) {
                 // an ear blocked earlier may be free by now
-                for (int i = 0; i < size(); ++i) quality_[i] = quality(i);
-                if (quality_[best_ear()] > 0) continue;
+                measure();
+                best = best_ear();
+            }
+            if (quality_[best] <= 0) {
                 if (slack_ == 0) return;
                 slack_ = 0;
-                for (int i = 0; i < size(); ++i) quality_[i] = quality(i);
-                if (quality_[best_ear()] > 0) continue;
-                return;
+                continue;
             }
             out.push_back({ring_[before(best)], ring_[best], ring_[after(best)]});
             ring_.erase(ring_.begin() + best);
@@ -175,6 +152,12 @@ public:
     }
 
 private:
+    void measure()
+    {
+        quality_.clear();
+        for (int i = 0; i < size(); ++i) quality_.push_back(quality(i));
+    }
+
     int size() const { return static_cast<int>(ring_.size()); }
     int before(int i) const { return (i + size() - 1) % size(); }
     int after(int i) const { return (i + 1) % size(); }
@@ -284,20 +267,19 @@ void orient(tri_mesh& m, std::vector<std::string>& notes)
             area += a;
             if (turned[i] == 1) turned_area += a;
         }
-        const bool minority = turned_area > area / 2;
-        for (const int i : piece) {
-            if (minority) turned[i] = 1 - turned[i];
-            if (turned[i] == 0) continue;
-            ++disagreeing;
+        const auto turn = [&](int i) {
             std::swap(m.tris[i][1], m.tris[i][2]);
             std::swap(links[i][0], links[i][2]);
-        }
+        };
+        const int odd = turned_area > area / 2 ? 0 : 1;  // the smaller part
+        for (const int i : piece)
+            if (turned[i] == odd) {
+                ++disagreeing;
+                turn(i);
+            }
         if (enclosed_volume(m, piece) < -flat_volume * std::pow(area, 1.5)) {
             ++inside_out;
-            for (const int i : piece) {
-                std::swap(m.tris[i][1], m.tris[i][2]);
-                std::swap(links[i][0], links[i][2]);
-            }
+            for (const int i : piece) turn(i);
         }
     }
     if (disagreeing > 0) notes.push_back("turned " + std::to_string(disagreeing) + " faces to match their neighbours");
@@ -315,22 +297,18 @@ void orient(tri_mesh& m, std::vector<std::string>& notes)
                 corners.join(3 * i + c, 3 * j + static_cast<int>(at - m.tris[j].begin()));
             }
         }
-    std::vector<int> owner(m.points.size(), -1);
     std::vector<int> vertex_of(3 * m.tris.size(), -1);
+    std::vector<vec3> points;
     for (int c = 0; c < 3 * count; ++c) {
-        const int root = corners.root(c);
+        int& fan = vertex_of[corners.root(c)];
         int& v = m.tris[c / 3][c % 3];
-        if (vertex_of[root] < 0) {
-            if (owner[v] < 0) {
-                owner[v] = root;
-                vertex_of[root] = v;
-            } else {
-                vertex_of[root] = static_cast<int>(m.points.size());
-                m.points.push_back(vec3{m.points[v]});
-            }
+        if (fan < 0) {
+            fan = static_cast<int>(points.size());
+            points.push_back(m.points[v]);
         }
-        v = vertex_of[root];
+        v = fan;
     }
+    m.points = std::move(points);
 }
 
 }  // namespace
@@ -340,47 +318,59 @@ vec3 normal_of(const tri_mesh& m, const std::array<int, 3>& t)
     return (m.points[t[1]] - m.points[t[0]]).cross(m.points[t[2]] - m.points[t[0]]);
 }
 
-vec3 area_normal(const std::vector<vec3>& points, const std::vector<int>& ring)
+std::vector<vec3> corners_of(const std::vector<vec3>& points, const std::vector<int>& ring)
+{
+    std::vector<vec3> out;
+    for (const int v : ring) out.push_back(points[v]);
+    return out;
+}
+
+vec3 area_normal(const std::vector<vec3>& ring)
 {
     vec3 n = vec3::Zero();
-    const vec3& o = points[ring[0]];
-    for (std::size_t k = 1; k + 1 < ring.size(); ++k) n += (points[ring[k]] - o).cross(points[ring[k + 1]] - o);
+    for (std::size_t k = 1; k + 1 < ring.size(); ++k) n += (ring[k] - ring[0]).cross(ring[k + 1] - ring[0]);
     return n;
+}
+
+plane_axes::plane_axes(const vec3& normal)
+{
+    const vec3 z = normal.normalized();
+    x = z.unitOrthogonal();
+    y = z.cross(x);
+}
+
+foot drop_foot(const vec3& p, const vec3& a, const vec3& b)
+{
+    const vec3 d = b - a;
+    const double t = d.squaredNorm() > 0 ? std::clamp((p - a).dot(d) / d.squaredNorm(), 0.0, 1.0) : 0.0;
+    return {t, (p - a - t * d).norm()};
 }
 
 double extent_of(const std::vector<vec3>& points)
 {
-    vec3 lo = points.front();
-    vec3 hi = lo;
-    for (const vec3& p : points) {
-        lo = lo.cwiseMin(p);
-        hi = hi.cwiseMax(p);
-    }
-    return (hi - lo).norm();
+    Eigen::AlignedBox3d box;
+    for (const vec3& p : points) box.extend(p);
+    return box.diagonal().norm();
 }
 
 std::vector<int> weld(const std::vector<vec3>& points, double tol)
 {
+    // sorted along a line that is square to no likely face, so few points share a place on it
+    const vec3 line = vec3{0.61, 0.33, 0.72}.normalized();
+    std::vector<std::pair<double, int>> order;
+    for (int i = 0; i < static_cast<int>(points.size()); ++i) order.emplace_back(line.dot(points[i]), i);
+    std::sort(order.begin(), order.end());
+    std::vector<int> place(points.size());
+    for (int k = 0; k < static_cast<int>(order.size()); ++k) place[order[k].second] = k;
     std::vector<int> out(points.size());
-    std::iota(out.begin(), out.end(), 0);
-    if (!(tol > 0)) return out;
-    const double size = 8 * tol;  // cells wide enough that most points look into one only
-    const auto cell_at = [&](const vec3& p) {
-        cell c;
-        for (int k = 0; k < 3; ++k) c[k] = static_cast<std::int64_t>(std::floor(p[k] / size));
-        return c;
-    };
-    std::unordered_map<cell, std::vector<int>, cell_hash> kept;
     for (int i = 0; i < static_cast<int>(points.size()); ++i) {
-        const cell lo = cell_at(points[i] - vec3::Constant(tol));
-        const cell hi = cell_at(points[i] + vec3::Constant(tol));
-        for (std::int64_t x = lo[0]; x <= hi[0]; ++x)
-            for (std::int64_t y = lo[1]; y <= hi[1]; ++y)
-                for (std::int64_t z = lo[2]; z <= hi[2]; ++z)
-                    if (const auto it = kept.find({x, y, z}); it != kept.end())
-                        for (const int j : it->second)
-                            if ((points[j] - points[i]).norm() <= tol) out[i] = std::min(out[i], j);
-        if (out[i] == i) kept[cell_at(points[i])].push_back(i);
+        out[i] = i;
+        for (const int step : {-1, 1})
+            for (int k = place[i] + step; k >= 0 && k < static_cast<int>(order.size()); k += step) {
+                if (std::abs(order[k].first - order[place[i]].first) > 1.01 * tol) break;
+                const int j = order[k].second;
+                if (j < out[i] && out[j] == j && (points[j] - points[i]).norm() <= tol) out[i] = j;
+            }
     }
     return out;
 }
@@ -394,32 +384,6 @@ tri_neighbours neighbours_of(const tri_mesh& m)
         out[(a + 1)->face][(a + 1)->side] = a->face;
     });
     return out;
-}
-
-std::vector<std::vector<int>> pieces_of(const tri_mesh& m)
-{
-    const tri_neighbours across = neighbours_of(m);
-    std::vector<std::vector<int>> out;
-    std::vector<bool> seen(m.tris.size(), false);
-    for (int i = 0; i < static_cast<int>(m.tris.size()); ++i) {
-        if (seen[i]) continue;
-        std::vector<int> piece{i};
-        seen[i] = true;
-        for (std::size_t head = 0; head < piece.size(); ++head)
-            for (const int j : across[piece[head]])
-                if (j >= 0 && !seen[j]) {
-                    seen[j] = true;
-                    piece.push_back(j);
-                }
-        std::sort(piece.begin(), piece.end());
-        out.push_back(std::move(piece));
-    }
-    return out;
-}
-
-double area_of(const tri_mesh& m, const std::vector<int>& tris)
-{
-    return std::accumulate(tris.begin(), tris.end(), 0.0, [&](double sum, int i) { return sum + normal_of(m, m.tris[i]).norm() / 2; });
 }
 
 tri_mesh subset(const tri_mesh& m, const std::vector<int>& tris)
@@ -488,13 +452,11 @@ tri_mesh clean_surface(const mesh& m, std::vector<std::string>& notes)
     out.points = std::move(points);
     for (const std::vector<int>& f : kept) {
         if (f.size() == 3) out.tris.push_back({f[0], f[1], f[2]});
-        else if (area_normal(out.points, f).norm() > tol * tol) ear_clipper{out.points, f, 2 * tol}.clip(out.tris);
+        else if (area_normal(corners_of(out.points, f)).norm() > tol * tol) ear_clipper{out.points, f, 2 * tol}.clip(out.tris);
     }
     if (out.tris.empty()) throw std::runtime_error{"mesh: no face has any area"};
     orient(out, notes);
-    std::vector<int> all(out.tris.size());
-    std::iota(all.begin(), all.end(), 0);
-    return subset(out, all);
+    return out;
 }
 
 }  // namespace chitos

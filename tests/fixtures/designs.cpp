@@ -40,6 +40,11 @@ const footprint_texts& fab_library()
 
 footprint_info fab_footprint(const std::string& name) { return parse_footprint(name, fab_library().at(name)); }
 
+const footprint_pad& pad_called(const footprint_info& fp, const std::string& name)
+{
+    return find_in(fp.pads, "pad " + name, [&](const footprint_pad& pad) { return pad.name == name; });
+}
+
 nlohmann::json design_json(const std::string& name)
 {
     return nlohmann::json::parse(read_text(std::string{CHITOS_TEST_DATA_DIR} + "/" + name + ".design.json"));

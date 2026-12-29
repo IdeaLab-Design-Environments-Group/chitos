@@ -10,13 +10,32 @@
 
 #include <Eigen/Geometry>
 
+#include "geometry/plane.hpp"
+#include "parts/pogo.hpp"
+
+namespace chitos {
+
+net make_tet_net(double edge)
+{
+    const vec2 big[]{{0, 0}, {2 * edge, 0}, {edge, std::sqrt(3.0) * edge}};
+    const vec2 mid[]{(big[0] + big[1]) / 2, (big[1] + big[2]) / 2, (big[2] + big[0]) / 2};
+    const vec2 middle = (big[0] + big[1] + big[2]) / 3;
+    const vec3 tip{middle.x(), middle.y(), -std::sqrt(2.0 / 3.0) * edge};
+    std::vector<pattern_tile> tiles{{{mid[0], mid[1], mid[2]}, {lift(mid[0]), lift(mid[1]), lift(mid[2])}}};
+    for (int i = 0; i < 3; ++i) {
+        const vec2& before = mid[(i + 2) % 3];
+        tiles.push_back({{big[i], mid[i], before}, {tip, lift(mid[i]), lift(before)}});
+    }
+    return net_from_pattern(tiles);
+}
+
+}  // namespace chitos
+
 namespace chitos::fixtures {
 
 namespace {
 
 constexpr double touch_tolerance = 1e-3;  // mm
-
-double cross2(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
 
 bool inside(const std::vector<vec2>& ring, const vec2& p)
 {
@@ -27,13 +46,6 @@ bool inside(const std::vector<vec2>& ring, const vec2& p)
         if ((a.y() > p.y()) != (b.y() > p.y()) && p.x() < a.x() + (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y())) in = !in;
     }
     return in;
-}
-
-double signed_area(const std::vector<vec2>& ring)
-{
-    double sum = 0;
-    for (std::size_t i = 0; i < ring.size(); ++i) sum += cross2(ring[i], ring[(i + 1) % ring.size()]) / 2;
-    return sum;
 }
 
 // Whether the segments cross, each end more than touch_tolerance past the other's line.
@@ -48,12 +60,6 @@ bool crosses(const vec2& a, const vec2& b, const vec2& c, const vec2& d)
     return parted(a, b, c, d) && parted(c, d, a, b);
 }
 
-double point_segment(const vec2& p, const vec2& a, const vec2& b)
-{
-    const double t = std::clamp((p - a).dot(b - a) / (b - a).squaredNorm(), 0.0, 1.0);
-    return (p - a - t * (b - a)).norm();
-}
-
 // No side meets another but at the corner two neighbours share.
 bool is_simple(const std::vector<vec2>& ring)
 {
@@ -62,7 +68,7 @@ bool is_simple(const std::vector<vec2>& ring)
         for (std::size_t j = 0; j < n; ++j) {
             const vec2& a = ring[j];
             const vec2& b = ring[(j + 1) % n];
-            if (i != j && i != (j + 1) % n && point_segment(ring[i], a, b) < 1e-6) return false;
+            if (i != j && i != (j + 1) % n && segment_distance(ring[i], a, b) < 1e-6) return false;
             if (crosses(ring[i], ring[(i + 1) % n], a, b)) return false;
         }
     return true;
@@ -277,7 +283,7 @@ void expect_valid_net(const net& n, const tile_checks& c)
         ASSERT_GE(f.corners(), 3);
         ASSERT_EQ(f.folded.size(), f.flat.size());
         ASSERT_EQ(f.sides.size(), f.flat.size());
-        EXPECT_GT(signed_area(f.flat), 0);
+        EXPECT_GT(ring_area(f.flat), 0);
         EXPECT_TRUE(is_simple(f.flat));
         for (int k = 0; k < f.corners(); ++k) {
             EXPECT_NEAR((f.to_folded(f.flat[k]) - f.folded[k]).norm(), 0, 1e-9);
@@ -311,9 +317,8 @@ void expect_valid_net(const net& n, const tile_checks& c)
     EXPECT_TRUE(n.faces[0].rotation.isIdentity(1e-12));
     EXPECT_NEAR(n.faces[0].offset.norm(), 0, 1e-12);
 
-    EXPECT_EQ(static_cast<int>(n.hinges.size()) * 2, hinge_sides);
-    EXPECT_EQ(static_cast<int>(n.seams.size()) * 2, seam_sides);
-    for (const seam& s : n.seams) EXPECT_EQ(n.faces[s.face_a].sides[s.side_a].partner_face, s.face_b);
+    EXPECT_EQ(count_joints(n, true) * 2, hinge_sides);
+    EXPECT_EQ(count_joints(n, false) * 2, seam_sides);
 
     // one root per sheet, sheets counted from 0, every other face folding before its parent
     std::map<int, int> roots;
@@ -341,6 +346,12 @@ int count_sides(const net& n, side_kind kind)
     for (const face& f : n.faces)
         for (const face_side& s : f.sides) count += s.kind == kind ? 1 : 0;
     return count;
+}
+
+int count_joints(const net& n, bool hinges)
+{
+    const std::vector<joint> joints = net_joints(n);
+    return static_cast<int>(std::count_if(joints.begin(), joints.end(), [&](const joint& j) { return j.hinge == hinges; }));
 }
 
 int count_sheets(const net& n)
@@ -388,7 +399,7 @@ double folded_volume(const net& n)
 double folded_area(const net& n)
 {
     double sum = 0;
-    for (const face& f : n.faces) sum += signed_area(f.flat);
+    for (const face& f : n.faces) sum += ring_area(f.flat);
     return sum;
 }
 

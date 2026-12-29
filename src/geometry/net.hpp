@@ -22,11 +22,8 @@ struct face_side {
     int partner_side{-1};  // runs the opposite way, so t along this side is 1-t along the partner
 };
 
-enum class face_role { centre, flap };
-
 struct face {
     int id{};
-    face_role role{face_role::centre};
     int parent{-1};               // face this one hangs from in the unfolding tree; -1 for a sheet's root
     int sheet{};                  // connected flat piece this tile belongs to
     std::vector<vec2> flat;       // simple polygon, CCW seen from the top side
@@ -44,24 +41,8 @@ struct face {
     vec2 centroid() const;  // mean of the corners
 };
 
-struct seam {
-    int face_a{};
-    int side_a{};
-    int face_b{};
-    int side_b{};
-};
-
-struct hinge {
-    int parent{};
-    int parent_side{};
-    int child{};
-    int child_side{};
-};
-
 struct net {
     std::vector<face> faces;  // faces[0] is sheet 0's root, which stays flat
-    std::vector<seam> seams;  // each seam once
-    std::vector<hinge> hinges;
     std::vector<int> fold_order;  // non-root faces, each folding its whole subtree, leaves first
 
     // Whether face f lies in the subtree hanging from face top (top included).
@@ -72,9 +53,8 @@ struct net {
     int closing_fold(int a, int b) const;
 };
 
-// Regular tetrahedron cut along three edges into one large triangle: a centre face and three flaps that
-// fold down, so the top side of every tile ends up outside.
-net make_tet_net(double edge_length);
+// Positive if the ring runs CCW.
+double ring_area(const std::vector<vec2>& ring);
 
 }  // namespace chitos
 

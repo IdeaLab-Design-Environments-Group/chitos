@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <functional>
 #include <iterator>
 #include <map>
 #include <numeric>
@@ -36,15 +35,17 @@ struct patch {
 std::vector<patch> flat_patches(const tri_mesh& m, const tri_neighbours& across, double tol)
 {
     std::vector<vec3> normals;
+    std::vector<double> areas;  // twice
     std::vector<vec3> middles;
     for (int i = 0; i < static_cast<int>(m.tris.size()); ++i) {
         const auto& t = m.tris[i];
-        normals.push_back(normal_of(m, m.tris[i]));
+        normals.push_back(normal_of(m, t));
+        areas.push_back(normals.back().norm());
         middles.push_back((m.points[t[0]] + m.points[t[1]] + m.points[t[2]]) / 3);
     }
     std::vector<int> order(m.tris.size());
     std::iota(order.begin(), order.end(), 0);
-    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return normals[a].norm() > normals[b].norm() * (1 + 1e-9); });
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return areas[a] > areas[b] * (1 + 1e-9); });
 
     std::vector<patch> out;
     std::vector<bool> taken(m.tris.size(), false);
@@ -52,8 +53,8 @@ std::vector<patch> flat_patches(const tri_mesh& m, const tri_neighbours& across,
         if (taken[seed]) continue;
         taken[seed] = true;
         patch p{{seed}, normals[seed]};
-        vec3 weighted = normals[seed].norm() * middles[seed];
-        double weight = normals[seed].norm();
+        vec3 weighted = areas[seed] * middles[seed];
+        double weight = areas[seed];
         for (std::size_t head = 0; head < p.tris.size(); ++head)
             for (const int j : across[p.tris[head]]) {
                 if (j < 0 || taken[j]) continue;
@@ -66,7 +67,7 @@ std::vector<patch> flat_patches(const tri_mesh& m, const tri_neighbours& across,
                     off = std::max(off, std::abs(n.dot(q - middle)));
                     longest = std::max(longest, (m.points[m.tris[j][(k + 1) % 3]] - q).norm());
                 }
-                const double area = normals[j].norm();
+                const double area = areas[j];
                 const bool sliver = area < tol * longest;  // its normal is noise
                 const double least = area > thin * tol * longest ? same_facing : 0.0;
                 if (off > tol || (!sliver && n.dot(normals[j]) <= least * area)) continue;
@@ -201,18 +202,13 @@ private:
         while (!open.empty()) {
             const auto [i, j] = open.back();
             open.pop_back();
-            const vec3& a = points_[path[i]];
-            const vec3 d = points_[path[j]] - a;
             std::size_t worst = i;
             double off = tol_;
-            for (std::size_t k = i + 1; k < j; ++k) {
-                const vec3 r = points_[path[k]] - a;
-                const double t = d.squaredNorm() > 0 ? std::clamp(r.dot(d) / d.squaredNorm(), 0.0, 1.0) : 0.0;
-                if (const double away = (r - t * d).norm(); away > off) {
+            for (std::size_t k = i + 1; k < j; ++k)
+                if (const double away = drop_foot(points_[path[k]], points_[path[i]], points_[path[j]]).distance; away > off) {
                     off = away;
                     worst = k;
                 }
-            }
             if (worst == i) {
                 out.push_back({path[i], path[j], sides.first, sides.second});
                 continue;
@@ -279,13 +275,11 @@ bool is_untangled(const std::vector<vec3>& points, const vec3& normal, const std
         double left;
         double right;
     };
-    const vec3 z = normal.normalized();
-    const vec3 x = z.unitOrthogonal();
-    const vec3 y = z.cross(x);
+    const plane_axes on_plane{normal};
     std::vector<flat_side> flat;
     for (const ring_side& s : sides) {
-        const vec2 a{x.dot(points[s.from]), y.dot(points[s.from])};
-        const vec2 b{x.dot(points[s.to]), y.dot(points[s.to])};
+        const vec2 a = on_plane(points[s.from]);
+        const vec2 b = on_plane(points[s.to]);
         if ((b - a).norm() <= tol) return false;
         flat.push_back({a, b, s.from, s.to, std::min(a.x(), b.x()) - tol, std::max(a.x(), b.x())});
     }
@@ -300,8 +294,7 @@ bool is_untangled(const std::vector<vec3>& points, const vec3& normal, const std
                 (!shared(t.from, s) && segment_distance(t.a, s.a, s.b) <= tol) || (!shared(t.to, s) && segment_distance(t.b, s.a, s.b) <= tol))
                 return false;
             if (shared(s.from, t) || shared(s.to, t)) continue;
-            if (cross2(s.b - s.a, t.a - s.a) * cross2(s.b - s.a, t.b - s.a) < 0 && cross2(t.b - t.a, s.a - t.a) * cross2(t.b - t.a, s.b - t.a) < 0)
-                return false;
+            if (segments_cross(s.a, s.b, t.a, t.b)) return false;
         }
     return true;
 }
@@ -325,15 +318,13 @@ public:
     area_cutter(const std::vector<vec3>& points, const vec3& normal, const std::vector<ring>& rings, int& next_line)
         : next_line_{next_line}
     {
-        const vec3 z = normal.normalized();
-        const vec3 x = z.unitOrthogonal();
-        const vec3 y = z.cross(x);
+        const plane_axes on_plane{normal};
         std::map<std::pair<double, double>, int> place_at;
         region outline;
         for (const ring& r : rings) {
             polygon& p = outline.outer.emplace_back();
             for (const ring_side& s : r) {
-                p.emplace_back(x.dot(points[s.from]), y.dot(points[s.from]));
+                p.push_back(on_plane(points[s.from]));
                 place_at[{p.back().x(), p.back().y()}] = s.from;
                 lines_[{s.from, s.to}] = s.line;
             }
@@ -347,7 +338,7 @@ public:
         std::vector<std::vector<int>> parts;
         std::vector<int> all(net_.triangles.size());
         std::iota(all.begin(), all.end(), 0);
-        for (std::vector<int>& piece : connected(all, [](int) { return 0; })) cut_piece(std::move(piece), parts);
+        for (std::vector<int>& piece : connected(all)) cut_piece(std::move(piece), parts);
         join_again(parts);
         std::vector<ring> out;
         for (const std::vector<int>& part : parts) out.push_back(rings_of(part)->front());
@@ -384,8 +375,14 @@ private:
         return rings && is_simple(*rings);
     }
 
-    // Connected parts of the triangles that share a group.
-    std::vector<std::vector<int>> connected(const std::vector<int>& part, const std::function<int(int)>& group) const
+    std::vector<std::vector<int>> connected(const std::vector<int>& part) const
+    {
+        return connected(part, [](int) { return true; });
+    }
+
+    // Connected parts of the triangles on either side.
+    template <typename Side>
+    std::vector<std::vector<int>> connected(const std::vector<int>& part, Side side) const
     {
         std::vector<std::vector<int>> out;
         std::vector<int> left = part;
@@ -394,7 +391,7 @@ private:
             left.erase(left.begin());
             for (std::size_t head = 0; head < piece.size(); ++head)
                 for (const int j : net_.neighbours[piece[head]]) {
-                    if (!in(left, j) || group(j) != group(piece[head])) continue;
+                    if (!in(left, j) || side(j) != side(piece[head])) continue;
                     left.erase(std::lower_bound(left.begin(), left.end(), j));
                     piece.push_back(j);
                 }
@@ -409,9 +406,7 @@ private:
         double sum = 0;
         for (const int i : part) {
             const auto& t = net_.triangles[i];
-            const vec2 u = net_.vertices[t[1]] - net_.vertices[t[0]];
-            const vec2 v = net_.vertices[t[2]] - net_.vertices[t[0]];
-            sum += (u.x() * v.y() - u.y() * v.x()) / 2;
+            sum += cross2(net_.vertices[t[1]] - net_.vertices[t[0]], net_.vertices[t[2]] - net_.vertices[t[0]]) / 2;
         }
         return sum;
     }
@@ -466,8 +461,7 @@ private:
         std::vector<std::vector<int>> best;
         std::pair<int, double> best_score;
         for (const auto& [p, d] : lines) {
-            std::vector<std::vector<int>> pieces =
-                connected(part, [&](int i) { return d.x() * (middle(i) - p).y() - d.y() * (middle(i) - p).x() > 0 ? 1 : 0; });
+            std::vector<std::vector<int>> pieces = connected(part, [&](int i) { return cross2(d, middle(i) - p) > 0; });
             if (pieces.size() < 2) continue;
             int parts = 0;
             double smallest = area(part);
@@ -483,7 +477,7 @@ private:
         }
         if (best.empty()) best = {{part.front()}, {part.begin() + 1, part.end()}};
         for (std::vector<int>& piece : best)
-            for (std::vector<int>& p : connected(piece, [](int) { return 0; })) cut_piece(std::move(p), out);
+            for (std::vector<int>& p : connected(piece)) cut_piece(std::move(p), out);
     }
 
     // Undoes cuts that were not needed.
@@ -493,7 +487,7 @@ private:
             for (std::size_t j = i + 1; j < parts.size(); ++j) {
                 std::vector<int> both;
                 std::merge(parts[i].begin(), parts[i].end(), parts[j].begin(), parts[j].end(), std::back_inserter(both));
-                if (connected(both, [](int) { return 0; }).size() > 1 || !simple(both)) continue;
+                if (connected(both).size() > 1 || !simple(both)) continue;
                 parts[i] = std::move(both);
                 parts.erase(parts.begin() + static_cast<std::ptrdiff_t>(j));
                 j = i;

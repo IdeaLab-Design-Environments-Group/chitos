@@ -9,6 +9,7 @@
 namespace {
 
 using chitos::testing::fab_footprint;
+using chitos::testing::pad_called;
 
 const std::string coin_holder = "Battery-Holder_Coin-Cell_CR2032_Linx_BAT-HLD-001";
 
@@ -16,9 +17,9 @@ TEST(Footprint, Led1206PadsAndCourtyard)
 {
     const auto fp = fab_footprint("LED_1206");
     ASSERT_EQ(fp.pads.size(), 2u);
-    EXPECT_NEAR((fp.pad("1").pos - fp.pad("2").pos).norm(), 3.4, 1e-9);
-    EXPECT_NEAR(fp.pad("1").size.x(), 1.4, 1e-9);
-    EXPECT_NEAR(fp.pad("1").size.y(), 1.7, 1e-9);
+    EXPECT_NEAR((pad_called(fp, "1").pos - pad_called(fp, "2").pos).norm(), 3.4, 1e-9);
+    EXPECT_NEAR(pad_called(fp, "1").size.x(), 1.4, 1e-9);
+    EXPECT_NEAR(pad_called(fp, "1").size.y(), 1.7, 1e-9);
     EXPECT_NEAR(fp.size.x(), 5.2, 1e-9);
     EXPECT_NEAR(fp.size.y(), 2.2, 1e-9);
     EXPECT_FALSE(fp.cell.has_value());
@@ -38,16 +39,16 @@ TEST(Footprint, ChipPadsAreReachedFromTheirEnds)
 TEST(Footprint, CoinCellHolderHasTabsAndCoveredPad)
 {
     const auto fp = fab_footprint(coin_holder);
-    EXPECT_NEAR(fp.pad("1").pos.norm(), 11.45, 1e-9);  // + tab
-    EXPECT_NEAR(fp.pad("2").pos.norm(), 0, 1e-9);      // - pad under the cell
-    EXPECT_NEAR(fp.pad("2").size.x(), 17.8, 1e-9);
-    EXPECT_TRUE(fp.pad("2").round);
-    EXPECT_FALSE(fp.pad("1").round);
+    EXPECT_NEAR(pad_called(fp, "1").pos.norm(), 11.45, 1e-9);  // + tab
+    EXPECT_NEAR(pad_called(fp, "2").pos.norm(), 0, 1e-9);      // - pad under the cell
+    EXPECT_NEAR(pad_called(fp, "2").size.x(), 17.8, 1e-9);
+    EXPECT_TRUE(pad_called(fp, "2").round);
+    EXPECT_FALSE(pad_called(fp, "1").round);
     EXPECT_GT(fp.size.x(), 2 * 11.45);
     ASSERT_TRUE(fp.cell.has_value());
     EXPECT_NEAR(*fp.cell, 10, 1e-9);
-    EXPECT_TRUE(fp.pad("2").covered);
-    EXPECT_FALSE(fp.pad("1").covered);
+    EXPECT_TRUE(pad_called(fp, "2").covered);
+    EXPECT_FALSE(pad_called(fp, "1").covered);
 }
 
 // Its lines meet 0.02 mm apart at the corners, where both ends count.
@@ -72,11 +73,11 @@ TEST(Footprint, CourtyardFollowsItsLines)
 TEST(Footprint, ExposedPadIsCoveredAndLeadsPointOutwards)
 {
     const auto fp = fab_footprint("SOIC-8_3.9x4.9mm_P1.27mm_EP2.41x3.3mm");
-    EXPECT_TRUE(fp.pad("9").covered);
+    EXPECT_TRUE(pad_called(fp, "9").covered);
     for (const char* lead : {"1", "4", "5", "8"}) {
-        EXPECT_FALSE(fp.pad(lead).covered) << lead;
-        EXPECT_NEAR(std::abs(fp.pad(lead).out.x()), 1, 1e-9) << lead;
-        EXPECT_GT(fp.pad(lead).out.dot(fp.pad(lead).pos), 0) << lead;
+        EXPECT_FALSE(pad_called(fp, lead).covered) << lead;
+        EXPECT_NEAR(std::abs(pad_called(fp, lead).out.x()), 1, 1e-9) << lead;
+        EXPECT_GT(pad_called(fp, lead).out.dot(pad_called(fp, lead).pos), 0) << lead;
     }
 }
 
@@ -93,9 +94,9 @@ TEST(Footprint, MiddleHeaderPinIsReachable)
 TEST(Footprint, RotatedPadsSwapTheirSides)
 {
     const auto fp = chitos::parse_footprint("X", R"((footprint "X" (pad "1" smd rect (at 1 2 90) (size 3 1) (layers "F.Cu"))))");
-    EXPECT_NEAR(fp.pad("1").pos.y(), -2, 1e-12);
-    EXPECT_NEAR(fp.pad("1").size.x(), 1, 1e-9);
-    EXPECT_NEAR(fp.pad("1").size.y(), 3, 1e-9);
+    EXPECT_NEAR(pad_called(fp, "1").pos.y(), -2, 1e-12);
+    EXPECT_NEAR(pad_called(fp, "1").size.x(), 1, 1e-9);
+    EXPECT_NEAR(pad_called(fp, "1").size.y(), 3, 1e-9);
 }
 
 TEST(Footprint, PasteOpeningsAreNotPads)
@@ -118,11 +119,10 @@ TEST(Footprint, EveryFabFootprintParses)
     }
 }
 
-TEST(Footprint, BadTextOrPadThrows)
+TEST(Footprint, BadTextThrows)
 {
     EXPECT_THROW((void)chitos::parse_footprint("X", ""), std::runtime_error);
     EXPECT_THROW((void)chitos::parse_footprint("X", "(footprint \"X\")"), std::runtime_error);
-    EXPECT_THROW((void)fab_footprint("LED_1206").pad("7"), std::out_of_range);
 }
 
 }  // namespace

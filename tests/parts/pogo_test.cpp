@@ -3,12 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
-#include <string>
 #include <vector>
 
 #include <Eigen/Geometry>
 #include <nlohmann/json.hpp>
 
+#include "geometry/plane.hpp"
 #include "mesh/mesh.hpp"
 #include "parts/pogo.hpp"
 #include "fixtures/designs.hpp"
@@ -16,6 +16,7 @@
 
 namespace {
 
+using chitos::cross2;
 using chitos::vec2;
 
 double dist_to_side(const chitos::face& f, int side, const vec2& p)
@@ -26,17 +27,16 @@ double dist_to_side(const chitos::face& f, int side, const vec2& p)
     return std::abs(d.x() * r.y() - d.y() * r.x());
 }
 
-bool inside(const chitos::face& f, const vec2& p)
+bool inside(const std::vector<vec2>& ring, const vec2& p)
 {
-    for (int k = 0; k < f.corners(); ++k) {
-        const vec2 e = f.flat[(k + 1) % f.corners()] - f.flat[k];
-        const vec2 r = p - f.flat[k];
-        if (e.x() * r.y() - e.y() * r.x() < -1e-9) return false;
+    bool in = false;
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        const vec2& a = ring[i];
+        const vec2& b = ring[(i + 1) % ring.size()];
+        if ((a.y() > p.y()) != (b.y() > p.y()) && p.x() < a.x() + (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y())) in = !in;
     }
-    return true;
+    return in;
 }
-
-double cross2(const vec2& a, const vec2& b) { return a.x() * b.y() - a.y() * b.x(); }
 
 chitos::params any_angle()
 {
@@ -130,9 +130,9 @@ TEST(Pogo, PinPressesStraightOntoItsPad)
         const chitos::vec3 axis = q.base - q.meet;
         EXPECT_NEAR(axis.norm(), p.pogoStandoff, 1e-9);
         // along the pad tile's normal, on its inner (tulle) side
-        EXPECT_NEAR(axis.normalized().dot(-chitos::folded_normal(pad_face)), 1, 1e-9);
-        EXPECT_TRUE(inside(pad_face, q.pad));
-        EXPECT_TRUE(inside(pin_face, q.pin));
+        EXPECT_NEAR(axis.normalized().dot(-pad_face.rotation.col(2)), 1, 1e-9);
+        EXPECT_TRUE(inside(pad_face.flat, q.pad));
+        EXPECT_TRUE(inside(pin_face.flat, q.pin));
     }
 }
 
@@ -149,7 +149,7 @@ TEST(Pogo, FemaleHousingLiesNextToItsJoint)
         const auto& s = joints[c.seam];
         const int side = c.pad_face == s.face_a ? s.side_a : s.side_b;
         EXPECT_NEAR(dist_to_side(net.faces[c.pad_face], side, c.female_centre), g.pad_setback, 1e-9);
-        EXPECT_TRUE(inside(net.faces[c.pin_face], c.male_centre));
+        EXPECT_TRUE(inside(net.faces[c.pin_face].flat, c.male_centre));
     }
 }
 
@@ -205,17 +205,13 @@ TEST(PogoParams, PinCountsRoundTripAndRejectOutOfRange)
     EXPECT_THROW((nlohmann::json{{"pogoPins", nlohmann::json::array()}}.get<chitos::params>()), std::invalid_argument);
 }
 
-}  // namespace
-
-namespace {
-
 chitos::pogo_connector box_at(int face, const chitos::vec2& centre, const chitos::vec2& dir)
 {
     chitos::pogo_connector c;
     c.pins = 2;
     c.pin_face = face;
     c.pad_face = face + 10;
-    c.male_centre = centre;
+    c.male_centre = c.male_holes = centre;
     c.male_dir = dir.normalized();
     c.female_centre = centre;
     c.female_dir = dir.normalized();
@@ -224,34 +220,16 @@ chitos::pogo_connector box_at(int face, const chitos::vec2& centre, const chitos
     return c;
 }
 
-TEST(PogoOverlap, CrossingHousingsOverlapEvenWithNoCornerInside)
+TEST(PogoClash, CrossingHousingsOverlapEvenWithNoCornerInside)
 {
     const chitos::params p;
     const auto a = box_at(1, {0, 0}, {1, 0});
-    EXPECT_TRUE(chitos::pogo_overlap(a, box_at(1, {0, 0}, {0, 1}), p));         // a plus sign
-    EXPECT_TRUE(chitos::pogo_overlap(a, box_at(1, {9.5, 0}, {1, 0}), p));       // end to end, touching
-    EXPECT_FALSE(chitos::pogo_overlap(a, box_at(1, {10.5, 0}, {1, 0}), p));
-    EXPECT_FALSE(chitos::pogo_overlap(a, box_at(1, {0, 8}, {1, 1}), p));         // diagonal, clear above
-    EXPECT_FALSE(chitos::pogo_overlap(a, box_at(2, {0, 0}, {0, 1}), p));        // other face
+    EXPECT_TRUE(chitos::pogo_clash(a, box_at(1, {0, 0}, {0, 1}), p));      // a plus sign
+    EXPECT_TRUE(chitos::pogo_clash(a, box_at(1, {10.9, 0}, {1, 0}), p));   // end to end, 0.9 mm apart
+    EXPECT_FALSE(chitos::pogo_clash(a, box_at(1, {11.1, 0}, {1, 0}), p));
+    EXPECT_FALSE(chitos::pogo_clash(a, box_at(1, {0, 8}, {1, 1}), p));         // diagonal, clear above
+    EXPECT_FALSE(chitos::pogo_clash(a, box_at(2, {0, 0}, {0, 1}), p));        // other face
 }
-
-TEST(PogoOverlap, HousingsThatShareTileAreaRuleEachOtherOut)
-{
-    for (const int pins : {2, 5}) {
-        chitos::params p;
-        p.pogoPins = {pins, pins, pins, pins, pins, pins};
-        p.pogoMaxAxisAngle = M_PI / 2;  // most candidates, so corners get crowded
-        const auto set = chitos::pogo_candidates(chitos::make_tet_net(p.L), p);
-        for (std::size_t i = 0; i < set.connectors.size(); ++i)
-            for (std::size_t j = i + 1; j < set.connectors.size(); ++j)
-                EXPECT_TRUE(!chitos::pogo_overlap(set.connectors[i], set.connectors[j], p) || chitos::pogo_clash(set.connectors[i], set.connectors[j], p))
-                    << pins << " pins, connectors " << i << " and " << j;
-    }
-}
-
-}  // namespace
-
-namespace {
 
 // EDAC housings run 18.9 to 26.4 mm; 5 pins on every joint need edges a little over the default 70 mm. With 4 pins
 // at 70 mm one hinge has room only with its halves the other way round.
@@ -269,10 +247,6 @@ TEST(PogoPlacement, EveryJointGetsAConnectorForAnyPinCount)
         }
     }
 }
-
-}  // namespace
-
-namespace {
 
 // Seams first, then the hinges, each as the two faces and sides that meet there.
 TEST(Joints, ThreeSeamsThenThreeHinges)
@@ -302,7 +276,7 @@ TEST(Pogo, HingeConnectorsCarryPadsOnTheCentreAndPinsOnTheFlap)
         if (q.seam < 3) continue;
         ++hinge_pairs;
         EXPECT_EQ(q.pad_face, 0);
-        EXPECT_EQ(net.faces[q.pin_face].role, chitos::face_role::flap);
+        EXPECT_GT(q.pin_face, 0);
         EXPECT_LT(q.axis_angle, 1e-6);
         EXPECT_GT(q.riser, 0.0);
         EXPECT_NEAR((q.meet - q.base).norm(), p.pogoStandoff, 1e-9);
@@ -327,7 +301,7 @@ TEST(PogoPlacement, EveryJointGetsOneAtDefaults)
     }
     for (std::size_t i = 0; i < set.connectors.size(); ++i)
         for (std::size_t j = i + 1; j < set.connectors.size(); ++j)
-            EXPECT_FALSE(chitos::pogo_overlap(set.connectors[i], set.connectors[j], p));
+            EXPECT_FALSE(chitos::pogo_clash(set.connectors[i], set.connectors[j], p));
 }
 
 TEST(PogoPlacement, JointsCrowdedOutByOthersGetACandidate)
@@ -386,67 +360,12 @@ TEST(PogoPlacement, CandidateCountFollowsParam)
     for (int s = 0; s < 6; ++s) EXPECT_EQ(connectors_on(set, s), 1) << "joint " << s;
 }
 
-TEST(PogoIntervals, EveryJointCloses)
-{
-    const chitos::params p;
-    const auto net = chitos::make_tet_net(p.L);
-    for (const auto& j : chitos::net_joints(net)) {
-        const auto iv = chitos::closing_intervals(net, j, p);
-        ASSERT_FALSE(iv.empty());
-        for (const auto& [lo, hi] : iv) {
-            EXPECT_GE(lo, p.pogoCornerInset / p.L - 1e-9);
-            EXPECT_LE(hi, 1 - p.pogoCornerInset / p.L + 1e-9);
-            EXPECT_LT(lo, hi);
-        }
-    }
-}
-
-TEST(PogoIntervals, NoAngleBudgetNoInterval)
+TEST(PogoMaxPins, NoAngleBudgetNoConnector)
 {
     chitos::params p;
     p.pogoMaxAxisAngle = -1;
     const auto net = chitos::make_tet_net(p.L);
-    for (const auto& j : chitos::net_joints(net)) EXPECT_TRUE(chitos::closing_intervals(net, j, p).empty());
-}
-
-// t of a pad along side_a of face_a, from its distance along the pad side
-double t_along_side_a(const chitos::net& net, const chitos::joint& j, const chitos::pogo_pair& q,
-                      const chitos::params& p)
-{
-    const bool on_a = q.pad_face == j.face_a;
-    const auto& f = net.faces[q.pad_face];
-    const int side = on_a ? j.side_a : j.side_b;
-    const vec2 a = f.flat[side];
-    const vec2 d = f.flat[(side + 1) % f.corners()] - a;
-    const double t = (q.pad - a).dot(d) / d.squaredNorm();
-    return on_a ? t : 1 - t;
-}
-
-TEST(PogoIntervals, EveryPinLiesInAnInterval)
-{
-    for (const int pins : {2, 5}) {
-        chitos::params p;
-        p.pogoPins = {pins, pins, pins, pins, pins, pins};
-        const auto net = chitos::make_tet_net(p.L);
-        const auto joints = chitos::net_joints(net);
-        const auto set = chitos::pogo_candidates(net, p);
-        for (const auto& c : set.connectors) {
-            const auto iv = chitos::closing_intervals(net, joints[c.seam], p);
-            const auto within = [&](double t) {
-                return std::any_of(iv.begin(), iv.end(), [&](const auto& r) { return t >= r.first - 1e-9 && t <= r.second + 1e-9; });
-            };
-            const auto& first = set.pairs[c.pairs.front()];
-            const auto& last = set.pairs[c.pairs.back()];
-            const double t0 = t_along_side_a(net, joints[c.seam], first, p);
-            const double t1 = t_along_side_a(net, joints[c.seam], last, p);
-            EXPECT_TRUE(within(t0)) << "joint " << c.seam << " t " << t0;
-            EXPECT_TRUE(within(t1)) << "joint " << c.seam << " t " << t1;
-            // both ends in the same interval
-            EXPECT_TRUE(std::any_of(iv.begin(), iv.end(), [&](const auto& r) {
-                return std::min(t0, t1) >= r.first - 1e-9 && std::max(t0, t1) <= r.second + 1e-9;
-            }));
-        }
-    }
+    for (const auto& j : chitos::net_joints(net)) EXPECT_EQ(chitos::max_pins(net, j, p), 0);
 }
 
 // The MPM back corner nearest the joint just touches the pin tile: 3.95 + 9.8 / tan(70.53 deg) from the seam.
@@ -457,7 +376,6 @@ TEST(PogoGeometry, TetrahedronSetsThePadsBackForTheMaleHousing)
     const auto g = chitos::pogo_geometry(a, p);
     EXPECT_EQ(g.standoff, p.pogoStandoff);
     EXPECT_NEAR(g.pad_setback, 3.95 + 9.8 / std::tan(a), 1e-9);
-    EXPECT_NEAR(g.riser_angle, M_PI - a, 1e-12);
 }
 
 // Across the joint: the whole male housing, back corners included, stays on the inner side of the pin tile.
@@ -512,11 +430,11 @@ TEST(PogoCube, EveryJointClosesHeadOn)
         const auto& j = joints[q.seam];
         const int side = q.pad_face == j.face_a ? j.side_a : j.side_b;
         EXPECT_NEAR(dist_to_side(net.faces[q.pad_face], side, q.pad), g.pad_setback, 1e-9);
-        EXPECT_TRUE(inside(net.faces[q.pin_face], q.pin));
+        EXPECT_TRUE(inside(net.faces[q.pin_face].flat, q.pin));
     }
     for (std::size_t i = 0; i < set.connectors.size(); ++i)
         for (std::size_t j = i + 1; j < set.connectors.size(); ++j)
-            EXPECT_FALSE(chitos::pogo_overlap(set.connectors[i], set.connectors[j], p));
+            EXPECT_FALSE(chitos::pogo_clash(set.connectors[i], set.connectors[j], p));
 }
 
 TEST(PogoCube, JointsPastTheListTakeTheLastPinCount)
@@ -526,10 +444,6 @@ TEST(PogoCube, JointsPastTheListTakeTheLastPinCount)
     const auto set = chitos::pogo_candidates(cube(), p);
     for (const auto& c : set.connectors) EXPECT_EQ(c.pins, c.seam >= 5 ? 3 : 2) << "joint " << c.seam;
 }
-
-}  // namespace
-
-namespace {
 
 namespace fx = chitos::fixtures;
 
@@ -555,24 +469,13 @@ chitos::mesh prism(const std::vector<vec2>& outline, double height)
     return m;
 }
 
-bool inside_ring(const std::vector<vec2>& ring, const vec2& p)
-{
-    bool in = false;
-    for (std::size_t i = 0; i < ring.size(); ++i) {
-        const vec2& a = ring[i];
-        const vec2& b = ring[(i + 1) % ring.size()];
-        if ((a.y() > p.y()) != (b.y() > p.y()) && p.x() < a.x() + (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y())) in = !in;
-    }
-    return in;
-}
-
 // Every point round and across the housing's footprint lies on its tile.
 void expect_on_tile(const chitos::face& f, const vec2& centre, const vec2& dir, double length, double width)
 {
     const vec2 across{-dir.y(), dir.x()};
     for (int i = -20; i <= 20; ++i)
         for (int j = -4; j <= 4; ++j)
-            EXPECT_TRUE(inside_ring(f.flat, centre + dir * (i / 20.0 * (length / 2 - 1e-6)) + across * (j / 4.0 * (width / 2 - 1e-6))))
+            EXPECT_TRUE(inside(f.flat, centre + dir * (i / 20.0 * (length / 2 - 1e-6)) + across * (j / 4.0 * (width / 2 - 1e-6))))
                 << "face " << f.id << " at " << i << " " << j;
 }
 
@@ -740,8 +643,6 @@ chitos::net with_loose_leaf(chitos::net net)
     const int side = *leaf.hinge_side;
     const auto to = leaf.sides[side];
     leaf.sides[side].kind = net.faces[to.partner_face].sides[to.partner_side].kind = chitos::side_kind::seam;
-    net.seams.push_back({leaf.id, side, to.partner_face, to.partner_side});
-    std::erase_if(net.hinges, [&](const auto& h) { return h.child == leaf.id; });
     net.fold_order.erase(net.fold_order.begin());
     leaf.parent = -1;
     leaf.sheet = 1;
@@ -768,10 +669,6 @@ TEST(PogoJoints, JointsBetweenSheetsCloseStraight)
     }
     EXPECT_EQ(across, 4);
 }
-
-}  // namespace
-
-namespace {
 
 // Two tiles on one hinge, folded to an inside angle.
 chitos::net hinged(double dihedral, double length, double depth)

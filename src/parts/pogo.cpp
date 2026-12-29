@@ -3,11 +3,10 @@
 
 #include <algorithm>
 #include <array>
-#include <utility>
 #include <cmath>
 #include <limits>
-#include <numeric>
 #include <optional>
+#include <utility>
 
 #include <Eigen/Geometry>
 
@@ -18,11 +17,10 @@ namespace {
 constexpr int fewest_pins = 2;  // EDAC MPM/MPF VB0
 constexpr int most_pins = 5;
 
-vec2 inward_normal(const face& f, int side)
-{
-    const vec2 d = (f.flat[(side + 1) % f.corners()] - f.flat[side]).normalized();
-    return {-d.y(), d.x()};  // faces are CCW, so the interior is on the left
-}
+vec2 left_of(const vec2& d) { return {-d.y(), d.x()}; }
+
+// Faces are CCW, so the interior is on the left.
+vec2 inward_normal(const face& f, int side) { return left_of((f.flat[(side + 1) % f.corners()] - f.flat[side]).normalized()); }
 
 bool inside(const face& f, const vec2& p)
 {
@@ -38,13 +36,12 @@ bool inside(const face& f, const vec2& p)
 double edge_distance(const face& f, const vec2& p)
 {
     double least = std::numeric_limits<double>::infinity();
-    for (int k = 0; k < f.corners(); ++k) {
-        const vec2 side = f.flat[(k + 1) % f.corners()] - f.flat[k];
-        const double t = std::clamp((p - f.flat[k]).dot(side) / side.squaredNorm(), 0.0, 1.0);
-        least = std::min(least, (p - f.flat[k] - t * side).norm());
-    }
+    for (int k = 0; k < f.corners(); ++k) least = std::min(least, segment_distance(p, f.flat[k], f.flat[(k + 1) % f.corners()]));
     return least;
 }
+
+// Unit normal of the face's top side in the folded pose.
+vec3 folded_normal(const face& f) { return f.rotation * vec3::UnitZ(); }
 
 // Velocity direction of point x (folded) while face f turns about its hinge; the parent's pose places the
 // hinge where it ends up, which is all the relative motion needs.
@@ -60,102 +57,57 @@ vec3 hinge_velocity(const net& net, const face& f, const vec3& x)
 // mm a housing set right against a tile may dip into it, for tiles whose corners were rounded
 constexpr double flush = 0.01;
 
-std::optional<pogo_pair> make_pair(const net& net, int pin_face, int pin_side, int pad_face, int pad_side, double t,
-                                   int closing_face, const joint_geometry& jg, const params& p)
+using span = std::pair<double, double>;
+
+// Which tile of a joint carries the pins, and where it closes then.
+struct closing_way {
+    int pin_face{};
+    int pin_side{};
+    int pad_face{};
+    int pad_side{};
+    bool pad_on_a{};
+    int closing_face{};  // whose fold closes the joint; -1 between sheets, where the motion is along the pins
+    double length{};     // of the joint
+    joint_geometry jg;
+    vec2 pin_inward;  // from the joint into the tile
+    vec2 pad_inward;
+    std::vector<span> spans;  // where a pin closes, 0 to 1 along side_a, longest first
+};
+
+// The pin whose pad is at t along the pad face's side, if it closes.
+std::optional<pogo_pair> make_pair(const net& net, const closing_way& w, double t, const params& p)
 {
-    const face& pf = net.faces[pin_face];
-    const face& qf = net.faces[pad_face];
+    const face& pf = net.faces[w.pin_face];
+    const face& qf = net.faces[w.pad_face];
     pogo_pair q;
-    q.pin_face = pin_face;
-    q.pad_face = pad_face;
-    q.pad = qf.side_point(pad_side, t) + jg.pad_setback * inward_normal(qf, pad_side);
+    q.pin_face = w.pin_face;
+    q.pad_face = w.pad_face;
+    q.pad = qf.side_point(w.pad_side, t) + w.jg.pad_setback * w.pad_inward;
     if (!inside(qf, q.pad)) return std::nullopt;
     q.meet = qf.to_folded(q.pad);
 
     // pins come from the inner side and press straight down onto the pad
     const vec3 axis = -folded_normal(qf);
-    q.base = q.meet + axis * jg.standoff;
+    q.base = q.meet + axis * w.jg.standoff;
     const vec3 pin_normal = folded_normal(pf);
-    if (-pin_normal.dot(q.base - pf.folded[0]) <= 0) return std::nullopt;
+    const auto height = [&](const vec3& x) { return -pin_normal.dot(x - pf.folded[0]); };  // on the inner side of the pin tile
+    if (height(q.base) <= 0) return std::nullopt;
     // the male housing, back corners included, stays on the inner side of the pin tile
-    const vec3 across = qf.rotation * lift(inward_normal(qf, pad_side)) * (p.pogoHousingWidth / 2);
+    const vec3 across = qf.rotation * lift(w.pad_inward) * (p.pogoHousingWidth / 2);
     const vec3 back = q.base + axis * p.pogoMaleHeight;
-    for (const vec3& corner : {vec3{back + across}, vec3{back - across}})
-        if (-pin_normal.dot(corner - pf.folded[0]) < -flush) return std::nullopt;
-    q.riser = -pin_normal.dot(back - pf.folded[0]);
+    if (height(back + across) < -flush || height(back - across) < -flush) return std::nullopt;
+    q.riser = height(back);
     const vec3 foot = back + pin_normal * q.riser;
-    q.lead = jg.hole_setback - jg.tail_setback;
-    q.pin = (pf.rotation.transpose() * (foot - pf.offset)).head<2>() + q.lead * inward_normal(pf, pin_side);
+    q.lead = w.jg.hole_setback - w.jg.tail_setback;
+    q.pin = (pf.rotation.transpose() * (foot - pf.offset)).head<2>() + q.lead * w.pin_inward;
     if (!inside(pf, q.pin) || edge_distance(pf, q.pin) < p.holeEdgeClearance) return std::nullopt;
 
-    if (closing_face < 0) return q;
+    if (w.closing_face < 0) return q;
     // motion of the closing fold, relative to the faces already in place
-    const vec3 v = hinge_velocity(net, net.faces[closing_face], q.meet);
+    const vec3 v = hinge_velocity(net, net.faces[w.closing_face], q.meet);
     q.axis_angle = std::acos(std::min(1.0, std::abs(v.normalized().dot(axis))));
     if (q.axis_angle > p.pogoMaxAxisAngle) return std::nullopt;
     return q;
-}
-
-// Which tile carries the pins at a joint; t is measured along side_a of face_a.
-struct orientation {
-    int pin_face{};
-    int pad_face{};
-    int pad_side{};
-    int pin_side{};
-    bool pad_on_a{};
-    int closing_face{};  // whose fold closes the joint; -1 between sheets, where the motion is along the pins
-    double length{};     // of the joint
-    joint_geometry jg;
-};
-
-// Pins of a housing centred at distance `along` from the start of the pad face's seam side, if all pass.
-std::optional<std::vector<pogo_pair>> make_row(const net& net, int pins, const orientation& o, double along, const params& p)
-{
-    std::vector<pogo_pair> row;
-    for (int k = 0; k < pins; ++k) {
-        const double t = (along + (k - (pins - 1) / 2.0) * p.pogoPitch) / o.length;
-        auto q = make_pair(net, o.pin_face, o.pin_side, o.pad_face, o.pad_side, t, o.closing_face, o.jg, p);
-        if (!q) return std::nullopt;
-        row.push_back(*q);
-    }
-    return row;
-}
-
-pogo_connector shape_of(const net& net, int seam_id, const std::vector<pogo_pair>& row, const orientation& o, const params& p)
-{
-    const int pins = static_cast<int>(row.size());
-    pogo_connector c;
-    c.seam = seam_id;
-    c.pins = pins;
-    c.pin_face = row.front().pin_face;
-    c.pad_face = row.front().pad_face;
-    c.length = pogo_housing_length(pins, p);
-    c.female_length = pogo_female_length(pins, p);
-    c.male_width = o.jg.male_to - o.jg.male_from;
-    c.male_housing = o.jg.housing_to - o.jg.male_from;
-    c.standoff = o.jg.standoff;
-    c.male_dir = (row.back().pin - row.front().pin).normalized();
-    c.female_dir = (row.back().pad - row.front().pad).normalized();
-    for (const pogo_pair& q : row) {
-        c.male_holes += q.pin / pins;
-        c.female_centre += q.pad / pins;
-    }
-    c.male_centre = c.male_holes + inward_normal(net.faces[c.pin_face], o.pin_side) *
-                                       ((o.jg.male_from + o.jg.male_to) / 2 - o.jg.hole_setback);
-    return c;
-}
-
-void commit(pogo_connector c, std::vector<pogo_pair> row, pogo_set& out)
-{
-    const int id = static_cast<int>(out.connectors.size());
-    for (int k = 0; k < static_cast<int>(row.size()); ++k) {
-        row[k].seam = c.seam;
-        row[k].connector = id;
-        row[k].index = k;
-        c.pairs.push_back(static_cast<int>(out.pairs.size()));
-        out.pairs.push_back(row[k]);
-    }
-    out.connectors.push_back(std::move(c));
 }
 
 constexpr double on_border = 1e-6;  // mm
@@ -172,10 +124,9 @@ bool boxes_overlap(const box& a, const box& b)
 {
     const vec2 d = b.centre - a.centre;
     const auto reach = [](const box& x, const vec2& n) {
-        const vec2 side{-x.dir.y(), x.dir.x()};
-        return x.half_length * std::abs(x.dir.dot(n)) + x.half_width * std::abs(side.dot(n));
+        return x.half_length * std::abs(x.dir.dot(n)) + x.half_width * std::abs(left_of(x.dir).dot(n));
     };
-    for (const vec2& n : {a.dir, vec2{-a.dir.y(), a.dir.x()}, b.dir, vec2{-b.dir.y(), b.dir.x()}})
+    for (const vec2& n : {a.dir, left_of(a.dir), b.dir, left_of(b.dir)})
         if (std::abs(d.dot(n)) > reach(a, n) + reach(b, n)) return false;
     return true;
 }
@@ -183,22 +134,23 @@ bool boxes_overlap(const box& a, const box& b)
 bool holds(const box& b, const vec2& q)
 {
     const vec2 r = q - b.centre;
-    return std::abs(r.dot(b.dir)) <= b.half_length && std::abs(r.x() * b.dir.y() - r.y() * b.dir.x()) <= b.half_width;
+    return std::abs(r.dot(b.dir)) <= b.half_length && std::abs(cross2(r, b.dir)) <= b.half_width;
 }
 
 std::array<box, 2> housings_of(const pogo_connector& c, const params& p, double margin)
 {
-    vec2 away{-c.male_dir.y(), c.male_dir.x()};
+    vec2 away = left_of(c.male_dir);
     if (away.dot(c.male_holes - c.male_centre) < 0) away = -away;
     const vec2 male = c.male_centre - away * ((c.male_width - c.male_housing) / 2);
     return {box{male, c.male_dir, c.length / 2 + margin, c.male_housing / 2 + margin},
             box{c.female_centre, c.female_dir, c.female_length / 2 + margin, p.pogoFemaleWidth / 2 + margin}};
 }
 
-bool housings_overlap(const pogo_connector& a, const pogo_connector& b, const params& p, double margin)
+// Whether housings of a and b on one face come within gap of each other.
+bool housings_crowd(const pogo_connector& a, const pogo_connector& b, const params& p, double gap)
 {
-    const std::array<box, 2> of_a = housings_of(a, p, margin);
-    const std::array<box, 2> of_b = housings_of(b, p, margin);
+    const std::array<box, 2> of_a = housings_of(a, p, gap / 2);
+    const std::array<box, 2> of_b = housings_of(b, p, gap / 2);
     const std::array<int, 2> faces_a{a.pin_face, a.pad_face};
     const std::array<int, 2> faces_b{b.pin_face, b.pad_face};
     for (int i = 0; i < 2; ++i)
@@ -226,10 +178,9 @@ bool tails_crowd(const pogo_connector& a, const pogo_connector& b, const params&
 // Whether the segment has a stretch inside the box; running along its border does not count.
 bool enters(const vec2& a, const vec2& b, const box& x)
 {
-    const vec2 side{-x.dir.y(), x.dir.x()};
     double from = 0;
     double to = 1;
-    for (const auto& [axis, half] : {std::pair{x.dir, x.half_length - on_border}, std::pair{side, x.half_width - on_border}}) {
+    for (const auto& [axis, half] : {std::pair{x.dir, x.half_length - on_border}, std::pair{left_of(x.dir), x.half_width - on_border}}) {
         const double at = (a - x.centre).dot(axis);
         const double d = (b - a).dot(axis);
         if (std::abs(d) < 1e-12) {
@@ -249,169 +200,166 @@ bool lies_on(const box& b, const face& f)
     return inside(f, b.centre);
 }
 
-bool on_its_tiles(const net& net, const pogo_connector& c, const params& p)
-{
-    const auto [male, female] = housings_of(c, p, 0);
-    return lies_on(male, net.faces[c.pin_face]) && lies_on(female, net.faces[c.pad_face]);
-}
-
 constexpr int interval_samples = 200;
 constexpr double interval_tolerance = 1e-4;
-constexpr double shift_step = 0.25;  // mm between tried group centres
+constexpr double shift_step = 0.25;  // mm between tried housing centres
 constexpr double same_size = 0.01;  // of the larger tile's area
 constexpr double max_dihedral = 170 * M_PI / 180;  // flatter joints would need a spacer over 45 mm high
 
-using intervals = std::vector<std::pair<double, double>>;
-
-double pad_t(const orientation& o, double t) { return o.pad_on_a ? t : 1 - t; }
-
-bool closes(const net& net, const orientation& o, double t, const params& p)
+bool closes(const net& net, const closing_way& w, double t, const params& p)
 {
-    return make_pair(net, o.pin_face, o.pin_side, o.pad_face, o.pad_side, pad_t(o, t), o.closing_face, o.jg, p).has_value();
+    return make_pair(net, w, w.pad_on_a ? t : 1 - t, p).has_value();
 }
 
 // Bisects towards the boundary between a closing t and a failing one; returns the closing side.
-double refine(const net& net, const orientation& o, double good, double bad, const params& p)
+double refine(const net& net, const closing_way& w, double good, double bad, const params& p)
 {
     while (std::abs(good - bad) > interval_tolerance) {
         const double mid = (good + bad) / 2;
-        (closes(net, o, mid, p) ? good : bad) = mid;
+        (closes(net, w, mid, p) ? good : bad) = mid;
     }
     return good;
 }
 
-intervals sweep(const net& net, const orientation& o, const params& p)
+std::vector<span> sweep(const net& net, const closing_way& w, const params& p)
 {
-    const double lo = p.pogoCornerInset / o.length;
+    const double lo = p.pogoCornerInset / w.length;
     const double hi = 1 - lo;
-    intervals out;
+    std::vector<span> out;
     if (lo >= hi) return out;
     const auto sample = [&](int i) { return lo + (hi - lo) * i / (interval_samples - 1); };
     int start = -1;
     for (int i = 0; i <= interval_samples; ++i) {
-        const bool ok = i < interval_samples && closes(net, o, sample(i), p);
+        const bool ok = i < interval_samples && closes(net, w, sample(i), p);
         if (ok && start < 0) start = i;
         if (ok || start < 0) continue;
-        const double a = start == 0 ? lo : refine(net, o, sample(start), sample(start - 1), p);
-        const double b = i == interval_samples ? hi : refine(net, o, sample(i - 1), sample(i), p);
+        const double a = start == 0 ? lo : refine(net, w, sample(start), sample(start - 1), p);
+        const double b = i == interval_samples ? hi : refine(net, w, sample(i - 1), sample(i), p);
         if (b > a) out.emplace_back(a, b);
         start = -1;
     }
+    std::sort(out.begin(), out.end(), [](const span& a, const span& b) { return a.second - a.first > b.second - b.first; });
     return out;
 }
 
-double measure(const intervals& iv)
+double measure(const std::vector<span>& spans)
 {
     double sum = 0;
-    for (const auto& [a, b] : iv) sum += b - a;
+    for (const auto& [a, b] : spans) sum += b - a;
     return sum;
-}
-
-struct closing_side {
-    orientation o;
-    intervals spans;
-};
-
-double tile_area(const face& f)
-{
-    double twice = 0;
-    for (std::size_t i = 0; i < f.flat.size(); ++i) {
-        const vec2& a = f.flat[i];
-        const vec2& b = f.flat[(i + 1) % f.flat.size()];
-        twice += a.x() * b.y() - a.y() * b.x();
-    }
-    return std::abs(twice) / 2;
 }
 
 // Both ways to share the halves out, the one with the longer closing span first; none if neither closes. On a tie
 // the female half goes on the larger tile. Of two alike, on the parent at a hinge and on the face that moves at a seam.
-std::vector<closing_side> closing_sides(const net& net, const joint& j, const params& p)
+std::vector<closing_way> closing_ways(const net& net, const joint& j, const params& p)
 {
-    const double length = net.faces[j.face_a].side_length(j.side_a);
     const double dihedral = dihedral_angle(net, j);
     if (dihedral > max_dihedral) return {};
+    const double length = net.faces[j.face_a].side_length(j.side_a);
     const joint_geometry jg = pogo_geometry(dihedral, p);
     const int closing = net.closing_fold(j.face_a, j.face_b);
     const bool b_moves = closing < 0 || net.in_subtree(j.face_b, closing);
-    const double area_a = tile_area(net.faces[j.face_a]);
-    const double area_b = tile_area(net.faces[j.face_b]);
+    const double area_a = ring_area(net.faces[j.face_a].flat);
+    const double area_b = ring_area(net.faces[j.face_b].flat);
     const bool alike = std::abs(area_a - area_b) < same_size * std::max(area_a, area_b);
     const bool first = alike ? b_moves == j.hinge : area_a > area_b;
-    std::vector<closing_side> out;
+    std::vector<closing_way> out;
     for (const bool pad_on_a : {first, !first}) {
-        closing_side side{pad_on_a ? orientation{j.face_b, j.face_a, j.side_a, j.side_b, true, closing, length, jg}
-                                   : orientation{j.face_a, j.face_b, j.side_b, j.side_a, false, closing, length, jg}, {}};
-        side.spans = sweep(net, side.o, p);
-        std::sort(side.spans.begin(), side.spans.end(), [](const auto& a, const auto& b) { return a.second - a.first > b.second - b.first; });
-        out.push_back(std::move(side));
+        closing_way w{j.face_a, j.side_a, j.face_b, j.side_b, pad_on_a, closing, length, jg, {}, {}, {}};
+        if (pad_on_a) {
+            std::swap(w.pin_face, w.pad_face);
+            std::swap(w.pin_side, w.pad_side);
+        }
+        w.pin_inward = inward_normal(net.faces[w.pin_face], w.pin_side);
+        w.pad_inward = inward_normal(net.faces[w.pad_face], w.pad_side);
+        w.spans = sweep(net, w, p);
+        out.push_back(std::move(w));
     }
     if (measure(out[1].spans) > measure(out[0].spans) + 1e-9) std::swap(out[0], out[1]);
     return out;
 }
 
-// Rows of `count` housings spaced along the joint, centred in the interval moved by `shift` mm, or nothing if
-// they do not fit.
-std::optional<std::vector<std::vector<pogo_pair>>> make_group(const net& net, int count, int pins,
-                                                              const orientation& o,
-                                                              const std::pair<double, double>& iv, double shift,
-                                                              const params& p)
+// A connector and its pins, not numbered yet.
+struct placement {
+    pogo_connector connector;
+    std::vector<pogo_pair> row;
+};
+
+// Housings in the middle of a closing span, moved by `shift` mm along the joint; nothing if they do not fit.
+std::optional<placement> make_placement(const net& net, const closing_way& w, const span& at, int joint_id, int pins, double shift,
+                                        const params& p)
 {
-    const double L = o.length;
-    const double housing = pogo_housing_length(pins, p);
-    const double step = housing + p.pogoConnectorGap;
-    const double pin_span = (count - 1) * step + (pins - 1) * p.pogoPitch;
-    const double housing_span = (count - 1) * step + housing;
-    const double lo = std::max(iv.first * L + pin_span / 2, p.pogoCornerInset + housing_span / 2);
-    const double hi = std::min(iv.second * L - pin_span / 2, L - p.pogoCornerInset - housing_span / 2);
+    const double half_row = (pins - 1) * p.pogoPitch / 2;
+    const double half_housing = pogo_housing_length(pins, p) / 2;
+    const double lo = std::max(at.first * w.length + half_row, p.pogoCornerInset + half_housing);
+    const double hi = std::min(at.second * w.length - half_row, w.length - p.pogoCornerInset - half_housing);
     if (lo > hi) return std::nullopt;
-    const double centre = std::clamp((iv.first + iv.second) * L / 2, lo, hi) + shift;
+    const double centre = std::clamp((at.first + at.second) * w.length / 2, lo, hi) + shift;
     if (centre < lo - 1e-9 || centre > hi + 1e-9) return std::nullopt;
-    std::vector<std::vector<pogo_pair>> rows;
-    for (int k = 0; k < count; ++k) {
-        const double along = centre + (k - (count - 1) / 2.0) * step;
-        auto row = make_row(net, pins, o, o.pad_on_a ? along : L - along, p);
-        if (!row) return std::nullopt;
-        rows.push_back(std::move(*row));
+
+    placement out;
+    const double along_pad_side = w.pad_on_a ? centre : w.length - centre;
+    for (int k = 0; k < pins; ++k) {
+        auto q = make_pair(net, w, (along_pad_side + (k - (pins - 1) / 2.0) * p.pogoPitch) / w.length, p);
+        if (!q) return std::nullopt;
+        out.row.push_back(*q);
     }
-    return rows;
+    pogo_connector& c = out.connector;
+    c.seam = joint_id;
+    c.pins = pins;
+    c.pin_face = w.pin_face;
+    c.pad_face = w.pad_face;
+    c.length = pogo_housing_length(pins, p);
+    c.female_length = (pins - 1) * p.pogoPitch + 2 * p.pogoFemaleEnd;
+    c.male_width = w.jg.male_to - w.jg.male_from;
+    c.male_housing = w.jg.housing_to - w.jg.male_from;
+    c.standoff = w.jg.standoff;
+    c.male_dir = (out.row.back().pin - out.row.front().pin).normalized();
+    c.female_dir = (out.row.back().pad - out.row.front().pad).normalized();
+    for (const pogo_pair& q : out.row) {
+        c.male_holes += q.pin / pins;
+        c.female_centre += q.pad / pins;
+    }
+    const double from_holes = (w.jg.male_from + w.jg.male_to) / 2 - w.jg.hole_setback;
+    c.male_centre = c.male_holes + w.pin_inward * from_holes;
+
+    const auto [male, female] = housings_of(c, p, 0);
+    if (!lies_on(male, net.faces[c.pin_face]) || !lies_on(female, net.faces[c.pad_face])) return std::nullopt;
+    return out;
 }
 
-// Largest group of up to max_count that fits one interval and keeps clear of housings already placed; off
-// centre only if the centred group crowds a corner or another housing.
-std::vector<pogo_connector> place_joint(const net& net, const closing_side& way, int joint_id, int pins, int max_count,
-                                        const std::vector<pogo_connector>& placed,
-                                        std::vector<std::vector<pogo_pair>>& rows_out, const params& p)
+bool clashes(const pogo_connector& c, const std::vector<pogo_connector>& others, const params& p)
 {
-    const orientation& o = way.o;
-    const auto clear = [&](const pogo_connector& c) {
-        return on_its_tiles(net, c, p) && std::none_of(placed.begin(), placed.end(), [&](const pogo_connector& other) {
-            return pogo_clash(c, other, p);
-        });
-    };
-    for (int count = max_count; count > 0; --count)
-        for (const auto& range : way.spans)
-            for (int step = 0; step * shift_step <= o.length; ++step)
-                for (const double shift : {step * shift_step, -step * shift_step}) {
-                    auto rows = make_group(net, count, pins, o, range, shift, p);
-                    if (!rows) continue;
-                    std::vector<pogo_connector> shapes;
-                    for (const auto& row : *rows) shapes.push_back(shape_of(net, joint_id, row, o, p));
-                    if (!std::all_of(shapes.begin(), shapes.end(), clear)) continue;
-                    rows_out = std::move(*rows);
-                    return shapes;
-                }
-    return {};
+    return std::any_of(others.begin(), others.end(), [&](const pogo_connector& d) { return pogo_clash(c, d, p); });
+}
+
+// Clear of the others; off centre only if the middle crowds a corner or another housing.
+std::optional<placement> place(const net& net, const closing_way& w, int joint_id, int pins, const std::vector<pogo_connector>& others,
+                               const params& p)
+{
+    for (const span& at : w.spans)
+        for (int step = 0; step * shift_step <= w.length; ++step)
+            for (const double shift : {step * shift_step, -step * shift_step})
+                if (auto h = make_placement(net, w, at, joint_id, pins, shift, p); h && !clashes(h->connector, others, p)) return h;
+    return std::nullopt;
+}
+
+// From the middle towards an end, as far as it takes to be clear of the others.
+std::optional<placement> place_beside(const net& net, const closing_way& w, int joint_id, int pins, double end,
+                                      const std::vector<pogo_connector>& others, const params& p)
+{
+    for (int step = 1; step * shift_step <= w.length; ++step)
+        for (const span& at : w.spans)
+            if (auto h = make_placement(net, w, at, joint_id, pins, end * step * shift_step, p); h && !clashes(h->connector, others, p))
+                return h;
+    return std::nullopt;
 }
 
 }  // namespace
 
-vec3 folded_normal(const face& f) { return f.rotation * vec3::UnitZ(); }
-
 joint_geometry pogo_geometry(double dihedral, const params& p)
 {
     joint_geometry g;
-    g.dihedral = dihedral;
-    g.riser_angle = M_PI - dihedral;
     g.standoff = p.pogoStandoff;
     g.pad_setback = std::max(p.pogoPadSetback, p.pogoHousingWidth / 2);
     // far enough in that the male back corner nearest the joint stays above the pin tile
@@ -445,7 +393,12 @@ double dihedral_angle(const net& net, const joint& j)
 std::vector<joint> net_joints(const net& net)
 {
     std::vector<joint> out;
-    for (const seam& s : net.seams) out.push_back({s.face_a, s.side_a, s.face_b, s.side_b, false});
+    for (const face& f : net.faces)
+        for (int k = 0; k < f.corners(); ++k) {
+            const face_side& s = f.sides[k];
+            if (s.kind == side_kind::seam && std::pair{f.id, k} < std::pair{s.partner_face, s.partner_side})
+                out.push_back({f.id, k, s.partner_face, s.partner_side, false});
+        }
     for (const face& f : net.faces)
         if (f.hinge_side) {
             const face_side& h = f.sides[*f.hinge_side];
@@ -456,105 +409,82 @@ std::vector<joint> net_joints(const net& net)
 
 double pogo_housing_length(int pins, const params& p) { return (pins - 1) * p.pogoPitch + 2 * p.pogoHousingEnd; }
 
-double pogo_female_length(int pins, const params& p) { return (pins - 1) * p.pogoPitch + 2 * p.pogoFemaleEnd; }
-
 pogo_set pogo_candidates(const net& net, const params& p)
 {
     const std::vector<joint> joints = net_joints(net);
-    std::vector<std::vector<closing_side>> ways;
-    for (const joint& j : joints) ways.push_back(closing_sides(net, j, p));
-    std::vector<pogo_connector> placed;
-    std::vector<std::vector<pogo_pair>> placed_rows;
-    const auto at_joint = [&](int s) {
+    const int count = static_cast<int>(joints.size());
+    std::vector<std::vector<closing_way>> ways;
+    for (const joint& j : joints) ways.push_back(closing_ways(net, j, p));
+    const auto pins_of = [&](int s) { return p.pogoPins[std::min<std::size_t>(s, p.pogoPins.size() - 1)]; };
+
+    std::vector<std::vector<placement>> placed(joints.size());
+    const auto connectors_where = [&](const auto& wanted) {
         std::vector<pogo_connector> out;
-        std::copy_if(placed.begin(), placed.end(), std::back_inserter(out), [&](const pogo_connector& c) { return c.seam == s; });
+        for (const std::vector<placement>& at_joint : placed)
+            for (const placement& h : at_joint)
+                if (wanted(h.connector)) out.push_back(h.connector);
         return out;
     };
-    const auto place = [&](int s, std::size_t way, const std::vector<pogo_connector>& clear_of) {
+    const auto all_placed = [&] { return connectors_where([](const pogo_connector&) { return true; }); };
+    const auto add = [&](int s, std::size_t way, const std::vector<pogo_connector>& others) {
         if (way >= ways[s].size()) return;
-        std::vector<std::vector<pogo_pair>> rows;
-        const int pins = s < static_cast<int>(p.pogoPins.size()) ? p.pogoPins[s] : p.pogoPins.back();
-        const std::vector<pogo_connector> shapes = place_joint(net, ways[s][way], s, pins, 1, clear_of, rows, p);
-        for (std::size_t k = 0; k < shapes.size(); ++k) {
-            placed.push_back(shapes[k]);
-            placed_rows.push_back(std::move(rows[k]));
-        }
+        if (auto h = place(net, ways[s][way], s, pins_of(s), others, p)) placed[s].push_back(std::move(*h));
     };
-    // From the middle towards an end, as far as it takes to be out of the way of these.
-    const auto place_beside = [&](int s, const closing_side& way, double end, const std::vector<pogo_connector>& others) {
-        const int pins = s < static_cast<int>(p.pogoPins.size()) ? p.pogoPins[s] : p.pogoPins.back();
-        for (int step = 1; step * shift_step <= way.o.length; ++step)
-            for (const auto& range : way.spans) {
-                auto rows = make_group(net, 1, pins, way.o, range, end * step * shift_step, p);
-                if (!rows) continue;
-                const pogo_connector c = shape_of(net, s, rows->front(), way.o, p);
-                if (!on_its_tiles(net, c, p)) continue;
-                if (std::any_of(others.begin(), others.end(), [&](const pogo_connector& d) { return pogo_clash(c, d, p); })) continue;
-                placed.push_back(c);
-                placed_rows.push_back(std::move(rows->front()));
-                return;
-            }
-    };
-    const int count = static_cast<int>(joints.size());
     // one housing on every joint before any joint takes a second
     for (int round = 0; round < p.pogoCandidatesPerJoint; ++round) {
-        for (int s = 0; s < count; ++s) place(s, 0, placed);
+        for (int s = 0; s < count; ++s) add(s, 0, all_placed());
         if (round > 0) continue;
         // the halves change places only where a joint would go without
         for (int s = 0; s < count; ++s)
-            if (at_joint(s).empty()) place(s, 1, placed);
+            if (placed[s].empty()) add(s, 1, all_placed());
     }
     // a joint that the others leave no room gets one that rules some of them out
     for (int s = 0; s < count; ++s)
         for (const std::size_t way : {0, 1})
-            if (at_joint(s).empty()) place(s, way, {});
+            if (placed[s].empty()) add(s, way, {});
     // and one where all rule out some at other joints gets more beside those
-    const std::vector<pogo_connector> first = placed;
+    std::vector<std::vector<placement>> beside(joints.size());
     for (int s = 0; s < count; ++s) {
-        const std::vector<pogo_connector> mine = at_joint(s);
-        std::vector<pogo_connector> others;
-        std::copy_if(first.begin(), first.end(), std::back_inserter(others), [&](const pogo_connector& d) {
-            return d.seam != s && std::any_of(mine.begin(), mine.end(), [&](const pogo_connector& c) { return pogo_clash(c, d, p); });
+        const std::vector<pogo_connector> in_the_way = connectors_where([&](const pogo_connector& d) {
+            const auto clash = [&](const placement& h) { return pogo_clash(h.connector, d, p); };
+            return d.seam != s && std::any_of(placed[s].begin(), placed[s].end(), clash);
         });
-        const bool in_need = std::all_of(mine.begin(), mine.end(), [&](const pogo_connector& c) {
-            return std::any_of(others.begin(), others.end(), [&](const pogo_connector& d) { return pogo_clash(c, d, p); });
-        });
-        if (!in_need) continue;
-        for (const closing_side& way : ways[s])
-            for (const double end : {1.0, -1.0}) place_beside(s, way, end, others);
+        const auto blocked = [&](const placement& h) { return clashes(h.connector, in_the_way, p); };
+        if (!std::all_of(placed[s].begin(), placed[s].end(), blocked)) continue;
+        for (const closing_way& w : ways[s])
+            for (const double end : {1.0, -1.0})
+                if (auto h = place_beside(net, w, s, pins_of(s), end, in_the_way, p)) beside[s].push_back(std::move(*h));
     }
-    std::vector<std::size_t> order(placed.size());
-    std::iota(order.begin(), order.end(), 0);
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return placed[a].seam < placed[b].seam; });
+
     pogo_set out;
-    for (const std::size_t k : order) commit(placed[k], std::move(placed_rows[k]), out);
+    for (int s = 0; s < count; ++s)
+        for (std::vector<placement>* const from : {&placed[s], &beside[s]})
+            for (placement& h : *from) {
+                for (int k = 0; k < h.connector.pins; ++k) {
+                    pogo_pair& q = h.row[k];
+                    q.seam = s;
+                    q.connector = static_cast<int>(out.connectors.size());
+                    q.index = k;
+                    h.connector.pairs.push_back(static_cast<int>(out.pairs.size()));
+                    out.pairs.push_back(q);
+                }
+                out.connectors.push_back(std::move(h.connector));
+            }
     return out;
 }
 
 int max_pins(const net& net, const joint& j, const params& p)
 {
-    const std::vector<closing_side> ways = closing_sides(net, j, p);
-    std::vector<std::vector<pogo_pair>> rows;
+    const std::vector<closing_way> ways = closing_ways(net, j, p);
     for (int pins = most_pins; pins >= fewest_pins; --pins)
-        for (const closing_side& way : ways)
-            if (!place_joint(net, way, 0, pins, 1, {}, rows, p).empty()) return pins;
+        for (const closing_way& w : ways)
+            if (place(net, w, 0, pins, {}, p)) return pins;
     return 0;
-}
-
-std::vector<std::pair<double, double>> closing_intervals(const net& net, const joint& j, const params& p)
-{
-    const std::vector<closing_side> ways = closing_sides(net, j, p);
-    return ways.empty() ? intervals{} : ways.front().spans;
-}
-
-bool pogo_overlap(const pogo_connector& a, const pogo_connector& b, const params& p)
-{
-    return housings_overlap(a, b, p, 0);
 }
 
 bool pogo_clash(const pogo_connector& a, const pogo_connector& b, const params& p)
 {
-    return housings_overlap(a, b, p, p.pogoConnectorGap / 2) || tails_crowd(a, b, p) || tails_crowd(b, a, p);
+    return housings_crowd(a, b, p, p.pogoConnectorGap) || tails_crowd(a, b, p) || tails_crowd(b, a, p);
 }
 
 bool pogo_covers(const pogo_connector& c, int face, const vec2& q, double margin, const params& p)

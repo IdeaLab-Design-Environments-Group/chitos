@@ -69,6 +69,7 @@ add_library(chitos
   src/mesh/mesh_simplify.cpp
   src/mesh/mesh_tiles.cpp
   src/parts/footprint.cpp
+  src/parts/kicad/kicad.cpp
   src/parts/part_table.cpp
   src/parts/pogo.cpp
   src/design/design.cpp
@@ -96,9 +97,6 @@ target_link_libraries(chitos PRIVATE Clipper2 highs::highs)
 get_target_property(highs_includes highs::highs INTERFACE_INCLUDE_DIRECTORIES)
 target_include_directories(chitos SYSTEM PRIVATE ${highs_includes})
 
-add_library(kicad STATIC src/parts/kicad/kicad.cpp)
-target_include_directories(kicad PUBLIC src)
-target_link_libraries(chitos PRIVATE kicad)
 target_compile_options(chitos PRIVATE -Wall -Wextra -Wpedantic)
 
 set(CHITOS_FOOTPRINT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/parts/fab")

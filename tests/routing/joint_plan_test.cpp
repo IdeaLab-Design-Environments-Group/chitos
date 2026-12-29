@@ -15,7 +15,9 @@ namespace {
 std::vector<std::vector<int>> plans(const chitos::board& b, const std::vector<std::vector<int>>& rivals)
 {
     std::mt19937 random{1};
-    return chitos::joint_plans(b, rivals, {}, 64, random);
+    std::vector<std::vector<int>> out;
+    for (const auto& [_, alike] : chitos::joint_plans(b, rivals, {}, random)) out.insert(out.end(), alike.begin(), alike.end());
+    return out;
 }
 
 std::vector<std::vector<int>> plans(const chitos::board& b) { return plans(b, chitos::find_clashes(b, {}).rivals); }
@@ -53,6 +55,30 @@ TEST(JointPlan, PlansDiffer)
     for (const auto& plan : all) kinds.insert({plan.begin(), plan.end()});
     EXPECT_GT(kinds.size(), 1u);
     EXPECT_EQ(kinds.size(), all.size());
+}
+
+TEST(JointPlan, CountsHowOftenNetsCross)
+{
+    const auto b = chitos::testing::design_board("three_net");
+    std::mt19937 random{1};
+    const auto all = chitos::joint_plans(b, chitos::find_clashes(b, {}).rivals, {}, random);
+    ASSERT_FALSE(all.empty());
+    for (const auto& [crossings, alike] : all)
+        for (const auto& plan : alike) {
+            int counted = 0;
+            for (const int cut : plan) {
+                std::set<int> side{std::find_if(b.connectors.begin(), b.connectors.end(), [&](const auto& c) { return c.seam == cut; })->pin_face};
+                for (std::size_t round = 0; round < plan.size(); ++round)
+                    for (const auto& c : b.connectors)
+                        if (c.seam != cut && std::count(plan.begin(), plan.end(), c.seam) > 0 && side.count(c.pin_face) != side.count(c.pad_face))
+                            side.insert({c.pin_face, c.pad_face});
+                for (const auto& net : b.terminals) {
+                    const auto here = std::count_if(net.nodes.begin(), net.nodes.end(), [&](int v) { return side.count(b.graph.nodes[v].face) > 0; });
+                    if (here > 0 && here < static_cast<long>(net.nodes.size())) ++counted;
+                }
+            }
+            EXPECT_EQ(counted, crossings);
+        }
 }
 
 TEST(JointPlan, ConnectorsThatRuleEachOtherOutMakeNone)

@@ -15,9 +15,7 @@ struct portal {
 // > 0 when p lies left of the ray from o through q.
 double cross(const vec2& o, const vec2& q, const vec2& p)
 {
-    const vec2 u = q - o;
-    const vec2 v = p - o;
-    return u.x() * v.y() - u.y() * v.x();
+    return cross2(q - o, p - o);
 }
 
 bool same_point(const vec2& p, const vec2& q) { return (p - q).squaredNorm() < 1e-18; }

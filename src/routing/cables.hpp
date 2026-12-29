@@ -1,7 +1,8 @@
 #ifndef CHITOS_CABLES_HPP
 #define CHITOS_CABLES_HPP
 
-#include <functional>
+#include <array>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -24,12 +25,6 @@ struct face_sides {
     std::vector<polygon> courtyards;  // never drilled either
 };
 
-// Margin a cable's centre keeps off tile edges and part bodies.
-double cable_margin(const params& p);
-
-// What parts put in a cable's way on one side of a face: bodies, cells and unwired pads on top, unwired legs below.
-std::vector<obstacle> part_obstacles(const board& b, int face, layer_side side);
-
 // The same face with every candidate housing (pogo.hpp) cut from the underside, for cables that must
 // pass no housing whichever are chosen.
 face_sides clear_of_housings(const board& b, face_sides fs);
@@ -39,9 +34,6 @@ std::vector<double> side_gaps(const net& net, int face);
 
 // A face's tile as printed, side_gaps smaller. The app draws and prints the same from the faces' plates.
 polygon printed_tile(const net& net, int face);
-
-// Part pad outlines on a face, in face coordinates.
-std::vector<polygon> pad_outlines(const board& b, int face);
 
 // Whether q lies outside every ring by at least clearance.
 bool clear_of(const std::vector<polygon>& rings, const vec2& q, double clearance);
@@ -83,20 +75,30 @@ std::vector<vec2> hole_slots(const face_sides& fs, const std::vector<solder_poin
 // Straight pieces may carry one or two pass-through holes where the side must change without a bend.
 struct cable_graph {
     struct arc {
+        int from{};
         int to{};
         double length{};
-        std::vector<vec2> pass_holes;  // pass-through holes along the piece, in order
+        int passes{};
+        std::array<vec2, 2> pass_holes;    // the first `passes` of them, along the piece
         layer_side side{layer_side::top};  // side the piece starts on
-        double toll{};                 // cost on top, for the cables it is in the way of
     };
-    std::vector<vec2> pos;          // per node
-    std::vector<layer_side> side;   // side a cable is on when it leaves this node (out) or arrives (in)
-    std::vector<char> is_hole;      // slot nodes (a bend there is a hole)
-    std::vector<std::vector<arc>> out;
-    std::vector<std::vector<std::pair<int, int>>> in;  // per node, the (node, index in its out) of arcs to it
-    std::vector<int> start_of;      // per solder point: node a cable starts from
-    std::vector<int> end_of;        // per solder point: node a cable ends at
-    std::vector<int> solder_node;   // per solder point: board graph node
+    struct step {
+        double cost{};  // of the arc and the hole it leads into, with a toll for the cables it is in the way of
+        int to{};
+        int shape{};    // the same for an arc and its way back
+    };
+    std::vector<vec2> pos;       // per node, two for each slot and solder point
+    std::vector<char> is_hole;   // one node per side a cable can come to a slot on
+    std::vector<arc> arcs;       // by the node they leave
+    std::vector<step> steps;     // per arc
+    std::vector<int> shapes;     // an arc of each
+    std::vector<int> first_out;  // per node, its first arc, and an end
+    std::vector<int> in;         // arcs by the node they lead to
+    std::vector<int> first_in;   // per node, its first place in `in`, and an end
+    std::vector<int> start_of;     // per solder point: node a cable starts from
+    std::vector<int> end_of;       // per solder point: node a cable ends at
+    std::vector<int> solder_node;  // per solder point: board graph node
+    mutable std::vector<std::vector<double>> to_goal;  // per solder point, the cheapest way to it from every node once asked for
 };
 
 // One hole slot per pogo end on the face, just outside its housing towards the face centre (every other
@@ -110,7 +112,7 @@ cable_graph build_cable_graph(const face_sides& fs, const std::vector<vec2>& slo
 bool cables_clash(const cable_candidate& x, const cable_candidate& y, const params& p);
 
 // Puts a toll on every arc for each of these cables of its face that it clashes with, so that new cables keep clear
-// of them where they can.
+// of them where they can. Earlier tolls go.
 void keep_off(cable_graph& g, const std::vector<cable_candidate>& cables, const params& p);
 
 // Up to params::cableCandidates cables from solder point a to b (indices into the points the graph was built
@@ -118,16 +120,36 @@ void keep_off(cable_graph& g, const std::vector<cable_candidate>& cables, const 
 // keep off the lines and holes of those before.
 std::vector<cable_candidate> cable_candidates(const cable_graph& g, int face, int a, int b, const params& p);
 
-// The same without the arcs that are closed, given costs_to(g, b, p).
-using arc_test = std::function<bool(int node, int arc)>;  // an index into cable_graph::out, and one into that
-std::vector<cable_candidate> cable_candidates(const cable_graph& g, int face, int a, int b, const params& p, const arc_test& closed,
-                                              const std::vector<double>& to_goal);
+// Some of a graph's shapes.
+class shape_set {
+public:
+    explicit shape_set(std::size_t shapes) : bits_((shapes + 63) / 64, 0) {}
 
-// The cheapest way from every node to solder point b.
-std::vector<double> costs_to(const cable_graph& g, int b, const params& p);
+    void add(std::size_t shape) { bits_[shape / 64] |= std::uint64_t{1} << (shape % 64); }
+    void add(const shape_set& more)
+    {
+        for (std::size_t i = 0; i < bits_.size(); ++i) bits_[i] |= more.bits_[i];
+    }
+    bool has(std::size_t shape) const { return (bits_[shape / 64] >> (shape % 64) & 1) != 0; }
 
-// One arc as a cable of its own, from and to -1 where it does not end at a solder point.
-cable_candidate cable_piece(const cable_graph& g, int node, int arc);
+private:
+    std::vector<std::uint64_t> bits_;
+};
+
+// Weighted price of a cable's length and holes.
+double cable_cost(const cable_candidate& c, const params& p);
+
+struct cable_path {
+    cable_candidate cable;
+    std::vector<int> shapes;
+};
+
+// Up to `want` such cables with their shapes, none of them closed.
+std::vector<cable_path> cable_paths(const cable_graph& g, int face, int a, int b, int want, const params& p, const shape_set* closed = nullptr);
+
+// An arc of this shape as a cable of its own, with the holes at its ends, from and to -1 where it does not end at a
+// solder point.
+cable_candidate cable_piece(const cable_graph& g, int shape);
 
 }  // namespace chitos
 

@@ -82,60 +82,59 @@ TEST(Milp, ReportsEachBetterSolution)
     EXPECT_LE(r.gap, 1e-4);
 }
 
-// Only the dear s makes the odd sum, and the quick searches leave dear variables out.
+// One of the dear s and t makes the sum odd, and the start takes the dearer. The rest is there to choose from.
 struct odd_sum {
     chitos::milp_model m;
+    chitos::milp_options o;
     int x = m.add_var(1, 0, 3, true);
-    int y = m.add_var(2, 0, 3, true);
     int s = m.add_var(1000, 0, 1, true);
-    odd_sum() { m.add_row({{x, 2}, {y, 2}, {s, 1}}, 5, 5); }
+    int t = m.add_var(2000, 0, 1, true);
+    odd_sum()
+    {
+        m.add_row({{x, 2}, {s, 1}, {t, 1}}, 5, 5);
+        o.start = {{x, 2}, {s, 0}, {t, 1}};
+        for (int i = 0; i < 1500; ++i) o.start.push_back({m.add_var(1, 0, 1, true), 0});
+    }
 };
 
-TEST(Milp, StartIsAskedForWhereTheQuickSearchesFindNothing)
+TEST(Milp, StopKeepsTheStart)
 {
-    const odd_sum p;
-    int asked = 0;
-    chitos::milp_options o;
-    o.start = [&] {
-        ++asked;
-        return std::vector<std::pair<int, double>>{{p.x, 0}, {p.y, 2}, {p.s, 1}};
-    };
-    o.good_enough = [](const chitos::milp_result&) { return true; };
-    const auto r = chitos::solve_milp(p.m, o);
-    EXPECT_EQ(asked, 1);
+    odd_sum p;
+    p.o.stop = [] { return true; };
+    p.o.nearby = true;
+    const auto r = chitos::solve_milp(p.m, p.o);
     ASSERT_EQ(r.status, milp_status::feasible);
-    EXPECT_NEAR(r.objective, 1004, 1e-6);
+    EXPECT_NEAR(r.objective, 2002, 1e-6);
 }
 
-TEST(Milp, PartsImproveTheStart)
+TEST(Milp, SearchNearbyLeavesOutWhatIsDear)
 {
-    const odd_sum p;
-    std::vector<double> seen;
-    chitos::milp_options o;
-    o.start = [&] { return std::vector<std::pair<int, double>>{{p.x, 0}, {p.y, 2}, {p.s, 1}}; };
-    o.parts = {{p.s}, {p.x, p.y}};
-    o.good_enough = [](const chitos::milp_result& r) { return r.objective < 1003; };
-    o.on_better = [&](const chitos::milp_result& r) { seen.push_back(r.objective); };
-    const auto r = chitos::solve_milp(p.m, o);
-    ASSERT_EQ(r.status, milp_status::feasible);  // the full search would say optimal
-    EXPECT_NEAR(r.objective, 1002, 1e-6);
-    ASSERT_FALSE(seen.empty());
-    EXPECT_NEAR(seen.back(), 1002, 1e-6);
+    odd_sum p;
+    p.o.nearby = true;
+    const auto near = chitos::solve_milp(p.m, p.o);
+    ASSERT_EQ(near.status, milp_status::feasible);
+    EXPECT_NEAR(near.objective, 2002, 1e-6);
+    EXPECT_NEAR(near.gap, (2002 - 2.5) / 2002, 1e-6);  // to the bound of the whole problem
+
+    p.o.nearby = false;
+    const auto best = chitos::solve_milp(p.m, p.o);
+    ASSERT_EQ(best.status, milp_status::optimal);
+    EXPECT_NEAR(best.objective, 1002, 1e-6);
 }
 
-TEST(Milp, StopKeepsTheBestSoFar)
+TEST(Milp, SearchNearbyMeetsTheBoundOnASmallProblem)
 {
-    const odd_sum p;
-    bool started = false;
+    chitos::milp_model m;
+    const int x = m.add_var(1, 0, 3, true);
+    const int y = m.add_var(3, 0, 3, true);
+    m.add_row({{x, 1}, {y, 1}}, 2, 1e30);
     chitos::milp_options o;
-    o.start = [&] {
-        started = true;
-        return std::vector<std::pair<int, double>>{{p.x, 0}, {p.y, 2}, {p.s, 1}};
-    };
-    o.stop = [&] { return started; };
-    const auto r = chitos::solve_milp(p.m, o);
-    ASSERT_EQ(r.status, milp_status::feasible);
-    EXPECT_NEAR(r.objective, 1004, 1e-6);
+    o.start = {{x, 0}, {y, 2}};
+    o.nearby = true;
+    const auto r = chitos::solve_milp(m, o);
+    ASSERT_EQ(r.status, milp_status::optimal);
+    EXPECT_NEAR(r.objective, 2, 1e-6);
+    EXPECT_NEAR(r.gap, 0, 1e-9);
 }
 
 TEST(CliqueCover, CoversEveryEdgeWithCliques)

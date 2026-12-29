@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <future>
 #include <map>
 #include <set>
 #include <string>
@@ -11,7 +10,6 @@
 
 #include "routing/placement.hpp"
 #include "routing/solve.hpp"
-#include "routing/tile_tree.hpp"
 #include "fixtures/designs.hpp"
 
 namespace {
@@ -44,8 +42,8 @@ TEST_P(SolvedDesign, Verifies)
         EXPECT_GE(n.terminals, 2) << n.net;
     }
     ASSERT_TRUE(s.stats.gap.has_value());
-    // without a proof only where patience ended the search
-    EXPECT_TRUE(*s.stats.gap <= s.b.params.milpGap + 1e-9 || s.stats.seconds > s.b.params.searchPatience) << *s.stats.gap;
+    // the search near the start ends without a proof, but not far from the bound
+    EXPECT_LE(*s.stats.gap, 0.03);
 }
 
 // The verifier's own checks, one by one, so that a failure names the rule.
@@ -145,7 +143,7 @@ TEST(Solve, OpenJointsTakeFewerPinsWhenPadsAreLeftOut)
 // it routes only with cables offered in later turns, and more cableCandidates have found 766.80.
 TEST(Solve, CostsStayNearTheBest)
 {
-    const std::map<std::string, double> best{{"tetra", 1373.66}, {"cube", 2663.11}, {"three_net", 746.51}};
+    const std::map<std::string, double> best{{"tetra", 1373.66}, {"tetra_four_pin_hinge", 1365.25}, {"cube", 2663.11}, {"three_net", 746.51}};
     for (const auto& [name, cost] : best) {
         const chitos::solution& s = solved(name);
         EXPECT_LE(s.stats.objective, cost * (1 + s.b.params.milpGap) + 0.01) << name;
@@ -265,11 +263,11 @@ TEST(Solve, StopsTooWhenAPadIsOutOfReach)
         if (pt["id"] == "D2") pt.update({{"pos", {-2.2, 30.5}}, {"rot", 45}});
         if (pt["id"] == "D3") pt.update({{"pos", {28.3, 55.5}}, {"rot", 225}});
     }
-    auto patient = std::async(std::launch::async, [b = built(j)] { return chitos::solve(b); });
-    j["params"]["searchPatience"] = 1;
-    const auto s = chitos::solve(built(j));
+    const auto s = chitos::solve(chitos::testing::patient_board(j));
     EXPECT_EQ(s.stats.pads_left, 1u);
-    EXPECT_LT(s.stats.seconds, 0.7 * patient.get().stats.seconds);
+    EXPECT_LE(s.stats.objective, 546.24 * (1 + s.b.params.milpGap));
+    ASSERT_TRUE(s.stats.gap.has_value());
+    EXPECT_LE(*s.stats.gap, s.b.params.milpGap);
 }
 
 TEST(Solve, NoTimeStillGivesARouting)

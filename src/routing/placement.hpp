@@ -21,8 +21,15 @@ std::vector<std::string> hole_errors(const board& b, const std::vector<net_route
 // where a part stands.
 std::vector<std::string> housing_errors(const board& b, const std::vector<net_route>& routes);
 
-// All of the above.
+// Of the pieces, holes and housings.
 std::vector<std::string> placement_errors(const board& b, const std::vector<net_route>& routes);
+
+// Each tile gets its nets from one other tile through one connector and passes them on. One line per connector in use
+// that closes a loop, and per tile with pads of a net that no connectors join to the net's first tile.
+std::vector<std::string> tile_tree_errors(const board& b, const std::vector<net_route>& routes);
+
+// Indices into board::connectors, ascending.
+std::vector<int> connectors_used(const board& b, const std::vector<net_route>& routes);
 
 // Whether an underside piece from s to e runs into housing c.
 bool runs_into_housing(const pogo_connector& c, int face, const vec2& s, const vec2& e, const params& p);

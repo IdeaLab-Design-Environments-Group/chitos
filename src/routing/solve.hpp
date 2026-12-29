@@ -17,7 +17,7 @@ constexpr double pogo_close_tol = 1e-6;
 
 struct route_stats {
     double seconds{};
-    std::optional<double> gap;  // relative to the best bound, none without a routing
+    std::optional<double> gap;  // to the best bound for the cables it was searched among, none without one
     double objective{};
     std::size_t pads_left{};  // out of the routing
 };

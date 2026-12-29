@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "routing/tile_tree.hpp"
+#include "routing/placement.hpp"
 #include "fixtures/designs.hpp"
 
 namespace {

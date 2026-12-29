@@ -272,36 +272,30 @@ bool contains(const region& r, const vec2& p)
     return edge;
 }
 
-std::vector<std::pair<double, double>> free_stretches(const region& r, const vec2& a, const vec2& b)
+std::pair<double, double> free_reach(const region& r, const vec2& a, const vec2& b)
 {
-    std::vector<std::pair<double, double>> out;
     const double length = (b - a).norm();
-    if (length < eps) {
-        if (contains(r, a)) out.push_back({0, length});
-        return out;
-    }
+    if (length < eps) return contains(r, a) ? std::pair{length, length} : std::pair{0.0, 0.0};
     std::vector<double> ts{0, 1};
     each_ring(r, [&](const polygon& ring) {
         each_side(ring, [&](const vec2& c, const vec2& d) { add_crossings(a, b, c, d, ts); });
     });
     for (double& t : ts) t = std::clamp(t, 0.0, 1.0);
     std::sort(ts.begin(), ts.end());
-    bool open = false;
-    for (std::size_t i = 0; i + 1 < ts.size(); ++i) {
-        if (ts[i + 1] - ts[i] < eps) continue;
-        const bool inside = contains(r, a + (b - a) * ((ts[i] + ts[i + 1]) / 2));
-        if (inside && open) out.back().second = ts[i + 1] * length;
-        if (inside && !open) out.push_back({ts[i] * length, ts[i + 1] * length});
-        open = inside;
-    }
-    return out;
+    // whether the way between two crossings, if there is any, is blocked
+    const auto blocked = [&](double from, double to) { return to - from >= eps && !contains(r, a + (b - a) * ((from + to) / 2)); };
+    std::size_t first = 0;
+    while (first + 1 < ts.size() && !blocked(ts[first], ts[first + 1])) ++first;
+    std::size_t last = ts.size() - 1;
+    if (first == last) return {length, length};
+    while (!blocked(ts[last - 1], ts[last])) --last;
+    return {ts[first] * length, (1 - ts[last]) * length};
 }
 
 bool segment_inside(const region& r, const vec2& a, const vec2& b)
 {
-    const auto free = free_stretches(r, a, b);
     const double length = (b - a).norm();
-    return free.size() == 1 && free.front().second - free.front().first >= length * (1 - 4 * eps);
+    return length < eps ? contains(r, a) : free_reach(r, a, b).first >= length * (1 - 4 * eps);
 }
 
 std::vector<corner> free_corners(const region& r)

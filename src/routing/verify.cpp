@@ -41,106 +41,81 @@ private:
 
 bool valid_node(const routing_graph& g, int v) { return v >= 0 && v < static_cast<int>(g.nodes.size()); }
 
+bool on_face(const edge& e) { return e.kind == edge_kind::run || e.kind == edge_kind::pad; }
+
 std::string name_of(const routing_graph& g, int v)
 {
     return g.nodes[v].label.empty() ? "node " + std::to_string(v) : g.nodes[v].label;
 }
 
-// A cable runs straight and bends only where it is locked, so a run into a hole goes through it
-// and a run to a pogo pin crosses on it.
-// Pads sit on top, so each is reached on the top side. A cable splits only at its net's pads, each
-// holding at most its cable limit. Returns the problem count.
-int check_cables(const routing_graph& g, const std::vector<terminal_set>& terminals,
-                 const std::vector<net_route>& routes, std::vector<std::string>& messages)
+// A cable runs straight and bends only where it is locked, so a run into a hole goes through it and a run to a pogo pin
+// crosses on it. It reaches a pad on the pad's side, and splits only at its net's pads, each holding at most its limit.
+void check_cables(const routing_graph& g, const std::vector<terminal_set>& terminals, const std::vector<net_route>& routes,
+                  std::vector<std::string>& problems)
 {
     const std::vector<int> through = through_edges(g);
-    int problems = 0;
     for (const net_route& r : routes) {
         std::map<int, int> degree;
         for (const int i : r.edges)
-            if (i >= 0 && i < static_cast<int>(g.edges.size())) {
-                ++degree[g.edges[i].a];
-                ++degree[g.edges[i].b];
-            }
+            for (const int v : {g.edges[i].a, g.edges[i].b}) ++degree[v];
         std::set<int> pads;
         for (const terminal_set& t : terminals)
             if (t.net == r.net) pads.insert(t.nodes.begin(), t.nodes.end());
-        for (const auto [v, d] : degree) {
-            if (!valid_node(g, v)) continue;
-            const int limit = pads.count(v) ? g.nodes[v].cable_limit : 2;
-            if (limit >= 0 && d > limit) {
-                messages.push_back(r.net + ": " + std::to_string(d) + " cables meet at " + name_of(g, v) +
-                                   (pads.count(v) ? ", over the pad's limit" : ", away from a pad"));
-                ++problems;
-            }
+        for (const auto& [v, d] : degree) {
+            const bool pad = pads.count(v) > 0;
+            const int limit = pad ? g.nodes[v].cable_limit : 2;
+            if (limit >= 0 && d > limit)
+                problems.push_back(r.net + ": " + std::to_string(d) + " cables meet at " + name_of(g, v) +
+                                   (pad ? ", over the pad's limit" : ", away from a pad"));
         }
-        std::vector<char> uses(g.edges.size(), 0);
-        for (const int i : r.edges)
-            if (i >= 0 && i < static_cast<int>(g.edges.size())) uses[i] = 1;
+        const std::set<int> uses(r.edges.begin(), r.edges.end());
         for (const int i : r.edges) {
-            if (i < 0 || i >= static_cast<int>(g.edges.size())) continue;
             const edge& e = g.edges[i];
-            if (e.kind == edge_kind::through || e.kind == edge_kind::pogo) continue;
-            // a pad or pin tail is reached on the side the board put it
+            if (!on_face(e)) continue;
             layer_side pad_side = layer_side::top;
             for (const int v : {e.a, e.b})
-                if (valid_node(g, v) && g.nodes[v].kind != node_kind::hole &&
-                    g.nodes[v].side != layer_side::none)
-                    pad_side = g.nodes[v].side;
-            if (e.kind == edge_kind::pad && e.side != pad_side) {
-                messages.push_back(r.net + ": cable from " + name_of(g, e.a) + " to " + name_of(g, e.b) + " does not reach its pad on " +
+                if (g.nodes[v].kind != node_kind::hole && g.nodes[v].side != layer_side::none) pad_side = g.nodes[v].side;
+            if (e.kind == edge_kind::pad && e.side != pad_side)
+                problems.push_back(r.net + ": cable from " + name_of(g, e.a) + " to " + name_of(g, e.b) + " does not reach its pad on " +
                                    (pad_side == layer_side::top ? "top" : "the underside"));
-                ++problems;
-            }
             for (const int v : {e.a, e.b})
-                if (valid_node(g, v) && through[v] >= 0 && !uses[through[v]]) {
-                    messages.push_back(r.net + ": cable at " + name_of(g, v) + " does not go through its hole or pin");
-                    ++problems;
-                }
+                if (through[v] >= 0 && !uses.count(through[v]))
+                    problems.push_back(r.net + ": cable at " + name_of(g, v) + " does not go through its hole or pin");
         }
     }
-    return problems;
 }
 
-bool on_face(const edge& e) { return e.kind == edge_kind::run || e.kind == edge_kind::pad; }
-
 // Cables on one side of a face neither cross nor touch, whatever their nets.
-int check_room(const routing_graph& g, const std::vector<net_route>& routes, double cable, std::vector<std::string>& messages)
+void check_room(const routing_graph& g, const std::vector<net_route>& routes, double cable, std::vector<std::string>& problems)
 {
     struct run {
-        const net_route* route;
-        int edge;
+        const std::string& net;
+        const edge& e;
+        const node& a;
+        const node& b;
     };
     std::vector<run> runs;
     for (const net_route& r : routes)
-        for (const int i : r.edges)
-            if (i >= 0 && i < static_cast<int>(g.edges.size()) && on_face(g.edges[i]) &&
-                g.nodes[g.edges[i].a].pos != g.nodes[g.edges[i].b].pos)
-                runs.push_back({&r, i});
-    const auto name = [&](const run& r) {
-        return r.route->net + " from " + name_of(g, g.edges[r.edge].a) + " to " + name_of(g, g.edges[r.edge].b);
-    };
-    int problems = 0;
-    for (std::size_t x = 0; x < runs.size(); ++x)
-        for (std::size_t y = x + 1; y < runs.size(); ++y) {
-            const edge& e = g.edges[runs[x].edge];
-            const edge& f = g.edges[runs[y].edge];
-            if (e.side != f.side || g.nodes[e.a].face != g.nodes[f.a].face) continue;
-            if (!cables_clash(g.nodes[e.a].pos, g.nodes[e.b].pos, g.nodes[f.a].pos, g.nodes[f.b].pos, cable)) continue;
-            messages.push_back(name(runs[x]) + " and " + name(runs[y]) + " cross or touch on one side of the tile");
-            ++problems;
+        for (const int i : r.edges) {
+            const edge& e = g.edges[i];
+            if (on_face(e) && g.nodes[e.a].pos != g.nodes[e.b].pos) runs.push_back({r.net, e, g.nodes[e.a], g.nodes[e.b]});
         }
-    return problems;
+    const auto name = [&](const run& r) { return r.net + " from " + name_of(g, r.e.a) + " to " + name_of(g, r.e.b); };
+    for (std::size_t i = 0; i < runs.size(); ++i)
+        for (std::size_t j = i + 1; j < runs.size(); ++j) {
+            const run& x = runs[i];
+            const run& y = runs[j];
+            if (x.e.side == y.e.side && x.a.face == y.a.face && cables_clash(x.a.pos, x.b.pos, y.a.pos, y.b.pos, cable))
+                problems.push_back(name(x) + " and " + name(y) + " cross or touch on one side of the tile");
+        }
 }
 
 // The tile between two drilled holes must stay at least params::holeWeb wide, whichever cables use them.
-int check_holes(const routing_graph& g, const std::vector<net_route>& routes, const params& p,
-                std::vector<std::string>& messages)
+void check_holes(const routing_graph& g, const std::vector<net_route>& routes, const params& p, std::vector<std::string>& problems)
 {
     std::vector<int> drilled;
     for (const net_route& r : routes)
         for (const int i : r.edges) {
-            if (i < 0 || i >= static_cast<int>(g.edges.size())) continue;
             const edge& e = g.edges[i];
             if (e.kind == edge_kind::through) drilled.push_back(e.a);
             if (e.kind != edge_kind::pad) continue;
@@ -148,18 +123,15 @@ int check_holes(const routing_graph& g, const std::vector<net_route>& routes, co
                 if (g.nodes[v].drilled) drilled.push_back(v);
         }
     constexpr double rounding = 1e-6;
-    int problems = 0;
     for (std::size_t i = 0; i < drilled.size(); ++i)
         for (std::size_t j = i + 1; j < drilled.size(); ++j) {
             const node& a = g.nodes[drilled[i]];
             const node& b = g.nodes[drilled[j]];
             const double apart = (a.pos - b.pos).norm();
             if (a.face != b.face || apart >= p.wire_pitch() - rounding) continue;
-            messages.push_back("holes " + std::to_string(a.source_id) + " and " + std::to_string(b.source_id) +
-                               " on tile " + std::to_string(a.face) + " are only " + std::to_string(apart) + " mm apart");
-            ++problems;
+            problems.push_back("holes " + std::to_string(a.source_id) + " and " + std::to_string(b.source_id) + " on tile " +
+                               std::to_string(a.face) + " are only " + std::to_string(apart) + " mm apart");
         }
-    return problems;
 }
 
 }  // namespace
@@ -181,13 +153,16 @@ verification verify(const routing_graph& g, const std::vector<terminal_set>& ter
         out.messages.push_back(std::to_string(routes.size()) + " routes for " +
                                std::to_string(terminals.size()) + " nets");
 
-    for (const net_route& r : routes)
+    std::vector<net_route> known;  // without the edges that do not exist
+    for (const net_route& r : routes) {
+        known.push_back({r.net, {}});
         for (const int i : r.edges) {
             if (i < 0 || i >= static_cast<int>(g.edges.size()) || !valid_node(g, g.edges[i].a) ||
                 !valid_node(g, g.edges[i].b)) {
                 out.messages.push_back(r.net + ": edge " + std::to_string(i) + " does not exist");
                 continue;
             }
+            known.back().edges.push_back(i);
             const edge& e = g.edges[i];
             used[e.a] = 1;
             used[e.b] = 1;
@@ -201,6 +176,7 @@ verification verify(const routing_graph& g, const std::vector<terminal_set>& ter
             }
             sets.unite(e.a, e.b);
         }
+    }
 
     // a closed contact joins whatever is soldered to its two ends
     for (const edge& e : g.edges)
@@ -250,11 +226,12 @@ verification verify(const routing_graph& g, const std::vector<terminal_set>& ter
                                      " short at " + name_of(g, v));
             }
 
-    const int cable_problems = check_cables(g, terminals, routes, out.messages) +
-                               check_room(g, routes, p.cableDiameter, out.messages) +
-                               check_holes(g, routes, p, out.messages);
-    out.ok = out.shorts.empty() && cable_problems == 0;
-    for (const net_check& c : out.nets) out.ok = out.ok && c.connected;
+    std::vector<std::string> problems;
+    check_cables(g, terminals, known, problems);
+    check_room(g, known, p.cableDiameter, problems);
+    check_holes(g, known, p, problems);
+    out.messages.insert(out.messages.end(), problems.begin(), problems.end());
+    out.ok = out.shorts.empty() && problems.empty() && std::all_of(out.nets.begin(), out.nets.end(), [](const net_check& c) { return c.connected; });
     return out;
 }
 

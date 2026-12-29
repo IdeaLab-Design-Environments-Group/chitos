@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
-#include <optional>
 #include <queue>
 #include <set>
 #include <utility>
@@ -13,30 +12,7 @@ namespace chitos {
 
 namespace {
 
-constexpr double inside_eps = 1e-9;
 constexpr int start_entry = 3;
-
-double cross(const vec2& u, const vec2& v) { return u.x() * v.y() - u.y() * v.x(); }
-
-bool in_triangle(const triangulation& t, int i, const vec2& p)
-{
-    const auto& v = t.triangles[i];
-    const vec2& p0 = t.vertices[v[0]];
-    const vec2& p1 = t.vertices[v[1]];
-    const vec2& p2 = t.vertices[v[2]];
-    const double d = cross(p1 - p0, p2 - p0);
-    if (d == 0) return false;
-    const double l1 = cross(p - p0, p2 - p0) / d;
-    const double l2 = cross(p1 - p0, p - p0) / d;
-    return l1 >= -inside_eps && l2 >= -inside_eps && 1 - l1 - l2 >= -inside_eps;
-}
-
-int containing_triangle(const triangulation& t, const vec2& p)
-{
-    for (int i = 0; i < static_cast<int>(t.triangles.size()); ++i)
-        if (in_triangle(t, i, p)) return i;
-    return -1;
-}
 
 int edge_to(const triangulation& t, int from, int to)
 {
@@ -72,9 +48,8 @@ struct corridor_search {
         return total + (b - prev).norm();
     }
 
-    // Shortest walk from (tri, entry) to goal avoiding banned triangles and banned first steps.
-    std::optional<std::vector<int>> shortest(int tri, int entry, const std::vector<bool>& banned,
-                                             const std::set<int>& banned_next) const
+    // Shortest walk from (tri, entry) to goal avoiding banned triangles and banned first steps, empty if there is none.
+    std::vector<int> shortest(int tri, int entry, const std::vector<bool>& banned, const std::set<int>& banned_next) const
     {
         const int n = static_cast<int>(t.triangles.size());
         const int sink = 4 * n;
@@ -109,7 +84,6 @@ struct corridor_search {
                 relax(4 * nb + edge_to(t, nb, cur), (edge_midpoint(t, cur, e) - from).norm());
             }
         }
-        if (parent[sink] < 0) return std::nullopt;
         std::vector<int> path;
         for (int s = parent[sink]; s >= 0; s = parent[s]) path.push_back(s / 4);
         std::reverse(path.begin(), path.end());
@@ -125,17 +99,15 @@ bool is_simple(const std::vector<int>& c) { return std::set<int>(c.begin(), c.en
 // distance from the entry waypoint to the exit portal midpoint, summing to the waypoint polyline length.
 std::vector<std::vector<int>> corridors(const triangulation& t, const vec2& a, const vec2& b, int k)
 {
-    const int from = containing_triangle(t, a);
-    const int to = containing_triangle(t, b);
+    const int from = locate(t, a);
+    const int to = locate(t, b);
     if (k <= 0 || from < 0 || to < 0) return {};
     if (from == to) return {{from}};
 
     const corridor_search search{t, a, b, to};
-    const std::vector<bool> none(t.triangles.size(), false);
-    const auto first = search.shortest(from, start_entry, none, {});
-    if (!first) return {};
+    std::vector<std::vector<int>> found{search.shortest(from, start_entry, std::vector<bool>(t.triangles.size(), false), {})};
+    if (found.front().empty()) return {};
 
-    std::vector<std::vector<int>> found{*first};
     std::set<std::pair<double, std::vector<int>>> candidates;
     while (static_cast<int>(found.size()) < k) {
         const std::vector<int>& last = found.back();
@@ -149,9 +121,9 @@ std::vector<std::vector<int>> corridors(const triangulation& t, const vec2& a, c
 
             const int entry = i == 0 ? start_entry : edge_to(t, root[i], root[i - 1]);
             const auto spur = search.shortest(root[i], entry, banned, banned_next);
-            if (!spur) continue;
+            if (spur.empty()) continue;
             std::vector<int> path = root;
-            path.insert(path.end(), spur->begin() + 1, spur->end());
+            path.insert(path.end(), spur.begin() + 1, spur.end());
             // a shortest walk can revisit a triangle through another edge; such walks are not corridors
             if (!is_simple(path) || std::find(found.begin(), found.end(), path) != found.end()) continue;
             candidates.insert({search.cost(path), std::move(path)});

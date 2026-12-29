@@ -18,6 +18,8 @@ const footprint_pad& pad_called(const footprint_info& fp, const std::string& nam
 // tests/fixtures/designs/<name>.design.json
 nlohmann::json design_json(const std::string& name);
 board design_board(const std::string& name);
+// With limits so long that only the work done ends a search, on a slow machine too.
+board patient_board(const nlohmann::json& design);
 
 const part& part_called(const board& b, const std::string& id);
 const part_pad& pad_called(const part& pt, const std::string& name);

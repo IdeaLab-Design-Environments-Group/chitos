@@ -77,11 +77,7 @@ void check_tile(const part& pt, const net& net)
 // Two nets' cables end side by side on neighbouring pads, so the pads stand at least that far apart.
 void check_solder_room(const std::vector<part>& parts, const params& p)
 {
-    struct end {
-        const part* pt;
-        const part_pad* pad;
-    };
-    std::vector<end> ends;
+    std::vector<std::pair<const part*, const part_pad*>> ends;
     for (const part& pt : parts)
         for (const part_pad& pad : pt.pads)
             if (pad.wired) ends.push_back({&pt, &pad});
@@ -89,11 +85,10 @@ void check_solder_room(const std::vector<part>& parts, const params& p)
         for (std::size_t j = i + 1; j < ends.size(); ++j) {
             const auto& [a, pa] = ends[i];
             const auto& [b, pb] = ends[j];
-            if (a->face != b->face || pa->side != pb->side || pa->net == pb->net) continue;
             const double apart = (pa->pos - pb->pos).norm();
-            if (apart < strip_touch_fraction * p.cableDiameter)
-                throw design_error{pad_label(*a, *pa) + " and " + pad_label(*b, *pb) + " are " + millimetres(apart) +
-                                   " apart, too close to solder a " + millimetres(p.cableDiameter) + " cable to each"};
+            if (a->face != b->face || pa->side != pb->side || pa->net == pb->net || apart >= strip_touch_fraction * p.cableDiameter) continue;
+            throw design_error{pad_label(*a, *pa) + " and " + pad_label(*b, *pb) + " are " + millimetres(apart) +
+                               " apart, too close to solder a " + millimetres(p.cableDiameter) + " cable to each"};
         }
 }
 
@@ -317,16 +312,17 @@ board build_board(const design& d, const footprint_texts& footprints)
 
 std::optional<board> with_fewer_pins(const board& b)
 {
+    params fewer = b.params;
+    for (std::size_t j = 0; j < b.pins_open.size(); ++j)
+        if (b.pins_open[j]) fewer.pogoPins[j] = std::max(min_connector_pins, fewer.pogoPins[j] - 1);
+    if (fewer.pogoPins == b.params.pogoPins) return std::nullopt;
     board out;
-    out.params = b.params;
+    out.params = std::move(fewer);
     out.net = b.net;
     out.pins_open = b.pins_open;
     out.parts = b.parts;
     for (part& pt : out.parts) pt.pad_nodes.clear();
     for (const terminal_set& t : b.terminals) out.terminals.push_back({t.net, {}});
-    for (std::size_t j = 0; j < out.pins_open.size(); ++j)
-        if (out.pins_open[j]) out.params.pogoPins[j] = std::max(min_connector_pins, out.params.pogoPins[j] - 1);
-    if (out.params.pogoPins == b.params.pogoPins) return std::nullopt;
     add_connectors(out);
     return out;
 }

@@ -4,9 +4,9 @@
 #include <Highs.h>
 
 #include <algorithm>
-#include <array>
+#include <bit>
 #include <cmath>
-#include <functional>
+#include <cstdint>
 #include <utility>
 
 namespace chitos {
@@ -57,19 +57,14 @@ milp_status status_of(const Highs& h)
     }
 }
 
-// Prices, as shares of the gap allowed, that a small search leaves variables out at.
-constexpr std::array dear_shares{0.01, 0.3, 1.0};
-constexpr HighsInt small_search = 200;  // nodes
-constexpr double small_search_time = 5;  // s
+constexpr std::size_t most_open = 700;           // variables a search nearby may change against the relaxed problem
+constexpr std::int64_t most_work = 20'000'000;   // of a search nearby: rows times iterations of the simplex method
 
 void configure(Highs& h, double time_limit)
 {
     h.setOptionValue("output_flag", false);
-    h.setOptionValue("log_to_console", false);
     h.setOptionValue("threads", 1);
     h.setOptionValue("time_limit", std::max(time_limit, 0.0));
-    // it takes longer than the search on large models this tight
-    h.setOptionValue("presolve", "off");
 }
 
 struct relaxation {
@@ -84,64 +79,57 @@ relaxation relax(milp_model m, double time_limit)
     std::fill(m.integer.begin(), m.integer.end(), 0);
     Highs h;
     configure(h, time_limit);
+    // it takes longer than the search on large models this tight
+    h.setOptionValue("presolve", "off");
     if (!load(h, m) || h.run() == HighsStatus::kError) return {};
     return {status_of(h), h.getInfo().objective_function_value, h.getSolution().col_dual};
 }
 
-// Holds the integers at the bound the relaxed problem has them at if leaving it costs more than `dear`.
-milp_model without_dear(milp_model m, const relaxation& lp, double dear)
+// Holds the start's variables where the relaxed problem agrees with them, less the `most_open` cheapest to change.
+milp_model near_start(milp_model m, const std::vector<std::pair<int, double>>& start, const std::vector<double>& reduced_cost)
 {
-    for (std::size_t i = 0; i < m.cost.size(); ++i) {
-        if (!m.integer[i]) continue;
-        if (lp.reduced_cost[i] > dear) m.upper[i] = m.lower[i];
-        else if (lp.reduced_cost[i] < -dear) m.lower[i] = m.upper[i];
+    if (start.size() <= most_open) return m;
+    std::vector<double> prices;
+    for (const auto& [v, _] : start) prices.push_back(std::abs(reduced_cost[v]));
+    std::nth_element(prices.begin(), prices.begin() + most_open, prices.end());
+    const double dear = prices[most_open];
+    for (const auto& [v, value] : start) {
+        if (reduced_cost[v] > dear && value == m.lower[v]) m.upper[v] = value;
+        if (reduced_cost[v] < -dear && value == m.upper[v]) m.lower[v] = value;
     }
     return m;
 }
 
-// The same solution with its gap to another bound.
-milp_result against(milp_result r, double bound)
-{
-    r.status = milp_status::feasible;
-    r.gap = std::max(0.0, r.objective - bound) / std::max(std::abs(r.objective), 1e-9);
-    return r;
-}
-
-struct search {
-    double time_limit{};
-    double rel_gap{};
-    HighsInt nodes{kHighsIInf};
-    bool presolve{};
-    std::vector<double> start;  // a solution, or empty
-    std::function<void(const milp_result&)> on_better;
-    std::function<bool()> stop;
-};
-
-milp_result run(const milp_model& m, const search& s)
+milp_result run(const milp_model& m, const milp_options& o, double time_limit)
 {
     Highs h;
-    configure(h, s.time_limit);
+    configure(h, time_limit);
     h.setOptionValue("mip_heuristic_effort", 0.3);
-    h.setOptionValue("mip_rel_gap", s.rel_gap);
-    h.setOptionValue("mip_max_nodes", s.nodes);
-    if (s.presolve) h.setOptionValue("presolve", "choose");
-    // runs for minutes on crowded tiles and never looks at the clock
-    h.setOptionValue("presolve_rule_off", HighsInt{1} << kPresolveRuleEnumeration);
+    h.setOptionValue("mip_rel_gap", o.rel_gap);
+    // they run for minutes on crowded tiles and never look at the clock
+    h.setOptionValue("presolve_rule_off", HighsInt{1} << kPresolveRuleEnumeration | HighsInt{1} << kPresolveRuleProbing);
     // nor does this
     h.setOptionValue("mip_find_analytic_centre", false);
     milp_result out;
     if (!load(h, m)) return out;
-    if (!s.start.empty()) {
-        HighsSolution start;
-        start.col_value = s.start;
-        h.setSolution(start);
+    if (!o.start.empty()) {
+        std::vector<HighsInt> index;
+        std::vector<double> value;
+        for (const auto& [v, x] : o.start) {
+            index.push_back(v);
+            value.push_back(x);
+        }
+        h.setSolution(static_cast<HighsInt>(index.size()), index.data(), value.data());
     }
+    const auto rows = static_cast<std::int64_t>(m.rows.size());
     h.setCallback([&](int kind, const std::string&, const HighsCallbackOutput* data, HighsCallbackInput* reply, void*) {
-        if (kind == kCallbackMipInterrupt) reply->user_interrupt = s.stop();
-        else s.on_better({milp_status::feasible, data->mip_solution, data->objective_function_value, data->mip_gap});
+        if (kind == kCallbackMipInterrupt)
+            reply->user_interrupt = (o.nearby && data->mip_total_lp_iterations * rows > most_work) || (o.stop && o.stop());
+        else if (o.on_better)
+            o.on_better({milp_status::feasible, data->mip_solution, data->objective_function_value, data->mip_gap});
     });
-    if (s.on_better) h.startCallback(kCallbackMipImprovingSolution);
-    if (s.stop) h.startCallback(kCallbackMipInterrupt);
+    h.startCallback(kCallbackMipImprovingSolution);
+    h.startCallback(kCallbackMipInterrupt);
     if (h.run() == HighsStatus::kError) return out;
     out.status = status_of(h);
     if (h.getInfo().primal_solution_status == kSolutionStatusFeasible || h.getModelStatus() == HighsModelStatus::kModelEmpty) {
@@ -152,84 +140,21 @@ milp_result run(const milp_model& m, const search& s)
     return out;
 }
 
-// Improves a solution part by part: the integers of all other parts keep their values.
-class part_search {
-public:
-    part_search(const milp_model& m, const milp_options& o, double bound) : m_{m}, o_{o}, bound_{bound}, in_a_part_(m.cost.size(), 0)
-    {
-        for (const std::vector<int>& part : o.parts)
-            for (const int v : part) in_a_part_[v] = 1;
-    }
-
-    // Goes on until no part gets better or the time is up.
-    milp_result improve(milp_result best, double time_limit)
-    {
-        std::vector<char> worth(o_.parts.size(), 1);
-        for (std::size_t i = 0, resting = 0; resting < worth.size() && clock_.seconds() < time_limit && !(o_.stop && o_.stop()); i = (i + 1) % worth.size()) {
-            ++resting;
-            if (!worth[i]) continue;
-            worth[i] = 0;
-            const milp_result r = improve_part(best, o_.parts[i], time_limit - clock_.seconds());
-            if (r.values.empty() || r.objective > best.objective - least_gain) continue;
-            for (std::size_t j = 0; j < worth.size(); ++j)
-                if (j != i && changed(o_.parts[j], best, r)) worth[j] = 1;
-            best = against(r, bound_);
-            resting = 0;
-            if (o_.on_better) o_.on_better(best);
-        }
-        return best;
-    }
-
-private:
-    static constexpr double least_gain = 1e-6;
-    static constexpr double part_time = 2;  // s
-
-    const milp_model& m_;
-    const milp_options& o_;
-    double bound_{};
-    std::vector<char> in_a_part_;
-    stopwatch clock_;
-
-    static bool changed(const std::vector<int>& part, const milp_result& was, const milp_result& is)
-    {
-        return std::any_of(part.begin(), part.end(), [&](int v) { return std::round(was.values[v]) != std::round(is.values[v]); });
-    }
-
-    milp_result improve_part(const milp_result& best, const std::vector<int>& part, double time_left) const
-    {
-        milp_model held = m_;
-        std::vector<char> open(m_.cost.size(), 0);
-        for (const int v : part) open[v] = 1;
-        for (std::size_t v = 0; v < open.size(); ++v)
-            if (in_a_part_[v] && !open[v]) held.lower[v] = held.upper[v] = std::round(best.values[v]);
-        const relaxation lp = relax(held, time_left);
-        if (lp.status != milp_status::optimal || lp.bound > best.objective - least_gain) return {};
-        // as without_dear, but the solution so far stays allowed
-        const double dear = o_.rel_gap * std::abs(bound_);
-        for (std::size_t v = 0; v < open.size(); ++v) {
-            if (!m_.integer[v]) continue;
-            const double at = std::round(best.values[v]);
-            if (lp.reduced_cost[v] > dear && at == held.lower[v]) held.upper[v] = at;
-            if (lp.reduced_cost[v] < -dear && at == held.upper[v]) held.lower[v] = at;
-        }
-        search s;
-        s.time_limit = std::min(part_time, time_left);
-        s.rel_gap = o_.rel_gap * std::abs(bound_) / std::max(std::abs(best.objective), 1.0);
-        s.nodes = small_search;
-        s.presolve = true;
-        s.start = best.values;
-        s.stop = o_.stop;
-        return run(held, s);
-    }
-};
-
-// The solution with these values, the others at their best.
-milp_result complete(milp_model m, const std::vector<std::pair<int, double>>& values, double time_limit)
+milp_result search_nearby(const milp_model& m, milp_options o)
 {
-    for (const auto& [v, value] : values) m.lower[v] = m.upper[v] = value;
-    search s;
-    s.time_limit = time_limit;
-    return run(m, s);
+    const stopwatch clock;
+    const relaxation lp = relax(m, o.time_limit);
+    if (lp.status == milp_status::infeasible) return {milp_status::infeasible, {}, 0, 0};
+    if (lp.status != milp_status::optimal) return {};
+    // what the search proves holds only near the start
+    const auto against_bound = [&bound = lp.bound, gap = o.rel_gap](milp_result r) {
+        if (r.values.empty()) return milp_result{};
+        r.gap = std::max(0.0, r.objective - bound) / std::max(std::abs(r.objective), 1e-9);
+        r.status = r.gap <= gap ? milp_status::optimal : milp_status::feasible;
+        return r;
+    };
+    if (o.on_better) o.on_better = [&against_bound, report = o.on_better](const milp_result& r) { report(against_bound(r)); };
+    return against_bound(run(near_start(m, o.start, lp.reduced_cost), o, o.time_limit - clock.seconds()));
 }
 
 }  // namespace
@@ -250,75 +175,39 @@ void milp_model::add_row(std::vector<std::pair<int, double>> terms, double lo, d
 
 std::vector<std::vector<int>> clique_cover(int n, const std::vector<std::pair<int, int>>& edges)
 {
-    const auto size = static_cast<std::size_t>(n);
-    const auto at = [size](int a, int b) { return static_cast<std::size_t>(a) * size + static_cast<std::size_t>(b); };
-    std::vector<std::vector<int>> adj(size);
-    std::vector<bool> linked(size * size);
-    std::vector<bool> covered(size * size);
+    using bits = std::vector<std::uint64_t>;
+    constexpr int word = 64;
+    const std::size_t words = static_cast<std::size_t>(n + word - 1) / word;
+    const auto add = [](bits& set, int v) { set[v / word] |= std::uint64_t{1} << (v % word); };
+    std::vector<bits> linked(n, bits(words));
+    std::vector<bits> covered = linked;
     for (const auto& [i, j] : edges) {
-        adj[i].push_back(j);
-        adj[j].push_back(i);
-        linked[at(i, j)] = linked[at(j, i)] = true;
+        add(linked[i], j);
+        add(linked[j], i);
     }
-    for (auto& a : adj) std::sort(a.begin(), a.end());
     std::vector<std::vector<int>> out;
     for (int v = 0; v < n; ++v)
-        for (const int u : adj[v]) {
-            if (covered[at(u, v)]) continue;
-            std::vector<int> clique{v, u};
-            for (const int w : adj[v])
-                if (w != u && std::all_of(clique.begin(), clique.end(), [&](int c) { return linked[at(c, w)]; }))
+        for (std::size_t k = 0; k < words; ++k)
+            while (const std::uint64_t open = linked[v][k] & ~covered[v][k]) {
+                std::vector<int> clique{v};
+                bits members(words);
+                add(members, v);
+                bits common = linked[v];  // of all members
+                const auto join = [&](int w) {
                     clique.push_back(w);
-            for (const int a : clique)
-                for (const int b : clique) covered[at(a, b)] = true;
-            out.push_back(std::move(clique));
-        }
+                    add(members, w);
+                    for (std::size_t i = 0; i < words; ++i) common[i] &= linked[w][i];
+                };
+                join(static_cast<int>(k) * word + std::countr_zero(open));
+                for (std::size_t i = 0; i < words; ++i)
+                    while (common[i]) join(static_cast<int>(i) * word + std::countr_zero(common[i]));
+                for (const int w : clique)
+                    for (std::size_t i = 0; i < words; ++i) covered[w][i] |= members[i];
+                out.push_back(std::move(clique));
+            }
     return out;
 }
 
-milp_result solve_milp(const milp_model& m, const milp_options& o)
-{
-    const stopwatch clock;
-    const relaxation lp = relax(m, o.time_limit);
-    if (lp.status == milp_status::infeasible) return {milp_status::infeasible, {}, 0, 0};
-    const auto stopped = [&] { return o.stop && o.stop(); };
-    milp_result best;
-    if (lp.status == milp_status::optimal)
-        for (const double share : dear_shares) {
-            if (stopped()) break;
-            search small;
-            small.stop = o.stop;
-            small.time_limit = std::min(small_search_time, (o.time_limit - clock.seconds()) / 4);
-            small.rel_gap = o.rel_gap;
-            small.nodes = small_search;
-            small.presolve = true;
-            if (o.on_better) small.on_better = [&](const milp_result& r) { o.on_better(against(r, lp.bound)); };
-            const milp_result r = run(without_dear(m, lp, share * o.rel_gap * std::abs(lp.bound)), small);
-            if (r.values.empty()) continue;
-            best = against(r, lp.bound);
-            break;
-        }
-    const auto done = [&] {
-        if (!best.values.empty() && best.gap <= o.rel_gap) best.status = milp_status::optimal;
-        return best.status == milp_status::optimal || (!best.values.empty() && ((o.good_enough && o.good_enough(best)) || stopped()));
-    };
-    if (best.values.empty() && o.start) {
-        best = complete(m, o.start(), o.time_limit - clock.seconds());
-        if (!best.values.empty()) best = against(best, lp.bound);
-        if (!best.values.empty() && !done()) best = part_search{m, o, lp.bound}.improve(best, o.time_limit - clock.seconds());
-    }
-    if (done()) return best;
-    search full;
-    full.time_limit = o.time_limit - clock.seconds();
-    full.rel_gap = o.rel_gap;
-    full.start = best.values;
-    full.stop = o.stop;
-    if (o.on_better)
-        full.on_better = [&](const milp_result& r) {
-            if (best.values.empty() || r.objective < best.objective) o.on_better(r);
-        };
-    const milp_result r = run(m, full);
-    return r.values.empty() && !best.values.empty() ? best : r;
-}
+milp_result solve_milp(const milp_model& m, const milp_options& o) { return o.nearby ? search_nearby(m, o) : run(m, o, o.time_limit); }
 
 }  // namespace chitos

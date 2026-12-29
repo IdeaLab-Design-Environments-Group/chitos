@@ -196,6 +196,24 @@ TEST(CableCandidates, KeepClearOfCablesInTheWay)
     ASSERT_TRUE(chitos::cables_clash(first, first, p));
     chitos::keep_off(g, {first}, p);
     EXPECT_FALSE(chitos::cables_clash(chitos::cable_candidates(g, 1, 0, 1, p).front(), first, p));
+    chitos::keep_off(g, {}, p);
+    EXPECT_EQ(chitos::cable_candidates(g, 1, 0, 1, p).front().holes, first.holes);
+}
+
+TEST(CablePaths, TakeNoClosedShape)
+{
+    const auto& b = default_board();
+    const chitos::params& p = b.params;
+    const chitos::face_sides fs = chitos::face_free_space(b, 1);
+    const auto points = net_points(b, 1, 1);
+    const auto g = chitos::build_cable_graph(fs, chitos::hole_slots(fs, points, p), points, p);
+    const auto open = chitos::cable_paths(g, 1, 0, 1, 1, p);
+    ASSERT_EQ(open.size(), 1u);
+    chitos::shape_set closed{g.shapes.size()};
+    closed.add(open.front().shapes.front());
+    const auto around = chitos::cable_paths(g, 1, 0, 1, 1, p, &closed);
+    ASSERT_EQ(around.size(), 1u);
+    for (const int shape : around.front().shapes) EXPECT_FALSE(closed.has(shape));
 }
 
 // Between an LED and the narrow corner it points to there is room for two holes only nearly in line.

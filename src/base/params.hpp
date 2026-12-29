@@ -24,8 +24,8 @@ struct params {
     int cableCandidates{6};   // candidate cables per solder pair, per graph
     int maxCableHoles{6};
     double milpTimeLimit{300.0};  // s, per solve
-    double searchPatience{20.0};  // s without a cheaper routing until the search ends, once one is verified
-    double milpGap{0.01};        // relative optimality gap accepted
+    double searchPatience{60.0};  // s without a cheaper routing at most, once one is verified; most searches end by themselves before
+    double milpGap{0.01};         // distance from the least possible cost at which a search is done
 
     // magnetic pogo connectors: EDAC MPM (male) / MPF (female) VB0 series, from the part drawings
     std::vector<int> pogoPins{2};  // pins per connector on each joint (seams, then hinges), 2 to 5; later joints take the last

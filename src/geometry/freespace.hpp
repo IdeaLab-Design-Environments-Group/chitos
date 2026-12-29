@@ -50,8 +50,8 @@ bool contains(const polygon& ring, const vec2& p);
 // Inside a counter-clockwise ring, at least clearance from its sides.
 bool well_inside(const polygon& ring, const vec2& p, double clearance);
 
-// The parts of a-b in r, as distances from a, in order; the boundary counts as inside.
-std::vector<std::pair<double, double>> free_stretches(const region& r, const vec2& a, const vec2& b);
+// How far a-b stays in r, from a on and from b back; the boundary counts as inside.
+std::pair<double, double> free_reach(const region& r, const vec2& a, const vec2& b);
 
 // Whether the whole segment lies in r.
 bool segment_inside(const region& r, const vec2& a, const vec2& b);

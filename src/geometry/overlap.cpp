@@ -24,8 +24,8 @@ bool segments_cross(const vec2& a0, const vec2& a1, const vec2& b0, const vec2& 
     return t > eps && t < 1 - eps && u > eps && u < 1 - eps;
 }
 
-}  // namespace
-
+// Length of a, its first and last cable width left out, lying within strip_touch_fraction cable
+// widths of b while running within 30 deg of it. 0 for cables that cross.
 double strip_overlap(const vec2& a0, const vec2& a1, const vec2& b0, const vec2& b1, double cable)
 {
     const vec2 da = a1 - a0;
@@ -44,6 +44,19 @@ double strip_overlap(const vec2& a0, const vec2& a1, const vec2& b0, const vec2&
     return close;
 }
 
+// Whether the boxes around two segments are this far apart along x or y.
+bool boxes_apart(const vec2& a0, const vec2& a1, const vec2& b0, const vec2& b1, double gap)
+{
+    for (const int axis : {0, 1}) {
+        const auto [a_from, a_to] = std::minmax(a0[axis], a1[axis]);
+        const auto [b_from, b_to] = std::minmax(b0[axis], b1[axis]);
+        if (b_from - a_to >= gap || a_from - b_to >= gap) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 bool same_strip(const vec2& a0, const vec2& a1, const vec2& b0, const vec2& b1, double cable)
 {
     return strip_overlap(a0, a1, b0, b1, cable) > cable || strip_overlap(b0, b1, a0, a1, cable) > cable;
@@ -52,6 +65,7 @@ bool same_strip(const vec2& a0, const vec2& a1, const vec2& b0, const vec2& b1, 
 bool cables_clash(const vec2& a0, const vec2& a1, const vec2& b0, const vec2& b1, double cable)
 {
     constexpr double rounding = 1e-6;
+    if (boxes_apart(a0, a1, b0, b1, cable)) return false;
     for (const vec2& a : {a0, a1})
         for (const vec2& b : {b0, b1})
             if ((a - b).norm() < rounding) return same_strip(a0, a1, b0, b1, cable);

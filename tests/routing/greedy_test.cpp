@@ -29,40 +29,36 @@ struct quick_design {
 
     chitos::verification check(const greedy_routing& r) const
     {
-        chitos::selection s;
-        for (const int i : r.cables) {
-            s.cables.push_back(offered[i].cable);
-            s.cable_net.push_back(offered[i].net);
-        }
-        std::set<int> used;
-        for (const auto& [q, n] : r.pogo_use) used.insert(b.pogos[q].connector);
-        s.connectors.assign(used.begin(), used.end());
-        s.pogo_use = r.pogo_use;
         chitos::board routed = b;
-        const auto routes = chitos::apply_selection(routed, s);
+        const auto routes = chitos::apply_selection(routed, chitos::complete_selection(b, offered, r.cables, r.pogo_use, r.cost));
         return chitos::check_routes(routed, routes);
     }
 };
 
 std::pair<std::size_t, double> cost(const greedy_routing& r) { return {r.skipped.size(), r.cost}; }
 
-TEST(Greedy, ClashesAreTheSameFromBothSides)
+TEST(Greedy, ClashTableHoldsEveryPairThatClashes)
 {
     const quick_design d{"tetra"};
+    const int cables = static_cast<int>(d.offered.size());
+    std::vector<std::vector<int>> blocked(d.b.connectors.size());
     std::size_t pairs = 0;
-    for (int i = 0; i < static_cast<int>(d.offered.size()); ++i) {
-        for (const int j : d.clashes.cables[i]) {
-            const auto& back = d.clashes.cables[j];
-            EXPECT_NE(std::find(back.begin(), back.end(), i), back.end()) << i << " and " << j;
-            EXPECT_TRUE(chitos::cables_clash(d.offered[i].cable, d.offered[j].cable, d.b.params));
-            ++pairs;
+    for (int i = 0; i < cables; ++i) {
+        const chitos::cable_candidate& x = d.offered[i].cable;
+        std::vector<int> rivals;
+        for (int j = 0; j < cables; ++j) {
+            const chitos::cable_candidate& y = d.offered[j].cable;
+            if (i != j && x.face == y.face && chitos::cables_clash(x, y, d.b.params)) rivals.push_back(j);
         }
+        EXPECT_EQ(d.clashes.cables[i], rivals) << i;
+        pairs += rivals.size();
         for (const int c : d.clashes.connectors[i]) {
-            const auto& blocked = d.clashes.blocked[c];
-            EXPECT_NE(std::find(blocked.begin(), blocked.end(), i), blocked.end()) << i << " and connector " << c;
+            EXPECT_TRUE(chitos::fouls_housing(d.b, x, d.b.connectors[c])) << i << " and connector " << c;
+            blocked[c].push_back(i);
         }
     }
     EXPECT_GT(pairs, 0u);
+    EXPECT_EQ(d.clashes.blocked, blocked);
 }
 
 TEST(Greedy, RoutesALampByItself)
@@ -110,6 +106,15 @@ TEST(Greedy, NeverWorseThanTheRoutingItStartsFrom)
     const quick_design d{"octahedron_lamp"};
     const auto first = d.route(0);
     EXPECT_LE(cost(d.route(0, first)), cost(first));
+}
+
+TEST(Greedy, NothingToJoinWithoutNets)
+{
+    nlohmann::json j = chitos::testing::design_json("tetra");
+    j["nets"] = j["pads"] = nlohmann::json::array();
+    const auto s = chitos::solve(chitos::build_board(chitos::parse_design(j), chitos::testing::fab_library()));
+    EXPECT_TRUE(s.check.ok);
+    EXPECT_EQ(s.stats.objective, 0);
 }
 
 TEST(Greedy, LostPinsAreNotAskedFor)

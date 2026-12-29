@@ -84,7 +84,6 @@ add_library(chitos
   src/routing/select.cpp
   src/routing/solve.cpp
   src/routing/tile_router.cpp
-  src/routing/tile_tree.cpp
   src/routing/verify.cpp
   src/threading/threading.cpp
   src/engine/export.cpp
@@ -164,5 +163,5 @@ if(CHITOS_BUILD_TESTS)
   enable_testing()
   add_test(NAME chitos_tests COMMAND chitos_tests)
   add_test(NAME chitos_slow_tests COMMAND chitos_slow_tests)
-  set_tests_properties(chitos_slow_tests PROPERTIES LABELS slow)
+  set_tests_properties(chitos_slow_tests PROPERTIES LABELS slow TIMEOUT 900)
 endif()

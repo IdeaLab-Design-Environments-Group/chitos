@@ -1,5 +1,6 @@
 #include "threading/threading.hpp"
 
+#include <array>
 #include <deque>
 #include <map>
 #include <set>
@@ -43,8 +44,7 @@ net_plan plan_threading(const routing_graph& g, const terminal_set& terminals, c
             if (g.edges[first].kind == edge_kind::pogo) {
                 // the pin presses on its pad: carry on from the other side
                 walked.insert(first);
-                const int other = g.edges[first].a == start ? g.edges[first].b : g.edges[first].a;
-                reach(other);
+                reach(g.edges[first].a == start ? g.edges[first].b : g.edges[first].a);
                 continue;
             }
             cable_plan cable;
@@ -73,13 +73,8 @@ net_plan plan_threading(const routing_graph& g, const terminal_set& terminals, c
 
 const char* action_name(thread_action a)
 {
-    switch (a) {
-    case thread_action::solder: return "solder";
-    case thread_action::lay: return "lay";
-    case thread_action::pass: return "pass";
-    case thread_action::end: return "end";
-    }
-    return "lay";
+    constexpr std::array names{"solder", "lay", "pass", "end"};
+    return names[static_cast<std::size_t>(a)];
 }
 
 }  // namespace chitos

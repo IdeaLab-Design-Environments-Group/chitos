@@ -59,6 +59,14 @@ TEST(TileRouter, LostPinsGetNoCable)
     EXPECT_EQ(v.nets[1].terminals - v.nets[1].reached, 1);
 }
 
+TEST(TileRouter, EndsByItselfWithTheCheapestLast)
+{
+    std::vector<double> costs;
+    chitos::route_tile_by_tile(chitos::testing::design_board("tetra"), {}, [] { return false; }, [&](const auto& r) { costs.push_back(r.cost); });
+    ASSERT_FALSE(costs.empty());
+    for (std::size_t i = 1; i < costs.size(); ++i) EXPECT_LT(costs[i], costs[i - 1]);
+}
+
 TEST(TileRouter, EndsWhenTold)
 {
     int found = 0;

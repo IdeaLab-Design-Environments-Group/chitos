@@ -6,7 +6,6 @@
 #include "routing/select.hpp"
 #include "base/stopwatch.hpp"
 #include "routing/tile_router.hpp"
-#include "routing/tile_tree.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -24,8 +23,11 @@ namespace chitos {
 namespace {
 
 constexpr double tiles_share = 1.0 / 3;  // of the time left, for the way tile by tile
-constexpr int offer_turns = 4;  // times more cables are offered while pins are left out
-constexpr std::size_t most_clashes = 5'000'000;  // more take minutes and gigabytes to set up as one search
+constexpr double rounding = 1e-6;         // of costs
+constexpr int offer_turns = 4;            // times more cables are offered while pins are left out
+// Among more cables a search takes long and has brought nothing cheaper; with pins left out it gets a chance on larger boards.
+constexpr std::size_t most_cables = 7000;
+constexpr std::size_t most_cables_to_repair = 12000;
 
 // Adds the cables that are not among those offered. Returns whether there were any.
 bool add_new(std::vector<offered_cable>& offered, std::vector<offered_cable> more)
@@ -72,11 +74,11 @@ std::string too_few_pins(const board& b)
 using full_pads = std::map<int, std::string>;
 
 // Why the search left pins out, or found nothing at all. Without an end to it, only which.
-std::vector<std::string> gaps_left(const board& b, const selection& sel, const full_pads& full, bool at_the_end)
+std::vector<std::string> gaps_left(const board& b, const selection& sel, const full_pads& full, bool at_the_end, bool out_of_time)
 {
     std::ostringstream limit;
-    limit << " within " << b.params.milpTimeLimit << " s";
-    if (!found(sel)) return {"no routing was found" + limit.str() + "; move parts apart or raise milpTimeLimit"};
+    if (out_of_time) limit << " within " << b.params.milpTimeLimit << " s";
+    if (!found(sel)) return {"no routing was found" + limit.str() + "; move parts apart" + (out_of_time ? " or raise milpTimeLimit" : "")};
     std::vector<std::string> out;
     for (const net_pin& pin : sel.skipped) {
         const std::string who = pin_label(b, pin);
@@ -97,17 +99,11 @@ struct attempt {
     clash_table clashes;
     reach_report reach;
     selection sel;
-    bool wired{};      // every pad in reach is, by now
-    stopwatch gained;  // since the last better choice
 
     bool complete() const { return found(sel) && reach.lost.empty() && sel.skipped.empty(); }
-    std::pair<std::size_t, double> cost() const { return {reach.lost.size() + sel.skipped.size(), sel.objective}; }
+    // Pins without a cable, then the price of the rest.
+    std::pair<std::size_t, double> cost(const selection& of) const { return {reach.lost.size() + of.skipped.size(), of.objective}; }
 };
-
-std::size_t clash_count(const clash_table& t)
-{
-    return std::accumulate(t.cables.begin(), t.cables.end(), std::size_t{0}, [](std::size_t n, const std::vector<int>& of) { return n + of.size(); }) / 2;
-}
 
 // The pins on a net's way from its source to one of them, which is left out.
 std::vector<int> between(const attempt& a, const greedy_routing& r, int net, int pin)
@@ -174,21 +170,45 @@ public:
     {
     }
 
+    solution run(const board& b)
+    {
+        attempt best = route(b);
+        for (board tried = b; !best.complete() && time_left() > 0;) {
+            // shorter connectors leave more room
+            std::optional<board> smaller = with_fewer_pins(tried);
+            if (!smaller) break;
+            tried = std::move(*smaller);
+            attempt next = route(tried);
+            if (found(next.sel) && (!found(best.sel) || next.cost(next.sel) < best.cost(best.sel))) best = std::move(next);
+        }
+        if (!best.sel.skipped.empty() && best.sel.status != milp_status::optimal && time_left() > 0) improve(best, false);
+        return result(best, best.sel, true);
+    }
+
+private:
+    stopwatch clock_;
+    double time_limit_{};
+    double patience_{};
+    std::string too_few_pins_;  // for the pins the design asks for, not those of a smaller try
+    std::function<void(const solution&)> on_better_;
+    std::optional<std::pair<std::size_t, double>> best_;  // cost of the best routing so far
+    bool verified_{};                                     // whether it is complete and passed every check
+    stopwatch improved_;                                  // since it was found
+
     // Offers more cables, clear of those chosen, as long as pins are left out.
     attempt route(board b)
     {
-        attempt a{std::move(b), {}, {}, {}, {}, false, {}};
+        attempt a{std::move(b), {}, {}, {}, {}};
         a.offered = offer_cables(a.b);
         a.reach = check_reach(a.b, a.offered);
         choose_quickly(a);
-        if (a.sel.skipped.empty()) improve(a, true, patience_ / 2);
-        if (a.sel.skipped.empty() && a.sel.status == milp_status::optimal) return a;
-        go_tile_by_tile(a);
         const bool repaired = !a.sel.skipped.empty();
-        improve(a, true, patience_);
-        for (int turn = 0; turn < offer_turns && !a.sel.skipped.empty() && offer_more(a); ++turn) improve(a, true, patience_);
+        go_tile_by_tile(a);
+        improve(a, true);
+        for (int turn = 0; turn < offer_turns && !a.sel.skipped.empty() && offer_more(a); ++turn) improve(a, true);
         // a repair takes the first way there is, so look for cheaper ones
-        if (repaired && a.sel.skipped.empty() && offer_more(a)) improve(a, true, patience_);
+        const double before = a.sel.objective;
+        if (repaired && a.sel.skipped.empty() && offer_more(a) && a.sel.objective < before) improve(a, true);
         return a;
     }
 
@@ -197,9 +217,6 @@ public:
         const double limit = time_limit_ - clock_.seconds();
         return verified_ ? std::min(limit, patience_ - improved_.seconds()) : limit;
     }
-
-    // Searches the cables on offer to the end.
-    void finish(attempt& a) { improve(a, false, patience_); }
 
     // A choice of cables as routes, checked. The messages start with the reasons for the pads left out.
     solution result(const attempt& a, const selection& sel, bool at_the_end) const
@@ -210,12 +227,12 @@ public:
         s.stats.seconds = clock_.seconds();
         s.stats.gap = sel.gap;
         s.stats.objective = sel.objective;
-        s.stats.pads_left = a.reach.lost.size() + sel.skipped.size();
+        s.stats.pads_left = a.cost(sel).first;
 
         std::vector<std::string> why = a.reach.messages;
         if (!sel.skipped.empty() && !too_few_pins_.empty()) why.push_back(too_few_pins_);
         const full_pads full = at_the_end && !sel.skipped.empty() ? find_full_pads(a, sel) : full_pads{};
-        for (std::string& m : gaps_left(a.b, sel, full, at_the_end)) why.push_back(std::move(m));
+        for (std::string& m : gaps_left(a.b, sel, full, at_the_end, clock_.seconds() >= time_limit_)) why.push_back(std::move(m));
         // they already name the pads, so the verifier's list of what follows from them goes
         const auto explained = [&](const std::string& m) {
             const bool follows = m.ends_with(" not reached") || m.find(": no connectors join tile ") != std::string::npos;
@@ -229,23 +246,10 @@ public:
         return s;
     }
 
-private:
-    stopwatch clock_;
-    double time_limit_{};
-    double patience_{};
-    std::string too_few_pins_;  // for the pins the design asks for, not those of a smaller try
-    std::function<void(const solution&)> on_better_;
-    std::optional<std::pair<std::size_t, double>> best_;  // cost of the best routing so far
-    bool verified_{};                                     // whether it is complete and passed every check
-    stopwatch improved_;                                  // since it was found
-
-    void keep(attempt& a, const selection& sel)
+    void keep(const attempt& a, const selection& sel)
     {
-        a.wired = sel.skipped.empty();
-        a.gained = {};
-        const std::pair<std::size_t, double> cost{a.reach.lost.size() + sel.skipped.size(), sel.objective};
-        if (best_ && cost >= *best_) return;
-        best_ = cost;
+        if (best_ && a.cost(sel) >= *best_) return;
+        best_ = a.cost(sel);
         improved_ = {};
         const solution s = result(a, sel, false);
         verified_ = s.check.ok;
@@ -254,14 +258,22 @@ private:
 
     static void take_better(attempt& a, selection sel)
     {
-        const auto cost = [](const selection& x) { return std::pair{x.skipped.size(), x.objective}; };
-        if (!found(a.sel) || (found(sel) && cost(sel) <= cost(a.sel))) a.sel = std::move(sel);
+        if (!found(sel)) return;
+        const auto [left, price] = a.cost(a.sel);
+        if (!found(a.sel) || a.cost(sel) < std::pair{left, price - rounding}) {
+            a.sel = std::move(sel);
+        } else if (sel.gap) {
+            // what a search proved about its own holds for one that is no worse
+            a.sel.status = sel.status;
+            a.sel.gap = sel.gap;
+        }
     }
 
     // After the cables on offer have changed.
     void choose_quickly(attempt& a)
     {
         a.clashes = find_clashes(a.b, a.offered);
+        if (a.sel.status == milp_status::optimal) a.sel.status = milp_status::feasible;  // among fewer cables
         select_options o;
         o.start = a.sel;
         o.lost = a.reach.lost;
@@ -290,21 +302,25 @@ private:
             a.sel = complete_selection(a.b, a.offered, picks, r.pogo_use, r.cost);
             keep(a, a.sel);
         });
-        if (a.offered.size() > offered) choose_quickly(a);
-        for (double before = a.sel.objective; a.sel.skipped.empty() && offer_more(a) && a.sel.objective < before;) before = a.sel.objective;
+        if (a.offered.size() > offered) a.clashes = find_clashes(a.b, a.offered);
     }
 
-    // Ends after `patience` without a gain, once every pad in reach is wired. Boards too large for it keep their choice.
-    void improve(attempt& a, bool settle, double patience)
+    // Searches all cables together for a cheaper choice, near the one so far or to the end.
+    void improve(attempt& a, bool nearby)
     {
-        if (clash_count(a.clashes) > most_clashes) return;
+        bool wired = a.sel.skipped.empty();
+        if (a.offered.size() > (wired ? most_cables : most_cables_to_repair)) return;
         select_options o;
         o.start = a.sel;
         o.lost = a.reach.lost;
         o.time_limit = time_left();
-        o.settle = settle;
-        o.on_better = [&](const selection& sel) { keep(a, sel); };
-        o.stop = [&] { return time_left() <= 0 || (a.wired && a.gained.seconds() > patience); };
+        o.nearby = nearby;
+        o.on_better = [&](const selection& sel) {
+            wired = sel.skipped.empty();
+            keep(a, sel);
+        };
+        // with a pad out of reach nothing is ever verified, but the search may still end
+        o.stop = [&] { return time_left() <= 0 || (wired && improved_.seconds() > patience_); };
         take_better(a, select_cables(a.b, a.offered, a.clashes, o));
     }
 };
@@ -325,29 +341,10 @@ verification check_routes(const board& b, const std::vector<net_route>& routes)
 
 solution solve(const board& b, const std::function<void(const solution&)>& on_better)
 {
-    router r{b, on_better};
-    attempt best = r.route(b);
-    for (board tried = b; !best.complete() && r.time_left() > 0;) {
-        // shorter connectors leave more room
-        std::optional<board> smaller = with_fewer_pins(tried);
-        if (!smaller) break;
-        tried = std::move(*smaller);
-        attempt next = r.route(tried);
-        if (found(next.sel) && (!found(best.sel) || next.cost() < best.cost())) best = std::move(next);
-    }
-    if (!best.sel.skipped.empty() && r.time_left() > 0) r.finish(best);
-
-    return r.result(best, best.sel, true);
+    return router{b, on_better}.run(b);
 }
 
-std::vector<int> connectors_used(const solution& s)
-{
-    std::set<int> out;
-    for (const net_route& r : s.routes)
-        for (const int e : r.edges)
-            if (s.b.graph.edges[e].kind == edge_kind::pogo) out.insert(s.b.graph.edges[e].group);
-    return {out.begin(), out.end()};
-}
+std::vector<int> connectors_used(const solution& s) { return connectors_used(s.b, s.routes); }
 
 int count_edges(const solution& s, int net, edge_kind kind)
 {

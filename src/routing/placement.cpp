@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <set>
 
 namespace chitos {
@@ -30,6 +31,15 @@ std::string piece_label(const board& b, const edge& e)
 std::string on_tile(int face) { return " on tile " + std::to_string(face); }
 
 }  // namespace
+
+std::vector<int> connectors_used(const board& b, const std::vector<net_route>& routes)
+{
+    std::set<int> out;
+    each_edge(b, routes, [&](const net_route&, const edge& e) {
+        if (e.kind == edge_kind::pogo) out.insert(e.group);
+    });
+    return {out.begin(), out.end()};
+}
 
 bool runs_into_housing(const pogo_connector& c, int face, const vec2& s, const vec2& e, const params& p)
 {
@@ -82,10 +92,7 @@ std::vector<std::string> hole_errors(const board& b, const std::vector<net_route
 std::vector<std::string> housing_errors(const board& b, const std::vector<net_route>& routes)
 {
     const params& p = b.params;
-    std::set<int> used;
-    each_edge(b, routes, [&](const net_route&, const edge& e) {
-        if (e.kind == edge_kind::pogo) used.insert(e.group);
-    });
+    const std::vector<int> used = connectors_used(b, routes);
     std::vector<std::string> out;
     for (const int c : used) {
         const pogo_connector& con = b.connectors[c];
@@ -116,6 +123,32 @@ std::vector<std::string> housing_errors(const board& b, const std::vector<net_ro
                     segment_distance(b.graph.nodes[v].pos, from.pos, to.pos) < p.cableDiameter / 2)
                     out.push_back(r.net + ": " + piece_label(b, e) + " lies over " + b.graph.nodes[v].label);
         });
+    }
+    return out;
+}
+
+std::vector<std::string> tile_tree_errors(const board& b, const std::vector<net_route>& routes)
+{
+    std::vector<std::string> out;
+    std::vector<int> tree(b.net.faces.size());  // per tile, the number of the tree it is in
+    std::iota(tree.begin(), tree.end(), 0);
+    for (const int c : connectors_used(b, routes)) {
+        const pogo_connector& con = b.connectors[c];
+        const int kept = tree[con.pin_face];
+        const int joined = tree[con.pad_face];
+        if (kept == joined)
+            out.push_back("connector " + std::to_string(c) + " closes a loop: tiles " + std::to_string(con.pin_face) + " and " +
+                          std::to_string(con.pad_face) + " are joined without it");
+        std::replace(tree.begin(), tree.end(), joined, kept);
+    }
+    for (const terminal_set& t : b.terminals) {
+        std::set<int> tiles;
+        for (const int v : t.nodes) tiles.insert(b.graph.nodes[v].face);
+        if (tiles.size() < 2) continue;
+        const int first = b.graph.nodes[t.nodes.front()].face;
+        for (const int tile : tiles)
+            if (tree[tile] != tree[first])
+                out.push_back(t.net + ": no connectors join tile " + std::to_string(tile) + " to tile " + std::to_string(first));
     }
     return out;
 }

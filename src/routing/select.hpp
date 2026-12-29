@@ -72,8 +72,8 @@ selection complete_selection(const board& b, const std::vector<offered_cable>& o
 struct select_options {
     std::vector<net_pin> lost;  // pins no cable can reach, left out
     double time_limit{300.0};   // s
-    bool settle{};              // stop early at a routing that leaves pins out, for a new try with more cables
-    selection start;            // a routing of the same cables to work from, or an empty one
+    bool nearby{};              // only a short search near the start
+    selection start;            // a routing of the same cables to improve on, or an empty one
     std::function<void(const selection&)> on_better;
     std::function<bool()> stop;  // asked all along; true ends the search with the best so far
 };

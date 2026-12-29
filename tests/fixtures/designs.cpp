@@ -52,6 +52,13 @@ nlohmann::json design_json(const std::string& name)
 
 board design_board(const std::string& name) { return build_board(parse_design(design_json(name)), fab_library()); }
 
+board patient_board(const nlohmann::json& design)
+{
+    board b = build_board(parse_design(design), fab_library());
+    b.params.searchPatience = b.params.milpTimeLimit = 1e4;
+    return b;
+}
+
 const part& part_called(const board& b, const std::string& id)
 {
     return find_in(b.parts, "part " + id, [&](const part& pt) { return pt.id == id; });
@@ -68,12 +75,14 @@ const solution& solved(const std::string& name)
         std::map<std::string, std::future<solution>> running;
         const std::map<std::string, nlohmann::json> tetra_pins{{"tetra_four_pin_hinge", {nullptr, nullptr, nullptr, 4}},
                                                                {"tetra_five_pin", {5, 5, 5, 5, 5, 5}}};
-        for (const char* design : {"tetra", "cube", "three_net"})
-            running[design] = std::async(std::launch::async, [design = std::string{design}] { return solve(design_board(design)); });
+        const auto run = [&](const std::string& name, const nlohmann::json& j) {
+            running[name] = std::async(std::launch::async, [j] { return solve(patient_board(j)); });
+        };
+        for (const char* design : {"tetra", "cube", "three_net"}) run(design, design_json(design));
         for (const auto& [name, pins] : tetra_pins) {
             nlohmann::json j = design_json("tetra");
             j["jointPins"] = pins;
-            running[name] = std::async(std::launch::async, [j] { return solve(build_board(parse_design(j), fab_library())); });
+            run(name, j);
         }
         std::map<std::string, solution> out;
         for (auto& [design, result] : running) out.emplace(design, result.get());

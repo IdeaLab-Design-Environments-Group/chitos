@@ -2,6 +2,7 @@
 import { addNet, addPart, assignPad } from "../../src/design/design-commands.js";
 import type { Design } from "../../src/schema/design.js";
 import { fitsOnTile } from "../../src/design/placed-components.js";
+import { distance, middleOf } from "../../src/geometry/outline.js";
 import { area, inPolygon } from "../../src/geometry/polygon.js";
 import type { Tile, Vec2 } from "../../src/schema/route-result.js";
 
@@ -92,8 +93,8 @@ export function placeCircuit(design: Design, faces: readonly Tile[], circuit: re
 }
 
 function spots({ flat }: Tile): Vec2[] {
-  const [mx, my] = [0, 1].map((k) => flat.reduce((sum, p) => sum + p[k]!, 0) / flat.length) as [number, number];
+  const middle = middleOf(flat);
   const steps = Array.from({ length: 2 * REACH + 1 }, (_, i) => STEP * (i - REACH));
-  const away = ([x, y]: Vec2): number => Math.hypot(x - mx, y - my);
-  return steps.flatMap((x) => steps.map((y): Vec2 => [mx + x, my + y])).filter((p) => inPolygon(flat, p)).sort((a, b) => away(a) - away(b));
+  return steps.flatMap((x) => steps.map((y): Vec2 => [middle[0] + x, middle[1] + y]))
+    .filter((p) => inPolygon(flat, p)).sort((a, b) => distance(middle, a) - distance(middle, b));
 }

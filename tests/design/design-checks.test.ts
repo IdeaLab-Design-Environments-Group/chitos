@@ -27,6 +27,13 @@ describe("partProblems", () => {
   });
 });
 
+it("looks at the parts again after an edit and on other tiles", () => {
+  expect(partProblems(pair, faces).size).toBe(0);
+  expect([...partProblems(movePart(pair, "D1", 0, [31, 10]), faces).keys()]).toEqual(["D1", "D2"]);
+  expect([...partProblems(pair, []).values()]).toEqual(["there is no tile 0", "there is no tile 0"]);
+  expect(partProblems(pair, faces).size).toBe(0);
+});
+
 describe("routeBlocker", () => {
   it("asks for parts, then for a net between them", () => {
     expect(routeBlocker(empty, faces)).toBe("There are no parts yet.");

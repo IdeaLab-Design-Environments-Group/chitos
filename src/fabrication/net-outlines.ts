@@ -1,3 +1,4 @@
+import { offsetBy } from "../geometry/outline.js";
 import type { ComponentPad, RoutedComponent, Vec2 } from "../schema/route-result.js";
 
 /** Rounded bar centred at `centre`, `length` along `dir` */
@@ -8,27 +9,21 @@ export function stadium(centre: Vec2, dir: Vec2, length: number, width: number):
   return [1, -1].flatMap((end) => Array.from({ length: steps + 1 }, (_, i): Vec2 => {
     const a = -Math.PI / 2 + (Math.PI * i) / steps;
     const u = (half + Math.cos(a) * r) * end;
-    const v = Math.sin(a) * r * end;
-    return [centre[0] + dir[0] * u - dir[1] * v, centre[1] + dir[1] * u + dir[0] * v];
+    return offsetBy(centre, dir, u, Math.sin(a) * r * end);
   }));
 }
 
-/** A rectangle in a part's own frame, on its tile */
-function box({ bodyCentre, axis }: RoutedComponent, x0: number, x1: number, y0: number, y1: number, centre: Vec2 = bodyCentre): Vec2[] {
-  const at = (x: number, y: number): Vec2 => [centre[0] + axis[0] * x - axis[1] * y, centre[1] + axis[1] * x + axis[0] * y];
-  return [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+/** A rectangle about `centre`, reaching so far each way along `axis` and to its left */
+function box(centre: Vec2, axis: Vec2, [x0, x1]: Vec2, [y0, y1]: Vec2): Vec2[] {
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => offsetBy(centre, axis, x!, y!));
 }
+
+const boxOf = (centre: Vec2, axis: Vec2, [length, width]: Vec2): Vec2[] => box(centre, axis, [-length / 2, length / 2], [-width / 2, width / 2]);
 
 /** The room a part takes, pads included */
-export function courtyard(part: RoutedComponent): Vec2[] {
-  const [w, h] = [part.body[0] / 2, part.body[1] / 2];
-  return box(part, -w, w, -h, h);
-}
+export const courtyard = ({ bodyCentre, axis, body }: RoutedComponent): Vec2[] => boxOf(bodyCentre, axis, body);
 
-export function padOutline(part: RoutedComponent, pad: ComponentPad): Vec2[] {
-  const [w, h] = [pad.size[0] / 2, pad.size[1] / 2];
-  return box(part, -w, w, -h, h, pad.pos);
-}
+export const padOutline = ({ axis }: RoutedComponent, { pos, size }: ComponentPad): Vec2[] => boxOf(pos, axis, size);
 
 /** Pads reaching this far into the middle of the courtyard are under the body */
 const MIDDLE = 0.2;
@@ -53,7 +48,7 @@ export function bodyOutline(part: RoutedComponent): Vec2[] {
       const down = Math.min(h, ...between.filter((r) => r.up <= r.down).map((r) => r.down));
       const area = (right + left) * (up + down);
       if (Math.min(up, down) < MIDDLE * h || area <= best.area) continue;
-      best = { area, outline: box(part, -left, right, -down, up) };
+      best = { area, outline: box(bodyCentre, axis, [-left, right], [-down, up]) };
     }
   }
   return best.outline;

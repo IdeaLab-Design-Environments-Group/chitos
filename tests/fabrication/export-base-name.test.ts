@@ -9,8 +9,6 @@ describe("fabrication/export-base-name", () => {
   });
 
   it("takes only the last path segment: the viewer reports where a model came from", () => {
-    // `../examples/house.fkld` is what the bundled house arrives as. It used to put `../` entries in the zip
-    // and save the file as `_examples_house.zip`.
     expect(exportBaseName("../examples/house.fkld")).toBe("house");
     expect(exportBaseName("./examples/house.fkld")).toBe("house");
     expect(exportBaseName("C:\\Users\\sedat\\kiri\\house.fkld")).toBe("house");
@@ -27,7 +25,6 @@ describe("fabrication/export-base-name", () => {
   });
 
   it("turns Turkish letters into plain ASCII rather than dropping them", () => {
-    // The zip writer does not mark names as UTF-8, so an accented name reads garbled in some extractors.
     expect(exportBaseName("ev şablonu.fkld")).toBe("ev-sablonu");
     expect(exportBaseName("İğne ışık çöl.fkld")).toBe("Igne-isik-col");
     expect(exportBaseName("üzüm.fold")).toBe("uzum");

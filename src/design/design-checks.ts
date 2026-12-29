@@ -4,8 +4,19 @@ import { fabFootprint, wireable } from "../parts/fab-library.js";
 import { fitsOnTile } from "./placed-components.js";
 import type { Joint, RouteResult, Tile } from "../schema/route-result.js";
 
-/** Why parts cannot stay as they are, by part id */
-export function partProblems(design: Design, faces: readonly Tile[]): Map<string, string> {
+type Problems = ReadonlyMap<string, string>;
+const known = new WeakMap<Design, { faces: readonly Tile[]; problems: Problems }>();
+
+/** Why parts cannot stay as they are, by part id. Found once per design, as every change of the page asks again. */
+export function partProblems(design: Design, faces: readonly Tile[]): Problems {
+  const last = known.get(design);
+  if (last?.faces === faces) return last.problems;
+  const problems = findProblems(design, faces);
+  known.set(design, { faces, problems });
+  return problems;
+}
+
+function findProblems(design: Design, faces: readonly Tile[]): Problems {
   const problems = new Map<string, string>();
   for (const part of design.parts) {
     const place = fitsOnTile(design, faces, part);

@@ -1,7 +1,8 @@
+import { distance, middleOf, offsetBy } from "../geometry/outline.js";
 import { cableSizes } from "../threading/cable-geometry.js";
 import type { Design } from "../schema/design.js";
 import { drillings } from "./export-drill.js";
-import { LabelRoom } from "./export-labels.js";
+import { LabelRoom, ROOMY } from "./export-labels.js";
 import { cutLength, END_ALLOWANCE } from "./export-lists.js";
 import { circle, escapeMarkup, label, line, type Page, pageAround, polygon, tag } from "./export-markup.js";
 import { bodyOutline, courtyard, padOutline } from "./net-outlines.js";
@@ -13,8 +14,6 @@ const NAME_SIZE = 3.2;
 const NO_COLOR = "#555555";
 const HOLE_COLOR = "#c62828";
 const PIN_COLOR = "#d4a72c";
-/** Shorter side of a part whose name fits on it */
-const ROOMY = 6;
 
 const STYLE = `
 @page { size: A4; margin: 12mm; }
@@ -37,8 +36,6 @@ ol { margin: 0; padding-left: 6mm; }
 @media print { body { padding: 0; } }
 `;
 
-const middle = (a: Vec2, b: Vec2): Vec2 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-
 /** The straight stretches of a cable */
 function runsOf({ steps }: ThreadCable): { a: Vec2; b: Vec2; under: boolean }[] {
   return steps.flatMap((step, i) => (step.action === "lay" && i > 0
@@ -60,7 +57,6 @@ function drawPart(page: Page, part: RoutedComponent): string[] {
   return [...pads, polygon(page, bodyOutline(part), { fill: "#e2e5ea", "fill-opacity": 0.7, stroke: "#8b93a1", "stroke-width": 0.2 })];
 }
 
-
 function drawTile(page: Page, scene: NetScene, i: number): string[] {
   return [
     polygon(page, scene.faces[i]!.plate, { class: "tile", fill: "#f6f7f9", stroke: "#8b93a1", "stroke-width": 0.3 }),
@@ -80,7 +76,7 @@ function cableDrawing(scene: NetScene, cable: ThreadCable, color: string): strin
   const room = new LabelRoom(scene.faces[face]!.plate);
   const parts = scene.components.filter((c) => c.face === face);
   const holes = drillings(scene).filter((h) => h.face === face);
-  const used = holes.filter((h) => cable.steps.some(({ at }) => Math.hypot(h.pos[0] - at.pos[0], h.pos[1] - at.pos[1]) < 1e-3));
+  const used = holes.filter((h) => cable.steps.some(({ at }) => distance(h.pos, at.pos) < 1e-3));
   for (const part of parts) room.block(courtyard(part));
   for (const { pos, diameter } of holes) room.block([pos], diameter / 2);
   for (const { a, b } of runsOf(cable)) room.block([a, b], wireRadius);
@@ -117,15 +113,15 @@ function cableDrawing(scene: NetScene, cable: ThreadCable, color: string): strin
 function overviewDrawing(scene: NetScene, cables: readonly ThreadCable[], color: string): string {
   const page = pageAround(scene.faces.flatMap((f) => f.flat), 2);
   const size = Math.max(NAME_SIZE, Math.max(page.width, page.height) / 45);
-  const rooms = scene.faces.map((_, i) => new LabelRoom(scene.faces[i]!.plate));
+  const rooms = scene.faces.map((face) => new LabelRoom(face.plate));
   for (const cable of cables) for (const { a, b } of runsOf(cable)) rooms[cable.steps[0]!.at.face]!.block([a, b], 0.8);
   const numbers = cables.flatMap((cable, i) => {
-    const [longest] = runsOf(cable).map(({ a, b }) => ({ a, b, length: Math.hypot(b[0] - a[0], b[1] - a[1]) })).sort((p, q) => q.length - p.length);
+    const [longest] = runsOf(cable).sort((p, q) => distance(q.a, q.b) - distance(p.a, p.b));
     if (!longest) return [];
-    const { a, b, length } = longest;
-    const [x, y] = middle(a, b);
-    const across: Vec2 = [-(b[1] - a[1]) / (length || 1), (b[0] - a[0]) / (length || 1)];
-    const spots = [1, -1, 1.7, -1.7].map((s): Vec2 => [x + across[0] * s * size, y + across[1] * s * size]);
+    const { a, b } = longest;
+    const length = distance(a, b) || 1;
+    const along: Vec2 = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    const spots = [1, -1, 1.7, -1.7].map((s) => offsetBy(middleOf([a, b]), along, 0, s * size));
     const text = String(i + 1);
     return label(page, text, rooms[cable.steps[0]!.at.face]!.place({ text, size, spots }), size, [1, 0], { "font-weight": "bold" });
   });

@@ -6,9 +6,8 @@ import type { Design } from "../../src/schema/design.js";
 import { CIRCUIT_EXAMPLES, type Example, modelOf, TRACEFORM_1_EXAMPLES } from "../../src/design/examples.js";
 import type { TileSet } from "../../src/schema/route-result.js";
 import { importMesh } from "../../src/mesh/mesh-import.js";
-import { type MadeTiles, makeTiles } from "../../src/engine/make-tiles.js";
 import { CIRCUITS, placeCircuit } from "./circuits.js";
-import { loadCore } from "../load-core.js";
+import { tilesFrom } from "../load-core.js";
 import { modelPictures, type Pictures } from "./model-pictures.js";
 
 const MODELS = resolve(import.meta.dirname, "../../public/examples/models");
@@ -29,10 +28,8 @@ export async function makeExample(example: Example): Promise<MadeExample> {
   const { slug, title } = example;
   const file = `${modelOf(example)}.stl`;
   const mesh = await importMesh(file, new Uint8Array(readFileSync(resolve(MODELS, file))));
-  const input = { mesh, longestEdge: DEFAULT_LONGEST_EDGE, maxTiles: TRACEFORM_1_EXAMPLES.includes(example) ? FULL_DETAIL : DEFAULT_MAX_TILES };
-  const made = JSON.parse(makeTiles(await loadCore(), JSON.stringify(input))) as MadeTiles | { error: string };
-  if ("error" in made) throw new Error(`${title}: ${made.error}`);
-  const { tiles, pattern } = made;
+  const maxTiles = TRACEFORM_1_EXAMPLES.includes(example) ? FULL_DETAIL : DEFAULT_MAX_TILES;
+  const { tiles, pattern } = await tilesFrom(title, { mesh, longestEdge: DEFAULT_LONGEST_EDGE, maxTiles });
   const bare = newDesign(title, pattern);
   const circuit = CIRCUITS[slug];
   const design = circuit ? withPins(placeCircuit(bare, tiles.faces, circuit), tiles)

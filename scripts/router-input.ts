@@ -1,10 +1,8 @@
 /** Prints a saved .fkld as input for `build/chitos route`: vite-node scripts/router-input.ts lamp.fkld > design.json */
 import { readFileSync } from "node:fs";
 import { parseDesign, withConnectors } from "../src/design/design-io.js";
-import { type MadeTiles, makeTiles } from "../src/engine/make-tiles.js";
-import { loadCore } from "./load-core.js";
+import { tilesFrom } from "./load-core.js";
 
 const opened = parseDesign(readFileSync(process.argv[2]!, "utf8"));
-const made = JSON.parse(makeTiles(await loadCore(), JSON.stringify({ pattern: opened.design.pattern }))) as MadeTiles | { error: string };
-if ("error" in made) throw new Error(made.error);
-process.stdout.write(`${JSON.stringify(withConnectors(opened, made.tiles.joints))}\n`);
+const { tiles } = await tilesFrom(opened.design.name, { pattern: opened.design.pattern });
+process.stdout.write(`${JSON.stringify(withConnectors(opened, tiles.joints))}\n`);

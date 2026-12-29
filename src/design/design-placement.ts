@@ -1,16 +1,16 @@
 import type { Design, DesignPart } from "../schema/design.js";
+import { between, offsetBy } from "../geometry/outline.js";
 import { type Check, fabFootprint } from "../parts/fab-library.js";
-import { fitsOnTile, tileAt } from "./placed-components.js";
+import { oneTurn } from "./design-commands.js";
+import { axisOf, fitsOnTile, middleOfBox, tileAt } from "./placed-components.js";
 import type { RoutedComponent, Tile, Vec2 } from "../schema/route-result.js";
 
 /** Halvings on the way to a spot that is taken, to about 1/250 of the distance */
 const SLIDE_STEPS = 8;
 
-function centreOffset({ footprint, rot }: DesignPart): Vec2 {
-  const { min, max } = fabFootprint(footprint)?.courtyard ?? { min: [0, 0], max: [0, 0] };
-  const [x, y] = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2];
-  const angle = (rot * Math.PI) / 180;
-  return [x * Math.cos(angle) - y * Math.sin(angle), x * Math.sin(angle) + y * Math.cos(angle)];
+function centreOffset(part: DesignPart): Vec2 {
+  const footprint = fabFootprint(part.footprint);
+  return footprint ? offsetBy([0, 0], axisOf(part), ...middleOfBox(footprint.courtyard)) : [0, 0];
 }
 
 /** Middle of the room a part takes. Its origin can be at one end, or outside. */
@@ -34,7 +34,7 @@ export function placePart(design: Design, faces: readonly Tile[], part: DesignPa
 /** Moves a part's middle towards a point, as far as it fits */
 export function slideTo(design: Design, faces: readonly Tile[], part: DesignPart, target: Vec2): DesignPart {
   const from = centreOf(part);
-  const at = (share: number) => placePart(design, faces, part, [from[0] + share * (target[0] - from[0]), from[1] + share * (target[1] - from[1])]);
+  const at = (share: number) => placePart(design, faces, part, between(from, target, share));
   const there = at(1);
   if (there.check.ok) return there.part;
   let best = part;
@@ -49,8 +49,7 @@ export function slideTo(design: Design, faces: readonly Tile[], part: DesignPart
 }
 
 export function turned(part: DesignPart, degrees: number): DesignPart {
-  const rot = (((part.rot + degrees) % 360) + 360) % 360;
-  return centredAt({ ...part, rot }, centreOf(part));
+  return centredAt({ ...part, rot: oneTurn(part.rot + degrees) }, centreOf(part));
 }
 
 /** Turns a part about its middle by `degrees`, or by the next multiple of it that fits. Null if none does. */
@@ -87,9 +86,9 @@ export interface PickedPad {
 
 /** The pad within `reach` of a point. Pads without a name only hold the part down. */
 export function padAtPoint(components: readonly RoutedComponent[], point: Vec2, reach: number): PickedPad | null {
-  const pads = components.flatMap((c) => c.pads.filter((pad) => pad.name !== "").map((pad) => ({ ...pad, part: c.id, axis: c.axis })));
-  const pad = nearest(pads, (p) => outside(point, p.pos, p.axis, p.size), reach);
-  return pad && { part: pad.part, pad: pad.name, net: pad.net };
+  const pads = components.flatMap((part) => part.pads.filter((pad) => pad.name !== "").map((pad) => ({ part, pad })));
+  const found = nearest(pads, ({ part, pad }) => outside(point, pad.pos, part.axis, pad.size), reach);
+  return found && { part: found.part.id, pad: found.pad.name, net: found.pad.net };
 }
 
 function nearest<T>(items: readonly T[], distance: (item: T) => number, reach: number): T | null {

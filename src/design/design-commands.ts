@@ -43,7 +43,7 @@ export function newDesign(name: string, pattern: readonly PatternTile[]): Design
   };
 }
 
-const oneTurn = (degrees: number): number => ((degrees % 360) + 360) % 360;
+export const oneTurn = (degrees: number): number => ((degrees % 360) + 360) % 360;
 
 /** Lowest free id for a footprint, such as D3 */
 export function nextPartId(parts: readonly DesignPart[], footprint: string): string {
@@ -51,9 +51,10 @@ export function nextPartId(parts: readonly DesignPart[], footprint: string): str
   return firstFree(prefix, parts.map((p) => p.id));
 }
 
-function firstFree(prefix: string, taken: readonly string[]): string {
+function firstFree(prefix: string, names: readonly string[]): string {
+  const taken = new Set(names);
   let n = 1;
-  while (taken.includes(`${prefix}${n}`)) n++;
+  while (taken.has(`${prefix}${n}`)) n++;
   return `${prefix}${n}`;
 }
 
@@ -82,8 +83,8 @@ export function removePart(design: Design, id: string): Design {
 /** Adds a net in the next free colour, named N1, N2... unless a name is given */
 export function addNet(design: Design, name?: string): Design {
   const names = design.nets.map((n) => n.name);
-  const net = { name: name === undefined ? firstFree("N", names) : freeNetName(name, names), color: nextNetColour(design.nets.map((n) => n.color)) };
-  return { ...design, nets: [...design.nets, net] };
+  const color = nextNetColour(design.nets.map((n) => n.color));
+  return { ...design, nets: [...design.nets, { name: name === undefined ? firstFree("N", names) : freeNetName(name, names), color }] };
 }
 
 export function renameNet(design: Design, from: string, to: string): Design {
@@ -126,7 +127,12 @@ export function setJointPins(design: Design, joint: number, pins: number | null)
     throw new AppError("create", `a connector has ${MIN_JOINT_PINS} to ${MAX_JOINT_PINS} pins`);
   }
   const count = Math.max(design.jointPins.length, joint + 1);
-  const jointPins = Array.from({ length: count }, (_, i) => (i === joint ? pins : design.jointPins[i] ?? null));
+  return withJointPins(design, Array.from({ length: count }, (_, i) => (i === joint ? pins : design.jointPins[i] ?? null)));
+}
+
+/** Automatic joints at the end are left out */
+export function withJointPins(design: Design, pins: Design["jointPins"]): Design {
+  const jointPins = [...pins];
   while (jointPins.at(-1) === null) jointPins.pop();
   return { ...design, jointPins };
 }

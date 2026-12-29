@@ -1,8 +1,8 @@
 /** Designs as FKLD files, with the circuit in FKLD's circuit extension, and the autosaved draft */
 import circuit from "fkld/dist/extensions/circuit/index.js";
 import { AppError } from "../base/errors.js";
-import { DEFAULT_LONGEST_EDGE, MAX_JOINT_PINS, MIN_JOINT_PINS, newDesign } from "./design-commands.js";
-import type { Design, PatternTile } from "../schema/design.js";
+import { DEFAULT_LONGEST_EDGE, MAX_JOINT_PINS, MIN_JOINT_PINS, newDesign, withJointPins } from "./design-commands.js";
+import type { Design, DesignNet, PatternTile } from "../schema/design.js";
 import { fabFootprint } from "../parts/fab-library.js";
 import { edgeOfSide, facesWithoutFlatEdges, type FoldFile, foldPattern, sideOfEdge, type TileSideRef, tilesOfFaces, withLongestSide, withoutStraightCorners } from "./fkld-pattern.js";
 import { nextNetColour } from "./net-palette.js";
@@ -25,6 +25,11 @@ export interface OpenedDesign {
   result: RouteResult | null;
 }
 
+/** Parts, nets and pads as the circuit extension names them */
+const circuitOf = ({ parts, nets, pads, params }: Design) => ({
+  parts: parts.map(({ tile, ...part }) => ({ ...part, face: tile })), nets, pads, ...(params && { params }),
+});
+
 /** `result` is a routing of this very design */
 export function serializeDesign(design: Design, { faces, joints }: Pick<TileSet, "faces" | "joints">, result: RouteResult | null = null): string {
   const file: FoldFile = {
@@ -37,14 +42,11 @@ export function serializeDesign(design: Design, { faces, joints }: Pick<TileSet,
   };
   return JSON.stringify(circuit.set(file, {
     ...circuit.empty(),
-    parts: design.parts.map(({ tile, ...part }) => ({ ...part, face: tile })),
-    nets: design.nets,
-    pads: design.pads,
+    ...circuitOf(design),
     connectors: joints.flatMap(({ faceA, sideA }, i) => {
       const pins = design.jointPins[i] ?? null;
       return pins === null ? [] : [{ edge: edgeOfSide(file, { tile: faceA, side: sideA }), pins }];
     }),
-    ...(design.params && { params: design.params }),
     ...(result && { routing: { router: ROUTER, result } }),
   }));
 }
@@ -106,15 +108,18 @@ function readCircuit(file: object): circuit.Circuit | null {
 
 function designOf(name: string, pattern: readonly PatternTile[], block: circuit.Circuit): Design {
   const parts = block.parts.map(({ id, footprint, face, pos, rot }) => ({ id, footprint, tile: face, pos, rot }));
-  const nets = block.nets.reduce<{ name: string; color: string }[]>((all, net) => [...all, { name: net.name, color: net.color ?? nextNetColour(all.map((n) => n.color)) }], []);
-  parts.forEach((p) => {
-    if (!fabFootprint(p.footprint)) fail(`the footprint "${p.footprint}" of ${p.id} is not in the fab library`);
-  });
-  block.pads.forEach(({ part, pad }) => {
-    const { footprint } = parts.find((p) => p.id === part)!;
+  const nets: DesignNet[] = [];
+  for (const { name: net, color } of block.nets) nets.push({ name: net, color: color ?? nextNetColour(nets.map((n) => n.color)) });
+  const pads = block.pads.map(({ part, pad, net }) => ({ part, pad, net }));
+  for (const { id, footprint } of parts) {
+    if (!fabFootprint(footprint)) fail(`the footprint "${footprint}" of ${id} is not in the fab library`);
+  }
+  const footprints = new Map(parts.map((p) => [p.id, p.footprint]));
+  for (const { part, pad } of pads) {
+    const footprint = footprints.get(part)!;
     if (!fabFootprint(footprint)!.pads.some((p) => p.name === pad)) fail(`${footprint} (${part}) has no pad "${pad}"`);
-  });
-  return { ...newDesign(name, pattern), parts, nets, pads: block.pads.map(({ part, pad, net }) => ({ part, pad, net })), ...(block.params && { params: block.params }) };
+  }
+  return { ...newDesign(name, pattern), parts, nets, pads, ...(block.params && { params: block.params }) };
 }
 
 /** Another router's result, or one of another version, is left aside: the design can be routed again */
@@ -129,21 +134,16 @@ function resultOf({ routing }: circuit.Circuit, { pattern }: Design): RouteResul
 function readEarlyDesign(json: Record<string, unknown>): OpenedDesign {
   if (!Array.isArray(json.pattern)) fail("it was saved without its tiles by an early version. Open its model file again");
   const pattern = (json.pattern as PatternTile[]).map(({ flat, folded }) => ({ flat, folded: folded.map(([x, y, z]) => [x, -y, -z] as const) }));
-  const { parts, nets, pads, params, jointPins } = json as unknown as Design;
-  const block = readCircuit({
-    faces_vertices: pattern,
-    [circuit.KEY]: { ...circuit.empty(), parts: parts.map(({ tile, ...part }) => ({ ...part, face: tile })), nets, pads, ...(params && { params }) },
-  })!;
-  return { design: { ...designOf(String(json.name), pattern, block), jointPins }, connectors: [], result: null };
+  const early = json as unknown as Design;
+  const block = readCircuit({ faces_vertices: pattern, [circuit.KEY]: { ...circuit.empty(), ...circuitOf(early) } })!;
+  return { design: { ...designOf(String(json.name), pattern, block), jointPins: early.jointPins }, connectors: [], result: null };
 }
 
 /** Puts the chosen connector sizes on the joints their sides belong to */
 export function withConnectors({ design, connectors }: OpenedDesign, joints: readonly Joint[]): Design {
   if (connectors.length === 0) return design;
   const pinsAt = new Map(connectors.map(({ tile, side, pins }) => [`${tile} ${side}`, pins]));
-  const jointPins = joints.map((j) => pinsAt.get(`${j.faceA} ${j.sideA}`) ?? pinsAt.get(`${j.faceB} ${j.sideB}`) ?? null);
-  while (jointPins.at(-1) === null) jointPins.pop();
-  return { ...design, jointPins };
+  return withJointPins(design, joints.map((j) => pinsAt.get(`${j.faceA} ${j.sideA}`) ?? pinsAt.get(`${j.faceB} ${j.sideB}`) ?? null));
 }
 
 /** Throws AppError("io") if the browser has no room for it. */

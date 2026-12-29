@@ -1,4 +1,5 @@
 /** The tiles of a pattern as FOLD vertices, edges and faces, and back */
+import { distance, sidesOf } from "../geometry/outline.js";
 import type { PatternTile } from "../schema/design.js";
 import type { Tile, Vec2, Vec3 } from "../schema/route-result.js";
 
@@ -41,8 +42,7 @@ export function foldPattern(pattern: readonly PatternTile[], faces: readonly Til
   const rings = pattern.map((t) => t.flat.map((p, k) => vertexOf(p, t.folded[k]!)));
 
   const edges = new Map<string, { ends: [number, number]; assignment: string; angle: number | null; cut: string | null }>();
-  rings.forEach((ring, i) => ring.forEach((a, k) => {
-    const b = ring[(k + 1) % ring.length]!;
+  rings.forEach((ring, i) => sidesOf(ring).forEach(([a, b], k) => {
     if (edges.has(edgeKey(a, b))) return;
     const { kind, partnerFace } = faces[i]!.sides[k]!;
     const angle = kind === "hinge" ? foldAngle(faces, i, partnerFace) : null;
@@ -74,8 +74,7 @@ function foldAngle(faces: readonly Tile[], a: number, b: number): number {
 }
 
 export function edgeOfSide({ edges_vertices = [], faces_vertices = [] }: FoldFile, { tile, side }: TileSideRef): number {
-  const ring = faces_vertices[tile]!;
-  const key = edgeKey(ring[side]!, ring[(side + 1) % ring.length]!);
+  const key = edgeKey(...sidesOf(faces_vertices[tile]!)[side]!);
   return edges_vertices.findIndex(([a, b]) => edgeKey(a, b) === key);
 }
 
@@ -83,7 +82,7 @@ export function edgeOfSide({ edges_vertices = [], faces_vertices = [] }: FoldFil
 export function sideOfEdge({ edges_vertices = [], faces_vertices = [] }: FoldFile, edge: number): TileSideRef | null {
   const key = edgeKey(...edges_vertices[edge]!);
   for (const [tile, ring] of faces_vertices.entries()) {
-    const side = ring.findIndex((a, k) => edgeKey(a, ring[(k + 1) % ring.length]!) === key);
+    const side = sidesOf(ring).findIndex(([a, b]) => edgeKey(a, b) === key);
     if (side >= 0) return { tile, side };
   }
   return null;
@@ -103,8 +102,8 @@ export function facesWithoutFlatEdges({ edges_vertices = [], edges_assignment = 
   const group = faces_vertices.map((_, i) => i);
   const find = (i: number): number => (group[i] === i ? i : (group[i] = find(group[i]!)));
   const seen = new Map<string, number>();
-  faces_vertices.forEach((ring, i) => ring.forEach((a, k) => {
-    const key = edgeKey(a, ring[(k + 1) % ring.length]!);
+  faces_vertices.forEach((ring, i) => sidesOf(ring).forEach(([a, b]) => {
+    const key = edgeKey(a, b);
     if (!flatEdges.has(key)) return;
     const other = seen.get(key);
     if (other === undefined) seen.set(key, i);
@@ -120,7 +119,7 @@ export function facesWithoutFlatEdges({ edges_vertices = [], edges_assignment = 
 
 /** The one ring round some faces, or null if they have a hole or touch themselves */
 function outlineOf(rings: readonly (readonly number[])[]): number[] | null {
-  const sides = rings.flatMap((ring) => ring.map((a, k) => [a, ring[(k + 1) % ring.length]!] as const));
+  const sides = rings.flatMap(sidesOf<number>);
   const inside = new Set(sides.map(([a, b]) => `${a} ${b}`));
   const rim = sides.filter(([a, b]) => !inside.has(`${b} ${a}`));
   const next = new Map(rim);
@@ -151,8 +150,7 @@ export function withoutStraightCorners(pattern: readonly PatternTile[]): Pattern
 
 /** Resizes a pattern so that its longest side is `mm` */
 export function withLongestSide(pattern: readonly PatternTile[], mm: number): PatternTile[] {
-  const longest = Math.max(...pattern.flatMap(({ flat }) => flat.map(([x, y], k) => Math.hypot(flat[(k + 1) % flat.length]![0] - x, flat[(k + 1) % flat.length]![1] - y))));
-  const by = mm / longest;
+  const by = mm / Math.max(...pattern.flatMap(({ flat }) => sidesOf(flat).map(([a, b]) => distance(a, b))));
   return pattern.map(({ flat, folded }) => ({
     flat: flat.map(([x, y]): Vec2 => [x * by, y * by]),
     folded: folded.map(([x, y, z]): Vec3 => [x * by, y * by, z * by]),

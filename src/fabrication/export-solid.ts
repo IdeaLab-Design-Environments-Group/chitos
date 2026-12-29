@@ -25,12 +25,11 @@ type Floor = ((p: Vec2) => number) | null;
 
 /** A plate with everything upright: holes go right through and blocks hang from its underside */
 function plateSolid(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[], seats: readonly Seat[]): Triangle[] {
-  const outlines = [outline, ...holes, ...seats.map((s) => s.outline), ...seats.flatMap((s) => (s.gap ? [s.gap] : []))];
-  const { cells, edges } = splitIntoCells(outlines);
-  const gapAt = seats.map((s, i) => (s.gap ? 1 + holes.length + seats.length + seats.slice(0, i).filter((o) => o.gap).length : -1));
+  const { cells, edges } = splitIntoCells([outline, ...holes, ...seats.map((s) => s.outline), ...seats.map((s) => s.gap)]);
+  const firstSeat = 1 + holes.length;
   const floors = cells.map(({ inside }): Floor => {
-    if (!inside[0] || inside.slice(1, 1 + holes.length).some(Boolean)) return null;
-    const seat = seats.find((_, i) => inside[1 + holes.length + i] && !inside[gapAt[i]!]);
+    if (!inside[0] || inside.slice(1, firstSeat).some(Boolean)) return null;
+    const seat = seats.find((_, i) => inside[firstSeat + i] && !inside[firstSeat + seats.length + i]);
     return seat ? (p) => toGrid(seat.floor(p)) : () => 0;
   });
   const floorOf = (cell: number | null): Floor => (cell === null ? null : floors[cell]!);
@@ -45,13 +44,13 @@ function plateSolid(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[
   });
 
   // heights where some patch ends at a corner; a wall there has to stop at each of them
-  const levels = new Map<string, Set<number>>();
+  const levels = new Map<Vec2, Set<number>>();
   for (const { a, b, left, right } of edges) for (const p of [a, b]) for (const cell of [left, right]) {
     const floor = floorOf(cell);
-    if (floor) levels.set(p.join(), (levels.get(p.join()) ?? new Set([TILE_THICK])).add(floor(p)));
+    if (floor) levels.set(p, (levels.get(p) ?? new Set([TILE_THICK])).add(floor(p)));
   }
   const post = (p: Vec2, from: number, to: number): Vec3[] =>
-    [...levels.get(p.join())!].filter((z) => z >= from && z <= to).sort((x, y) => x - y).map((z) => [...p, z]);
+    [...levels.get(p)!].filter((z) => z >= from && z <= to).sort((x, y) => x - y).map((z) => [...p, z]);
   const wall = (a: Vec2, b: Vec2, solid: Floor, beside: Floor): Triangle[] => {
     if (!solid) return [];
     const end = (p: Vec2): number => (beside ? beside(p) : TILE_THICK);
@@ -94,16 +93,21 @@ export function tilesStl({ design, scene }: { design: Pick<Design, "name">; scen
   bytes.set(new TextEncoder().encode(`chitos tiles, mm, outer faces down: ${design.name}`).slice(0, STL_HEADER));
   const view = new DataView(bytes.buffer);
   view.setUint32(STL_HEADER, triangles.length, true);
-  triangles.forEach((triangle, i) => {
-    const corners = triangle.map(([x, y, z]): Vec3 => [x, 0 - y, TILE_THICK - z]) as unknown as Triangle;
-    [normal(corners), ...corners].flat().forEach((v, k) => view.setFloat32(STL_HEADER + 4 + 50 * i + 4 * k, v, true));
+  const turned = ([x, y, z]: Vec3): Vec3 => [x, 0 - y, TILE_THICK - z];
+  triangles.forEach(([a, b, c], i) => {
+    const corners = [turned(a), turned(b), turned(c)] as const;
+    let at = STL_HEADER + 4 + 50 * i;
+    for (const point of [normal(corners), ...corners]) for (const v of point) {
+      view.setFloat32(at, v, true);
+      at += 4;
+    }
   });
   return bytes;
 }
 
 function normal([a, b, c]: Triangle): Vec3 {
-  const [u, v] = [b, c].map((p) => [p[0] - a[0], p[1] - a[1], p[2] - a[2]]) as [number[], number[]];
-  const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!] as const;
-  const length = Math.hypot(...n);
-  return [n[0] / length, n[1] / length, n[2] / length];
+  const [ux, uy, uz, vx, vy, vz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  const [x, y, z] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  const length = Math.hypot(x, y, z);
+  return [x / length, y / length, z / length];
 }

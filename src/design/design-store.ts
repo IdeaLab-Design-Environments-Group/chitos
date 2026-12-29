@@ -136,19 +136,14 @@ export class DesignStore {
   }
 }
 
-export interface ShownRoute {
-  result: RouteResult;
-  /** The parts, their nets or the pins were changed since */
-  outOfDate: boolean;
-}
-
-/** The routing that belongs on the current tiles: the best so far while one is running, else the last one */
-export function shownRoute({ current, routing, routed }: DesignState): ShownRoute | null {
+/**
+ * The routing that belongs on the current tiles: the best so far while one is running, else the last one.
+ * It is out of date once the parts, their nets or the pins were changed.
+ */
+export function shownRoute({ current, routing, routed }: DesignState): { result: RouteResult; outOfDate: boolean } | null {
   if (!current) return null;
-  const made = [
-    ...(routing?.best ? [{ ...routing, result: routing.best }] : []),
-    ...(routed ? [routed] : []),
-  ].find((r) => r.tiles === current.tiles);
+  const best = routing?.best ? { ...routing, result: routing.best } : null;
+  const made = [best, routed].find((r) => r?.tiles === current.tiles);
   return made ? { result: made.result, outOfDate: circuitKey(made) !== circuitKey(current) } : null;
 }
 
@@ -161,27 +156,21 @@ function circuitKey({ design, tiles }: TiledDesign): string {
 
 const coloursOf = ({ nets }: Design): Record<string, string> => Object.fromEntries(nets.map((n) => [n.name, n.color]));
 
+function sceneWith({ design, tiles: { faces, joints } }: TiledDesign, result: RouteResult | null): NetScene {
+  return { faces, joints, components: placeComponents(design), result, colors: coloursOf(design) };
+}
+
 /** The current design with the routing shown on it */
 export function sceneOf(state: DesignState): NetScene | null {
-  const { current } = state;
-  if (!current) return null;
-  const { faces, joints } = current.tiles;
-  return { faces, joints, components: placeComponents(current.design), result: shownRoute(state)?.result ?? null, colors: coloursOf(current.design) };
+  return state.current && sceneWith(state.current, shownRoute(state)?.result ?? null);
 }
 
 /** The tiles alone, without anything electrical */
 export const shapeScene = ({ faces, joints }: TileSet): NetScene => ({ faces, joints, components: [], result: null, colors: {} });
 
 /** As sceneOf, with the parts where they were when the finished routing was made */
-export function threadingScene(state: DesignState): NetScene | null {
-  const { current, routed } = state;
-  if (!current) return null;
-  const { faces, joints } = current.tiles;
-  const made = routed?.tiles === current.tiles ? routed : null;
-  return {
-    faces, joints,
-    components: placeComponents(made?.design ?? current.design),
-    result: made?.result ?? null,
-    colors: { ...(made && coloursOf(made.design)), ...coloursOf(current.design) },
-  };
+export function threadingScene({ current, routed }: DesignState): NetScene | null {
+  if (!current || routed?.tiles !== current.tiles) return current && sceneWith(current, null);
+  const scene = sceneWith(routed, routed.result);
+  return { ...scene, colors: { ...scene.colors, ...coloursOf(current.design) } };
 }

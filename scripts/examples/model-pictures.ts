@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { PatternTile } from "../../src/schema/design.js";
+import { sidesOf } from "../../src/geometry/outline.js";
 import { printedTiles } from "../../src/fabrication/printed-tile.js";
 import type { Tile, Vec2 } from "../../src/schema/route-result.js";
 import { FLAT_CLOTH_COLOR, FLAT_TILE_COLOR, HINGE_COLOR, OPEN_COLOR, SEAM_COLOR } from "../../src/viewer/net-shapes.js";
@@ -55,9 +56,10 @@ function flatPicture(tiles: readonly Tile[]): string {
     boundary: `class="open" stroke="${OPEN_COLOR}" stroke-width="1.4"`,
     hinge: `class="hinge" stroke="${HINGE_COLOR}" stroke-width="1"`,
   };
-  const lines = tiles.flatMap(({ id, flat, sides }) => sides.flatMap(({ kind, partnerFace }, k) => {
+  const lines = tiles.flatMap(({ id, flat, sides }) => sidesOf(flat).flatMap((side, k) => {
+    const { kind, partnerFace } = sides[k]!;
     if (kind === "hinge" && partnerFace < id) return [];
-    const [[x1, y1], [x2, y2]] = [at(flat[k]!).split(","), at(flat[(k + 1) % flat.length]!).split(",")];
+    const [[x1, y1], [x2, y2]] = side.map((p) => at(p).split(",")) as [string[], string[]];
     return [`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${looks[kind]}/>`];
   }));
   const shape = (kind: string, outline: readonly Vec2[], fill: string): string => `<polygon class="${kind}" points="${outline.map(at).join(" ")}" fill="${fill}"/>`;

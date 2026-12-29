@@ -1,16 +1,9 @@
 /** The fab parts under their KiCad names: pads and courtyards in mm, y up, about the part's origin. */
 import table from "./fab-parts.generated.json";
-import type { Side, Vec2 } from "../schema/route-result.js";
+import type { ComponentPad, Vec2 } from "../schema/route-result.js";
 
-export interface FabPad {
-  /** As in the footprint, so several pads can share one. Empty on a pad that only holds the part down. */
-  name: string;
-  pos: Vec2;
-  size: Vec2;
-  round: boolean;
-  /** Side a cable is soldered from */
-  side: Side;
-}
+/** Named as in the footprint, so several pads can share a name. Empty on a pad that only holds the part down. */
+export type FabPad = Omit<ComponentPad, "net">;
 
 export interface Box {
   min: Vec2;

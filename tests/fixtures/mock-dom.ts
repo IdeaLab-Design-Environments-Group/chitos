@@ -1,60 +1,70 @@
 type Listener = (event: any) => void;
 
-class MockClassList {
-  private readonly names = new Set<string>();
+class MockTarget {
+  private readonly listeners = new Map<string, Listener[]>();
 
-  constructor(initial = "") {
-    for (const name of initial.split(/\s+/).filter(Boolean)) this.names.add(name);
+  addEventListener(type: string, listener: Listener): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
   }
 
-  add(...names: string[]): void {
-    for (const name of names) this.names.add(name);
+  removeEventListener(type: string, listener: Listener): void {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((one) => one !== listener));
   }
 
-  remove(...names: string[]): void {
-    for (const name of names) this.names.delete(name);
-  }
-
-  contains(name: string): boolean {
-    return this.names.has(name);
-  }
-
-  toggle(name: string, force?: boolean): boolean {
-    const on = force ?? !this.names.has(name);
-    if (on) this.names.add(name);
-    else this.names.delete(name);
-    return on;
-  }
-
-  toString(): string {
-    return Array.from(this.names).join(" ");
+  dispatch(type: string, event: any = {}): void {
+    for (const listener of this.listeners.get(type) ?? []) listener(event);
   }
 }
 
-export class MockElement {
+/** An element without layout. Its textContent is only the text directly in it; client coordinates are those of the drawing. */
+export class MockElement extends MockTarget {
   readonly children: MockElement[] = [];
-  readonly listeners = new Map<string, Listener[]>();
+  readonly attributes: Record<string, string> = {};
   parent: MockElement | null = null;
-  classList = new MockClassList();
-  private _className = "";
   textContent = "";
   hidden = false;
   disabled = false;
+  id = "";
   type = "";
-  accept = "";
   title = "";
-  src = "";
   value = "";
-  href = "";
-  download = "";
-  files?: File[];
-  dataset: Record<string, string> = {};
-  innerHTMLValue = "";
-  contentWindow?: { postMessage: (payload: unknown, target: string) => void };
+  readonly style: any = { setProperty(name: string, value: string) { this[name] = value; } };
+  readonly dataset: Record<string, string> = new Proxy({}, {
+    get: (_, key) => (typeof key === "string" ? this.attributes[dataName(key)] : undefined),
+    set: (_, key: string, value: string) => {
+      this.attributes[dataName(key)] = value;
+      return true;
+    },
+  });
+  readonly classList = {
+    contains: (name: string): boolean => this.classes().includes(name),
+    add: (...names: string[]): void => void (this.className = [...new Set([...this.classes(), ...names])].join(" ")),
+    remove: (...names: string[]): void => void (this.className = this.classes().filter((one) => !names.includes(one)).join(" ")),
+    toggle: (name: string, on = !this.classes().includes(name)): boolean => {
+      this.classList[on ? "add" : "remove"](name);
+      return on;
+    },
+  };
 
-  constructor(readonly tagName: string) {}
+  constructor(readonly tagName: string) {
+    super();
+  }
 
-  readonly attributes: Record<string, string> = {};
+  private classes(): string[] {
+    return this.className.split(/\s+/).filter(Boolean);
+  }
+
+  get className(): string {
+    return this.attributes.class ?? "";
+  }
+
+  set className(value: string) {
+    this.attributes.class = value;
+  }
+
+  set innerHTML(_: string) {
+    this.children.length = 0;
+  }
 
   setAttribute(name: string, value: string): void {
     this.attributes[name] = value;
@@ -64,51 +74,16 @@ export class MockElement {
     return this.attributes[name] ?? null;
   }
 
-  // minimal SVG geometry for pointer mapping. Identity CTM, so client coords are viewBox coords
-  getScreenCTM(): { inverse: () => { a: number } } | null {
-    return { inverse: () => ({ a: 1 }) };
-  }
-
-  createSVGPoint(): { x: number; y: number; matrixTransform: (m: unknown) => { x: number; y: number } } {
-    const pt = {
-      x: 0,
-      y: 0,
-      matrixTransform: () => ({ x: pt.x, y: pt.y }),
-    };
-    return pt;
-  }
-
-  setPointerCapture(): void {}
-  releasePointerCapture(): void {}
-  hasPointerCapture(): boolean {
-    return false;
-  }
-
-  set className(value: string) {
-    this._className = value;
-    this.classList = new MockClassList(value);
-  }
-
-  get className(): string {
-    return this._className;
+  removeAttribute(name: string): void {
+    delete this.attributes[name];
   }
 
   append(...nodes: any[]): void {
-    for (const node of nodes) {
-      if (node instanceof MockElement) {
-        node.parent = this;
-        this.children.push(node);
-      }
-    }
+    this.insert(this.children.length, nodes);
   }
 
   prepend(...nodes: any[]): void {
-    for (const node of nodes) {
-      if (node instanceof MockElement) {
-        node.parent = this;
-        this.children.unshift(node);
-      }
-    }
+    this.insert(0, nodes);
   }
 
   appendChild(node: MockElement): MockElement {
@@ -116,165 +91,112 @@ export class MockElement {
     return node;
   }
 
-  addEventListener(type: string, listener: Listener): void {
-    const list = this.listeners.get(type) ?? [];
-    list.push(listener);
-    this.listeners.set(type, list);
+  before(node: MockElement): void {
+    this.parent?.insert(this.parent.children.indexOf(this), [node]);
   }
 
-  dispatch(type: string, event: any = {}): void {
-    for (const listener of this.listeners.get(type) ?? []) listener(event);
+  after(node: MockElement): void {
+    this.parent?.insert(this.parent.children.indexOf(this) + 1, [node]);
+  }
+
+  remove(): void {
+    this.parent?.children.splice(this.parent.children.indexOf(this), 1);
+    this.parent = null;
+  }
+
+  private insert(at: number, nodes: (MockElement | string)[]): void {
+    const elements = nodes.filter((node) => node instanceof MockElement);
+    for (const node of elements) node.parent = this;
+    this.children.splice(at, 0, ...elements);
+    this.textContent += nodes.filter((node) => typeof node === "string").join("");
+  }
+
+  contains(node: unknown): boolean {
+    return node === this || this.children.some((child) => child.contains(node));
+  }
+
+  matches(selector: string): boolean {
+    return selector.split(",").some((one) => one.match(/:not\([^)]*\)|:[\w-]+|\.[\w-]+|\[[^\]]*\]|[\w-]+/g)!.every((part) => this.is(part)));
+  }
+
+  private is(part: string): boolean {
+    if (part.startsWith(":not(")) return !this.is(part.slice(5, -1));
+    if (part === ":disabled") return this.disabled;
+    if (part === ":focus-visible") return true;
+    if (part.startsWith(".")) return this.classes().includes(part.slice(1));
+    const [, name, value] = /^\[([\w-]+)(?:="(.*)")?\]$/.exec(part) ?? [];
+    if (name === undefined) return this.tagName === part;
+    return value === undefined ? name in this.attributes : this.attributes[name] === value;
+  }
+
+  querySelectorAll(selector: string): MockElement[] {
+    return this.children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]);
+  }
+
+  querySelector(selector: string): MockElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
   }
 
   click(): void {
     this.dispatch("click", { target: this });
   }
 
-  remove(): void {
-    if (!this.parent) return;
-    const i = this.parent.children.indexOf(this);
-    if (i >= 0) this.parent.children.splice(i, 1);
-    this.parent = null;
+  focus(): void {
+    const doc = document as unknown as MockDocument;
+    const last = doc.activeElement;
+    if (this.disabled || last === this) return;
+    doc.activeElement = this;
+    last.dispatch("blur");
+    this.dispatch("focus");
   }
 
-  set innerHTML(value: string) {
-    this.innerHTMLValue = value;
-    this.children.length = 0;
-    const tagRe = /<([a-z0-9-]+)([^>]*)>([^<]*)/gi;
-    let match: RegExpExecArray | null;
-    while ((match = tagRe.exec(value))) {
-      const [, tag, attrs, text] = match;
-      const child = new MockElement(tag);
-      const classMatch = /class="([^"]+)"/.exec(attrs);
-      if (classMatch) child.className = classMatch[1];
-      // collect every data-* attribute like the real DOM, so data-axis and data-view stay separate keys
-      const dataRe = /data-([a-z0-9-]+)="([^"]*)"/gi;
-      let dataMatch: RegExpExecArray | null;
-      while ((dataMatch = dataRe.exec(attrs))) {
-        const key = dataMatch[1]!.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
-        child.dataset[key] = dataMatch[2]!;
-      }
-      const typeMatch = /type="([^"]+)"/.exec(attrs);
-      if (typeMatch) child.type = typeMatch[1];
-      const minMatch = /min="([^"]+)"/.exec(attrs);
-      if (minMatch) (child as any).min = minMatch[1];
-      const maxMatch = /max="([^"]+)"/.exec(attrs);
-      if (maxMatch) (child as any).max = maxMatch[1];
-      const stepMatch = /step="([^"]+)"/.exec(attrs);
-      if (stepMatch) (child as any).step = stepMatch[1];
-      const valueMatch = /value="([^"]+)"/.exec(attrs);
-      if (valueMatch) child.value = valueMatch[1];
-      // keep every markup attribute so getAttribute works for template attributes too
-      const attrRe = /([a-zA-Z-]+)="([^"]*)"/g;
-      let attrMatch: RegExpExecArray | null;
-      while ((attrMatch = attrRe.exec(attrs))) child.attributes[attrMatch[1]!] = attrMatch[2]!;
-      if (text.trim()) child.textContent = text.trim();
-      child.parent = this;
-      this.children.push(child);
-    }
+  getClientRects(): object[] {
+    return this.hidden || (this.parent && this.parent.getClientRects().length === 0) ? [] : [{}];
   }
 
-  get innerHTML(): string {
-    return this.innerHTMLValue;
+  getBoundingClientRect(): object {
+    return { left: 0, top: 0, width: 1000, height: 500 };
   }
 
-  querySelector(selector: string): MockElement | null {
-    if (selector.startsWith(".")) {
-      return childByClass(this, selector.slice(1)) ?? null;
-    }
-    const dataMatch = /^\[data-([a-z0-9-]+)="([^"]+)"\]$/.exec(selector);
-    if (dataMatch) {
-      const key = dataMatch[1]!.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
-      return childByData(this, key, dataMatch[2]!) ?? null;
-    }
-    return childrenByTag(this, selector)[0] ?? null;
+  getScreenCTM(): object {
+    return { inverse: () => ({ a: 1 }) };
   }
 
-  querySelectorAll(selector: string): MockElement[] {
-    if (selector.startsWith(".")) return childrenByClass(this, selector.slice(1));
-    return childrenByTag(this, selector);
+  createSVGPoint(): object {
+    const point = { x: 0, y: 0, matrixTransform: () => ({ x: point.x, y: point.y }) };
+    return point;
+  }
+
+  setPointerCapture(): void {}
+  releasePointerCapture(): void {}
+  hasPointerCapture(): boolean {
+    return false;
   }
 }
 
-export class MockDocument {
+const dataName = (key: string): string => `data-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
+
+export class MockDocument extends MockTarget {
   readonly body = new MockElement("body");
-  readonly created: MockElement[] = [];
-  private readonly listeners = new Map<string, Listener[]>();
+  activeElement = this.body;
 
   createElement(tag: string): MockElement {
-    const element = new MockElement(tag);
-    this.created.push(element);
-    return element;
+    return new MockElement(tag);
   }
 
-  querySelector(selector: string): MockElement | null {
-    if (selector.startsWith(".")) {
-      return childByClass(this.body, selector.slice(1)) ?? null;
-    }
-    return childrenByTag(this.body, selector)[0] ?? null;
-  }
-
-  addEventListener(type: string, listener: Listener): void {
-    const list = this.listeners.get(type) ?? [];
-    list.push(listener);
-    this.listeners.set(type, list);
-  }
-
-  dispatch(type: string, event: any): void {
-    for (const listener of this.listeners.get(type) ?? []) listener(event);
+  getElementById(id: string): MockElement | null {
+    const inside = (node: MockElement): MockElement | null => (node.id === id ? node : node.children.reduce<MockElement | null>((found, child) => found ?? inside(child), null));
+    return inside(this.body);
   }
 }
 
-export class MockWindow {
-  private readonly listeners = new Map<string, Listener[]>();
-
-  addEventListener(type: string, listener: Listener): void {
-    const list = this.listeners.get(type) ?? [];
-    list.push(listener);
-    this.listeners.set(type, list);
-  }
-
-  dispatch(type: string, event: any): void {
-    for (const listener of this.listeners.get(type) ?? []) listener(event);
-  }
-}
-
-export function installDom(): { document: MockDocument; window: MockWindow } {
+export function installDom(): { document: MockDocument; window: MockTarget } {
   const document = new MockDocument();
-  const window = new MockWindow();
-  (globalThis as any).document = document;
-  (globalThis as any).window = window;
+  const window = new MockTarget();
+  Object.assign(globalThis, { document, window });
   return { document, window };
 }
 
-export function childByClass(root: MockElement, className: string): MockElement | undefined {
-  if (root.className.split(/\s+/).includes(className)) return root;
-  for (const child of root.children) {
-    const found = childByClass(child, className);
-    if (found) return found;
-  }
-  return undefined;
-}
-
 export function childrenByClass(root: MockElement, className: string): MockElement[] {
-  const out: MockElement[] = [];
-  if (root.className.split(/\s+/).includes(className)) out.push(root);
-  for (const child of root.children) out.push(...childrenByClass(child, className));
-  return out;
-}
-
-export function childByData(root: MockElement, key: string, value: string): MockElement | undefined {
-  if (root.dataset[key] === value) return root;
-  for (const child of root.children) {
-    const found = childByData(child, key, value);
-    if (found) return found;
-  }
-  return undefined;
-}
-
-export function childrenByTag(root: MockElement, tag: string): MockElement[] {
-  const out: MockElement[] = [];
-  if (root.tagName === tag) out.push(root);
-  for (const child of root.children) out.push(...childrenByTag(child, tag));
-  return out;
+  return [...(root.classList.contains(className) ? [root] : []), ...root.querySelectorAll(`.${className}`)];
 }

@@ -1,13 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RouteResult } from "../../src/schema/route-result.js";
-import { all, emptyDesign, filledDesign, find, installDesignDom, result, textOf, tiles } from "../fixtures/design-mock.js";
+import { all, emptyDesign, filledDesign, find, result, textOf, tiles } from "../fixtures/design-mock.js";
 import { serializeDesign } from "../../src/design/design-io.js";
 import { MockElement } from "../fixtures/mock-dom.js";
-import { button, descendants, uninstallNetDom, withAttribute } from "../fixtures/net-dom.js";
+import { button, installNetDom, uninstallNetDom, withAttribute } from "../fixtures/net-dom.js";
 
-for (const name of ["app/styles", "viewer/styles-net", "editor/styles-design", "app/styles-export"]) vi.doMock(`../../src/${name}.css`, () => ({}));
-
-vi.mock("../../src/ui/layout.js", () => ({ installResizableLayout: vi.fn() }));
+for (const name of ["app/styles", "viewer/styles-net", "editor/styles-design"]) vi.doMock(`../../src/${name}.css`, () => ({}));
 
 vi.mock("../../src/viewer/net-folded-view.js", () => ({ NetFoldedView: class { element = new MockElement("div"); setScene(): void {} } }));
 
@@ -21,12 +19,11 @@ describe("main.ts", () => {
 
   beforeEach(() => {
     vi.resetModules();
-    installDesignDom();
+    installNetDom();
     page = { app: new MockElement("main"), header: new MockElement("header") };
-    const doc = document as any;
-    doc.body.append(...Object.values(page));
-    doc.getElementById = (id: string) => (id === "app" ? page.app : null);
-    doc.querySelector = (selector: string) => (selector === ".app-header" ? page.header : null);
+    page.app!.id = "app";
+    for (const id of ["workflow", "library"]) page.header!.append(Object.assign(new MockElement("nav"), { id }));
+    (document as any).body.append(...Object.values(page));
     const items = new Map<string, string>();
     (window as any).localStorage = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => items.set(k, v) };
     vi.stubGlobal("location", { hash: "#/" });
@@ -43,19 +40,20 @@ describe("main.ts", () => {
     await vi.waitFor(() => expect(textOf(find(page.app, ".status"))).not.toMatch(/…$/));
   };
 
-  const electronics = (): MockElement => (document.body as any as MockElement).children.find((n) => n.className.includes("el-page"))!;
+  const electronics = (): MockElement => (document.body as any as MockElement).querySelectorAll(".el-page").find((n) => n.querySelector(".de-toolbar"))!;
 
   it("opens the first example filled and unrouted, with the header in working order", async () => {
     await start();
     expect(find(page.app, ".model-name").textContent).toBe("House");
     expect(client.route).not.toHaveBeenCalled();
-    const buttons = descendants(page.header).filter((n) => n.tagName === "button").map(textOf);
+    const buttons = page.header!.querySelectorAll("button").map(textOf);
     expect(buttons).toEqual(["Simulate", "Electronics 13 parts, not routed", "Export", "Examples"]);
   });
 
   it("keeps the electronics off the model page", async () => {
     await start();
     expect(all(page.app, "[data-tile]")).toHaveLength(4);
+    button(page.header, "Electronics").click();
     for (const electric of ["[data-part]", ".route-bar", ".joints-table", ".net-legend"]) {
       expect(all(page.app, electric), electric).toHaveLength(0);
       expect(all(document.body, electric), electric).not.toHaveLength(0);
@@ -95,6 +93,7 @@ describe("main.ts", () => {
 
   it("undoes with the keyboard, but not while typing", async () => {
     await start();
+    button(page.header, "Electronics").click();
     const press = (rest: object): void => (document as any).dispatch("keydown", { key: "z", metaKey: true, preventDefault: vi.fn(), target: page.app, ...rest });
     const parts = (): string => find(document.body, ".part-list").children.length.toString();
     const before = parts();
@@ -132,7 +131,7 @@ describe("main.ts", () => {
   });
 
   it("throws when the #app root is missing", async () => {
-    (document as any).getElementById = () => null;
+    page.app!.remove();
     await expect(import("../../src/app/main.js")).rejects.toThrow(/Missing #app root/);
   });
 });

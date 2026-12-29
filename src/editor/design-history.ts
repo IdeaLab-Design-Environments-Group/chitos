@@ -1,6 +1,5 @@
 import type { DesignState } from "../design/design-store.js";
-import { el } from "../ui/dom.js";
-import { iconButton } from "./design-dom.js";
+import { el, iconButton } from "../ui/dom.js";
 
 export interface HistoryHandlers {
   undo(): void;
@@ -8,14 +7,14 @@ export interface HistoryHandlers {
 }
 
 export class HistoryButtons {
-  readonly element = el("span", "de-history");
   private readonly undo: HTMLButtonElement;
   private readonly redo: HTMLButtonElement;
+  readonly element: HTMLElement;
 
   constructor(on: HistoryHandlers) {
     this.undo = iconButton("de-sign", "undo", "Undo", () => on.undo());
     this.redo = iconButton("de-sign", "redo", "Redo", () => on.redo());
-    this.element.append(this.undo, this.redo);
+    this.element = el("span", "de-history", this.undo, this.redo);
   }
 
   update({ canUndo, canRedo }: Pick<DesignState, "canUndo" | "canRedo">): void {

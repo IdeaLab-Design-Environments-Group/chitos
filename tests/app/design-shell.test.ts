@@ -2,15 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DesignState, sceneOf } from "../../src/design/design-store.js";
 import { BOARD_EXAMPLES, CIRCUIT_EXAMPLES, modelOf, TRACEFORM_1_EXAMPLES } from "../../src/design/examples.js";
 import { DesignEditor, type EditorHandlers } from "../../src/editor/design-editor.js";
-import { DesignExamples } from "../../src/app/design-examples.js";
+import { examplesPage } from "../../src/app/design-examples.js";
 import { FoldedPane } from "../../src/editor/design-folded.js";
 import { SimulateDialog, type StageView } from "../../src/app/design-simulate.js";
 import { splitPanes } from "../../src/editor/design-split.js";
-import { DesignWorkspace, type WorkspaceHandlers } from "../../src/app/design-workspace.js";
+import { DesignWorkspace } from "../../src/app/design-workspace.js";
 import { existsSync } from "node:fs";
-import { all, emptyDesign, event, filledDesign, find, installDesignDom, result, spies, stateWith, textOf, tiles } from "../fixtures/design-mock.js";
+import { all, emptyDesign, event, filledDesign, find, result, spies, stateWith, textOf, tiles } from "../fixtures/design-mock.js";
 import { MockElement } from "../fixtures/mock-dom.js";
-import { button, type NetDom, uninstallNetDom } from "../fixtures/net-dom.js";
+import { button, installNetDom, type NetDom, uninstallNetDom } from "../fixtures/net-dom.js";
 
 const GROUPS = [
   { title: "Circuits", intro: "", examples: CIRCUIT_EXAMPLES },
@@ -20,6 +20,7 @@ const GROUPS = [
 
 let dom: NetDom;
 const header = (): any => new MockElement("div");
+const main = (): any => (document.body as any as MockElement).appendChild(new MockElement("main"));
 const press = (key: string, rest: Record<string, unknown> = {}): any => {
   const e = event({ key, target: new MockElement("body"), ...rest });
   (document as any).dispatch("keydown", e);
@@ -30,9 +31,8 @@ const settled = async (): Promise<void> => {
 };
 
 beforeEach(() => {
-  dom = installDesignDom();
-  const place = { hash: "#/" };
-  (globalThis as any).location = place;
+  dom = installNetDom();
+  (globalThis as any).location = { hash: "#/" };
 });
 afterEach(() => {
   delete (globalThis as any).location;
@@ -46,8 +46,8 @@ function stageView(folds = false) {
 
 describe("DesignWorkspace", () => {
   const setup = () => {
-    const on = spies<WorkspaceHandlers>("retry");
-    return { on, workspace: new DesignWorkspace(on) };
+    const retry = vi.fn();
+    return { retry, workspace: new DesignWorkspace(retry) };
   };
   const routed = { ...filledDesign, result, stoppedEarly: false };
 
@@ -70,13 +70,13 @@ describe("DesignWorkspace", () => {
   });
 
   it("covers itself with what is going on until there is a model", () => {
-    const { on, workspace } = setup();
+    const { retry, workspace } = setup();
     const cover = find(workspace.element, ".workspace-cover");
     workspace.update(stateWith({ current: null, busy: "Opening the model" }));
     expect(textOf(cover)).toBe("Opening the model…");
     workspace.update(stateWith({ current: null, status: { msg: "The mesh is not closed.", kind: "bad" } }));
     button(cover, "Try again").click();
-    expect(on.retry).toHaveBeenCalledOnce();
+    expect(retry).toHaveBeenCalledOnce();
     workspace.update(stateWith());
     expect(cover.hidden).toBe(true);
   });
@@ -107,7 +107,7 @@ describe("DesignEditor", () => {
     const load = vi.fn(async () => folded);
     const editor = new DesignEditor(on, load);
     const top = header();
-    editor.page.mount(top, header());
+    editor.page.mount(top, main());
     const show = (more: Partial<DesignState>): void => {
       const state = stateWith(more);
       editor.update(state, sceneOf(state));
@@ -187,6 +187,18 @@ describe("DesignEditor", () => {
     expect(textOf(find(editor.page.element, ".route-words"))).toContain("Best so far");
   });
 
+  it("stops its clock when a routing ends while it is closed", async () => {
+    const { editor, show } = setup({ routing: { ...filledDesign, startedAt: Date.now(), best: null } });
+    await settled();
+    editor.page.close();
+    const [start, stop] = [vi.spyOn(globalThis, "setInterval"), vi.spyOn(globalThis, "clearInterval")];
+    show({ routing: null });
+    expect(start).not.toHaveBeenCalled();
+    expect(stop.mock.calls.some(([clock]) => clock !== undefined)).toBe(true);
+    start.mockRestore();
+    stop.mockRestore();
+  });
+
   it("lists the joints, unless there are none", () => {
     const { editor, on, show } = setup({ joint: 1 });
     const rows = all(find(editor.page.element, ".joints-table"), "tr").slice(1);
@@ -217,13 +229,12 @@ describe("DesignEditor", () => {
   });
 });
 
-describe("DesignPage", () => {
+describe("Page", () => {
   it("opens from its header button, takes the focus and gives it back", () => {
     const top = header();
-    const page = new DesignExamples(GROUPS, vi.fn()).page;
-    page.mount(top, header());
+    const page = examplesPage(GROUPS, vi.fn());
+    page.mount(top, main());
     const trigger = button(top, "Examples") as any;
-    trigger.isConnected = true;
     trigger.focus();
     trigger.click();
     expect(page.isOpen).toBe(true);
@@ -237,8 +248,8 @@ describe("DesignPage", () => {
 
   it("opens at once when the address names it, and follows the back button", () => {
     (location as any).hash = "#/examples";
-    const page = new DesignExamples(GROUPS, vi.fn()).page;
-    page.mount(header(), header());
+    const page = examplesPage(GROUPS, vi.fn());
+    page.mount(header(), main());
     expect(page.isOpen).toBe(true);
     (location as any).hash = "#/";
     (window as any).dispatch("hashchange", {});
@@ -246,11 +257,11 @@ describe("DesignPage", () => {
   });
 });
 
-describe("DesignExamples", () => {
+describe("examplesPage", () => {
   it("opens the one that is clicked and leaves the page", () => {
     const onPick = vi.fn();
-    const { page } = new DesignExamples(GROUPS, onPick);
-    page.mount(header(), header());
+    const page = examplesPage(GROUPS, onPick);
+    page.mount(header(), main());
     page.open();
     all(page.element, ".examples-card")[1]!.click();
     expect(onPick).toHaveBeenCalledWith(CIRCUIT_EXAMPLES[1]);
@@ -258,7 +269,7 @@ describe("DesignExamples", () => {
   });
 
   it("shows each folded and flat", () => {
-    const { page } = new DesignExamples(GROUPS, vi.fn());
+    const page = examplesPage(GROUPS, vi.fn());
     const cards = all(page.element, ".examples-card");
     expect(cards.map((card) => textOf(find(card, ".examples-title") as any))).toEqual([...CIRCUIT_EXAMPLES, ...BOARD_EXAMPLES, ...TRACEFORM_1_EXAMPLES].map((e) => e.title));
     expect(all(page.element, ".examples-about").map((about) => textOf(about))).toEqual(BOARD_EXAMPLES.map((e) => e.about));
@@ -297,10 +308,9 @@ describe("SimulateDialog", () => {
     const threading = stageView();
     const routing = { route: vi.fn(), stopRouting: vi.fn() };
     const dialog = new SimulateDialog(routing, { fold: async () => fold, threading: async () => threading });
-    const top = header();
-    dialog.mountTrigger(top);
+    const trigger = dialog.dialog.trigger as any as MockElement;
     const overlay = (document.body as any as MockElement).children.at(-1)!;
-    return { dialog, routing, fold, threading, overlay, open: () => button(top, "Simulate").click(), trigger: button(top, "Simulate") };
+    return { dialog, routing, fold, threading, overlay, open: () => trigger.click(), trigger };
   };
 
   it("waits for a model", () => {
@@ -322,7 +332,7 @@ describe("SimulateDialog", () => {
     expect(fold.dispose).toHaveBeenCalledOnce();
     expect(threading.setScene).toHaveBeenCalledWith(both.threading, both.pattern);
     press("Escape");
-    expect(dialog.isOpen).toBe(false);
+    expect(dialog.dialog.isOpen).toBe(false);
     expect(threading.dispose).toHaveBeenCalledOnce();
   });
 

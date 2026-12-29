@@ -5,9 +5,9 @@ import { ModelPanel, type ModelHandlers } from "../../src/app/model-panel.js";
 import { PartList } from "../../src/editor/part-list.js";
 import { PartMenu } from "../../src/editor/part-menu.js";
 import { PartPanel, type PartHandlers } from "../../src/editor/part-panel.js";
-import { all, emptyDesign, event, filledDesign, find, installDesignDom, spies, stateWith, textOf, tiles } from "../fixtures/design-mock.js";
+import { all, emptyDesign, event, filledDesign, find, spies, stateWith, textOf, tiles } from "../fixtures/design-mock.js";
 import type { MockElement } from "../fixtures/mock-dom.js";
-import { button, uninstallNetDom, withAttribute } from "../fixtures/net-dom.js";
+import { button, installNetDom, uninstallNetDom, withAttribute } from "../fixtures/net-dom.js";
 
 const { design } = filledDesign;
 const labelled = (root: unknown, name: string): MockElement => withAttribute(root, "aria-label", name)[0]!;
@@ -16,7 +16,7 @@ const change = (input: MockElement, value: string): void => {
   input.dispatch("change");
 };
 
-beforeEach(() => void installDesignDom());
+beforeEach(() => void installNetDom());
 afterEach(uninstallNetDom);
 
 describe("JointList", () => {
@@ -110,7 +110,7 @@ describe("ModelPanel", () => {
 
 describe("NetPanel", () => {
   const setup = (open: string | null) => {
-    const on = spies<NetHandlers>("addNet", "renameNet", "recolourNet", "removeNet", "pickNet", "setPad");
+    const on = spies<NetHandlers>("addNet", "renameNet", "recolourNet", "removeNet", "setTool", "setPad");
     const panel = new NetPanel(on);
     panel.update(design, open);
     return { on, panel };
@@ -121,10 +121,10 @@ describe("NetPanel", () => {
     const [pwr] = all(closed.panel.element, ".net-item");
     expect(textOf(pwr)).toBe(`PWR ${design.pads.filter((p) => p.net === "PWR").length} pads`);
     pwr!.click();
-    expect(closed.on.pickNet).toHaveBeenCalledWith("PWR");
+    expect(closed.on.setTool).toHaveBeenCalledWith({ kind: "wire", net: "PWR" });
     const open = setup("PWR");
     find(open.panel.element, ".net-item").click();
-    expect(open.on.pickNet).toHaveBeenCalledWith(null);
+    expect(open.on.setTool).toHaveBeenCalledWith(null);
   });
 
   it("renames, and keeps the old name in the field when the new one is refused", () => {

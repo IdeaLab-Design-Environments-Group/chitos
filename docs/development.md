@@ -52,7 +52,7 @@ src/routing/      router and verifier
 src/threading/    cables as they are threaded by hand
 src/fabrication/  printed tiles and exports
 src/engine/       entry points of the core, and the worker that runs it
-src/ui/           DOM helpers
+src/ui/           DOM helpers, pages, dialogs
 src/viewer/       flat and folded views, threading animation
 src/editor/       the Electronics page
 src/app/          start, controller, the other screens, styles

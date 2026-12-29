@@ -1,6 +1,6 @@
 import type { NetScene } from "../design/net-scene.js";
 import type { RouteResult } from "../schema/route-result.js";
-import { el, renderDefinitionList } from "../ui/dom.js";
+import { el } from "../ui/dom.js";
 import { HINGE_COLOR, HOLE_COLOR, HOUSING_COLOR, netColor, OPEN_COLOR, PAD_COLOR, SEAM_COLOR } from "../viewer/net-shapes.js";
 import { padsLeftOut, type Verdict, verdictOf } from "./route-verdict.js";
 
@@ -29,29 +29,22 @@ function facts(result: RouteResult): [string, string][] {
   ];
 }
 
-/** Whether the route checks out, what is wrong if not, and what it takes to build */
+/** Whether the route checks out, what is wrong if not, and what it takes to build. Empty until there is one. */
 export class NetSummary {
   readonly element = el("section", "net-summary");
-  private readonly verdict = el("p", "net-verdict");
-  private readonly problems = el("ul", "net-messages");
-  private readonly list = el("dl", "net-facts") as HTMLDListElement;
-
-  constructor() {
-    this.element.append(this.verdict, this.problems, this.list);
-    this.setScene(null);
-  }
 
   setScene(scene: NetScene | null): void {
-    const result = scene?.result ?? null;
-    const verdict = result && VERDICTS[verdictOf(result)];
-    this.verdict.textContent = verdict?.text ?? "Not routed yet";
-    this.verdict.className = `net-verdict ${verdict?.look ?? ""}`.trim();
-    this.problems.replaceChildren(...(result ? messages(result) : []).map((text) => {
-      const item = el("li", "net-message");
-      item.textContent = text;
-      return item;
-    }));
-    renderDefinitionList(this.list, result ? facts(result) : []);
+    const result = scene?.result;
+    if (!result) {
+      this.element.replaceChildren();
+      return;
+    }
+    const { text, look } = VERDICTS[verdictOf(result)];
+    this.element.replaceChildren(
+      el("p", `net-verdict ${look}`, text),
+      el("ul", "net-messages", ...messages(result).map((message) => el("li", "net-message", message))),
+      el("dl", "net-facts", ...facts(result).flatMap(([term, value]) => [el("dt", "", term), el("dd", "", value)])),
+    );
   }
 }
 
@@ -60,27 +53,22 @@ export class NetLegend {
   readonly element = el("ul", "net-legend");
 
   setScene(scene: NetScene | null): void {
-    this.element.replaceChildren();
-    if (!scene) return;
-    const { result, components, colors } = scene;
-    const sides = new Set(scene.faces.flatMap((f) => f.sides.map((s) => s.kind)));
-    for (const net of Object.keys(colors)) this.add("is-line", netColor(colors, net), net);
-    if (result?.nets.some((n) => n.segments.some((s) => s.side === "bottom"))) this.add("is-dashed", SEAM_COLOR, "Cable underneath");
-    if (result?.holes.some((h) => h.through)) this.add("is-dot", HOLE_COLOR, "Drilled hole");
-    if (sides.has("hinge")) this.add("is-line", HINGE_COLOR, "Hinge");
-    if (sides.has("seam")) this.add("is-dashed is-thin", SEAM_COLOR, "Seam");
-    if (sides.has("boundary")) this.add("is-line is-thin", OPEN_COLOR, "Open edge");
-    if (components.length > 0) this.add("is-dot", PAD_COLOR, "Pad");
-    if (result?.pogoConnectors.some((c) => c.used)) this.add("is-housing", HOUSING_COLOR, "Magnetic connector");
+    this.element.replaceChildren(...(scene ? marks(scene) : []).map(([mark, color, name]) =>
+      el("li", "net-legend-row", el("i", { className: `net-swatch ${mark}`, style: `--swatch: ${color}` }), el("span", "", name))));
   }
+}
 
-  private add(mark: string, color: string, text: string): void {
-    const row = el("li", "net-legend-row");
-    const swatch = el("i", `net-swatch ${mark}`);
-    swatch.setAttribute("style", `--swatch: ${color}`);
-    const name = el("span");
-    name.textContent = text;
-    row.append(swatch, name);
-    this.element.append(row);
-  }
+function marks({ faces, components, colors, result }: NetScene): [mark: string, color: string, name: string][] {
+  const sides = new Set(faces.flatMap((f) => f.sides.map((s) => s.kind)));
+  const all: [boolean | undefined, string, string, string][] = [
+    ...Object.keys(colors).map((net): [boolean, string, string, string] => [true, "is-line", netColor(colors, net), net]),
+    [result?.nets.some((n) => n.segments.some((s) => s.side === "bottom")), "is-dashed", SEAM_COLOR, "Cable underneath"],
+    [result?.holes.some((h) => h.through), "is-dot", HOLE_COLOR, "Drilled hole"],
+    [sides.has("hinge"), "is-line", HINGE_COLOR, "Hinge"],
+    [sides.has("seam"), "is-dashed is-thin", SEAM_COLOR, "Seam"],
+    [sides.has("boundary"), "is-line is-thin", OPEN_COLOR, "Open edge"],
+    [components.length > 0, "is-dot", PAD_COLOR, "Pad"],
+    [result?.pogoConnectors.some((c) => c.used), "is-housing", HOUSING_COLOR, "Magnetic connector"],
+  ];
+  return all.flatMap(([shown, ...mark]) => (shown ? [mark] : []));
 }

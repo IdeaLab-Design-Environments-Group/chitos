@@ -4,7 +4,7 @@ import type { NetScene } from "../../src/design/net-scene.js";
 import { DesignExportModal } from "../../src/app/design-export-modal.js";
 import * as dom from "../../src/ui/dom.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
-import { childByClass, childrenByClass, MockElement } from "../fixtures/mock-dom.js";
+import { childrenByClass, type MockElement } from "../fixtures/mock-dom.js";
 import { button, descendants, installNetDom, uninstallNetDom } from "../fixtures/net-dom.js";
 
 const design = {
@@ -12,12 +12,12 @@ const design = {
 } as Design;
 const passed: NetScene = { ...mixedRouted, result: { ...mixedRouted.result!, verification: { ...mixedRouted.result!.verification, ok: true, shorts: [], messages: [] } } };
 
-let host: MockElement;
 let modal: DesignExportModal;
 let saved: { filename: string; blob: Blob }[];
 const body = () => (globalThis as any).document.body as MockElement;
 const overlay = () => childByClass(body(), "sim-overlay")!;
-const trigger = () => host.children[0]!;
+const childByClass = (root: MockElement, name: string): MockElement | undefined => childrenByClass(root, name)[0];
+const trigger = () => modal.dialog.trigger as unknown as MockElement;
 const rows = () => childrenByClass(overlay(), "file-row");
 const rowOf = (title: string) => rows().find((r) => descendants(r).some((n) => n.textContent === title))!;
 const words = (node: MockElement) => descendants(node).map((n) => n.textContent).join(" ");
@@ -27,9 +27,7 @@ beforeEach(() => {
   installNetDom();
   saved = [];
   vi.spyOn(dom, "downloadBlob").mockImplementation((filename, blob) => void saved.push({ filename, blob }));
-  host = new MockElement("div");
   modal = new DesignExportModal();
-  modal.mountTrigger(host as unknown as HTMLElement);
 });
 afterEach(() => {
   vi.restoreAllMocks();

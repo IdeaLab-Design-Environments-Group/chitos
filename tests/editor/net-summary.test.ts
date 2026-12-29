@@ -1,26 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NetLegend, NetSummary } from "../../src/editor/net-summary.js";
 import { mixedRouted, mixedUnrouted } from "../fixtures/mixed-scene.js";
-import { childrenByClass, childrenByTag, type MockElement } from "../fixtures/mock-dom.js";
+import { childrenByClass, type MockElement } from "../fixtures/mock-dom.js";
 import { descendants, installNetDom, routedScene, tilesScene, uninstallNetDom } from "../fixtures/net-dom.js";
 
 const texts = (nodes: MockElement[]): string[] => nodes.map((n) => descendants(n).map((d) => d.textContent).filter(Boolean).join(" "));
 const by = (view: { element: HTMLElement }, name: string): MockElement[] => childrenByClass(view.element as unknown as MockElement, name);
 const rows = (view: NetSummary): Record<string, string> => {
   const root = view.element as unknown as MockElement;
-  const values = childrenByTag(root, "dd").map((n) => n.textContent);
-  return Object.fromEntries(childrenByTag(root, "dt").map((n, i) => [n.textContent, values[i]!]));
+  const values = root.querySelectorAll("dd").map((n) => n.textContent);
+  return Object.fromEntries(root.querySelectorAll("dt").map((n, i) => [n.textContent, values[i]!]));
 };
 
 beforeEach(() => void installNetDom());
 afterEach(uninstallNetDom);
 
 describe("NetSummary", () => {
-  it("says the design is not routed yet", () => {
+  it("is empty until the design is routed", () => {
     const view = new NetSummary();
+    view.setScene(mixedRouted);
     view.setScene(mixedUnrouted);
-    expect(texts(by(view, "net-verdict"))).toEqual(["Not routed yet"]);
-    expect(rows(view)).toEqual({});
+    expect(view.element.children).toHaveLength(0);
   });
 
   it("sums up a verified route", () => {

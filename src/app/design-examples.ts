@@ -1,7 +1,6 @@
 import { type Example, modelOf } from "../design/examples.js";
-import { button, text } from "../editor/design-dom.js";
-import { DesignPage } from "../editor/design-page.js";
-import { el } from "../ui/dom.js";
+import { button, el } from "../ui/dom.js";
+import { Page } from "../ui/page.js";
 
 export interface ExampleGroup {
   title: string;
@@ -10,35 +9,24 @@ export interface ExampleGroup {
 }
 
 /** The Examples page: each model, its flat net while it is pointed at or has the focus, opened with a click */
-export class DesignExamples {
-  readonly page = new DesignPage("examples", "Examples");
-
-  constructor(groups: readonly ExampleGroup[], onPick: (example: Example) => void) {
-    for (const { title, intro, examples } of groups) {
-      const grid = el("div", "examples-grid");
-      grid.append(...examples.map((example) => this.card(example, onPick)));
-      this.page.body.append(text("h2", "examples-heading", title), text("p", "examples-intro", intro), grid);
-    }
-  }
-
-  private card(example: Example, onPick: (example: Example) => void): HTMLElement {
-    const card = button("examples-card", "", () => {
-      this.page.close();
+export function examplesPage(groups: readonly ExampleGroup[], onPick: (example: Example) => void): Page {
+  const page = new Page("examples", "Examples");
+  const card = (example: Example): HTMLElement => {
+    const model = modelOf(example);
+    const node = button("examples-card", "", () => {
+      page.close();
       onPick(example);
     });
-    const art = el("span", "examples-art");
-    const model = modelOf(example);
-    art.append(picture("examples-folded", model), picture("examples-flat", `${model}-flat`));
-    card.append(art, text("span", "examples-title", example.title));
-    if (example.about) card.append(text("span", "examples-about", example.about));
-    return card;
+    const art = el("span", "examples-art", picture("examples-folded", model), picture("examples-flat", `${model}-flat`));
+    node.append(art, el("span", "examples-title", example.title));
+    if (example.about) node.append(el("span", "examples-about", example.about));
+    return node;
+  };
+  for (const { title, intro, examples } of groups) {
+    page.body.append(el("h2", "examples-heading", title), el("p", "examples-intro", intro), el("div", "examples-grid", ...examples.map(card)));
   }
+  return page;
 }
 
-function picture(className: string, name: string): HTMLImageElement {
-  const image = el("img", className) as HTMLImageElement;
-  image.src = `examples/pictures/${name}.svg`;
-  image.alt = "";
-  image.loading = "lazy";
-  return image;
-}
+/** Lazy first: a source that is set before starts loading at once */
+const picture = (className: string, name: string): HTMLImageElement => el("img", { className, loading: "lazy", src: `examples/pictures/${name}.svg`, alt: "" });

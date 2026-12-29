@@ -1,4 +1,5 @@
-import { area, distanceToEdge } from "../geometry/polygon.js";
+import { between, outlineOf, sidesOf, signedDistance } from "../geometry/outline.js";
+import { area } from "../geometry/polygon.js";
 import { cross, dot, hypot, length, normalize, sub, type Vec3 as Point } from "../geometry/vec3.js";
 import type { PatternTile, PolyMesh } from "../schema/design.js";
 import type { Vec2, Vec3 } from "../schema/route-result.js";
@@ -271,7 +272,7 @@ function rigidParts(faces: readonly Triangle[], across: Int32Array, tiles: reado
   parts.forEach((part, i) => { for (const f of part) partOf[f] = i; });
   const order = new Set([0]);
   for (const i of order) for (const f of parts[i]!) for (const g of facesBeside(across, f)) order.add(partOf[g]!);
-  return [...order].map((i) => ({ tile: tiles[parts[i]![0]!]!, ring: outlineOf(parts[i]!.map((f) => faces[f]!)) }));
+  return [...order].map((i) => ({ tile: tiles[parts[i]![0]!]!, ring: rimOf(parts[i]!.map((f) => faces[f]!)) }));
 }
 
 const pointOf = ([x, y, z]: Vec3): Point => ({ x, y, z });
@@ -279,16 +280,10 @@ const pointOf = ([x, y, z]: Vec3): Point => ({ x, y, z });
 /** The faces that share a side with one */
 const facesBeside = (across: Int32Array, f: number): number[] => [...across.subarray(3 * f, 3 * f + 3)].filter((side) => side !== -1).map(faceOf);
 
-/** Corners round connected faces */
-function outlineOf(faces: readonly Triangle[]): number[] {
-  const sides = faces.flatMap(sidesOf);
-  const known = new Set(sides.map(([a, b]) => `${a} ${b}`));
-  const open = sides.filter(([a, b]) => !known.has(`${b} ${a}`));
-  const next = new Map(open);
-  const ring = [open[0]![0]];
-  while (ring.length < next.size && next.get(ring.at(-1)!) !== ring[0]) ring.push(next.get(ring.at(-1)!)!);
-  if (ring.length !== open.length) throw new PipelineError("unfold", "the cuts leave a tile with a hole");
-  return ring;
+function rimOf(faces: readonly Triangle[]): number[] {
+  const rim = outlineOf(faces);
+  if (!rim) throw new PipelineError("unfold", "the cuts leave a tile with a hole");
+  return rim;
 }
 
 /** Keeps a corner on a straight side only where another tile has one there, and adds those that are missing */
@@ -312,7 +307,7 @@ function matchCorners(parts: Layout["parts"]): Layout["parts"] {
 /** Whether a corner nearly touches a side of its own tile that it is not on */
 function hangsByThread(ring: Ring): boolean {
   const sides = sidesOf(ring.map((c) => c.flat));
-  return ring.some(({ flat: p }) => sides.some(([a, b]) => p !== a && p !== b && distanceToEdge([a, b], p) < THREAD));
+  return ring.some(({ flat: p }) => sides.some(([a, b]) => p !== a && p !== b && Math.abs(signedDistance(p, [a, b])) < THREAD));
 }
 
 function withoutStraight(ring: Ring): Ring {
@@ -342,7 +337,4 @@ const meshArea = (mesh: TriMesh): number => mesh.faces.reduce((sum, face) => sum
 
 const totalArea = (tiles: readonly PatternTile[]): number => tiles.reduce((sum, t) => sum + area(t.flat), 0);
 
-const sidesOf = <T>(ring: readonly T[]): [T, T][] => ring.map((p, i) => [p, ring[(i + 1) % ring.length]!]);
-
 const distance = (p: readonly number[], q: readonly number[]): number => Math.hypot(...p.map((v, k) => v - q[k]!));
-const between = <P extends Vec2 | Vec3>(p: P, q: P, t: number): P => p.map((v, k) => v + t * (q[k]! - v)) as unknown as P;

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cableLength } from "../../src/design/design-checks.js";
 import type { DesignState, Routed } from "../../src/design/design-store.js";
 import { circuitNote, RouteBar, type RouteHandlers, routeReport } from "../../src/editor/design-route-bar.js";
-import { emptyDesign, filledDesign, find, installDesignDom, result, spies, stateWith, textOf } from "../fixtures/design-mock.js";
-import { button, uninstallNetDom } from "../fixtures/net-dom.js";
+import { emptyDesign, filledDesign, find, result, spies, stateWith, textOf } from "../fixtures/design-mock.js";
+import { button, installNetDom, uninstallNetDom } from "../fixtures/net-dom.js";
 
 const length = `${cableLength(result).toFixed(0)} mm of cable`;
 const routed: Routed = { ...filledDesign, result, stoppedEarly: false };
@@ -64,7 +64,7 @@ describe("routeReport", () => {
 describe("RouteBar", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    installDesignDom();
+    installNetDom();
   });
   afterEach(() => {
     vi.useRealTimers();

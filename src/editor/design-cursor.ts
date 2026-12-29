@@ -1,5 +1,5 @@
 import type { Tile, Vec2 } from "../schema/route-result.js";
-import { svgEl } from "../viewer/net-svg.js";
+import { circle, svgEl } from "../viewer/net-svg.js";
 
 /** Screen pixels per arrow press, and with Shift */
 const STEP = 8;
@@ -52,7 +52,7 @@ export class CanvasCursor {
     const [x, y] = this.at;
     const r = RADIUS * mmPerPixel;
     this.layer.replaceChildren();
-    svgEl("circle", { cx: x, cy: y, r, class: "canvas-cursor" }, this.layer);
+    circle(this.at, r, { class: "canvas-cursor" }, this.layer);
     svgEl("path", { d: `M${x - 2 * r} ${y}H${x + 2 * r}M${x} ${y - 2 * r}V${y + 2 * r}`, class: "canvas-cursor" }, this.layer);
   }
 }

@@ -1,7 +1,6 @@
 import type { DesignState, TiledDesign } from "../design/design-store.js";
-import { button, capitalised, text, whenChanged } from "../editor/design-dom.js";
 import { HistoryButtons, type HistoryHandlers } from "../editor/design-history.js";
-import { el, heading } from "../ui/dom.js";
+import { button, capitalised, el, whenChanged } from "../ui/dom.js";
 import { HINGE_COLOR, OPEN_COLOR, SEAM_COLOR } from "../viewer/net-shapes.js";
 
 export interface ModelHandlers extends HistoryHandlers {
@@ -11,54 +10,41 @@ export interface ModelHandlers extends HistoryHandlers {
 
 /** The Model column: the file and the tiles it became */
 export class ModelPanel {
-  readonly element = el("section", "column convert-column");
+  readonly element: HTMLElement;
   private readonly dropzone: HTMLButtonElement;
-  private readonly status = text("p", "status", "");
-  private readonly about = el("div", "model-about");
+  private readonly status = el("p", { role: "status" });
+  private readonly about: HTMLElement;
   private readonly name = el("strong", "model-name");
-  private readonly facts = el("dl", "derived-list model-facts") as HTMLDListElement;
+  private readonly facts = el("dl", "net-facts model-facts");
   private readonly notes = el("ul", "model-notes");
   private readonly history: HistoryButtons;
 
   /** File extensions without the dot */
   constructor(private readonly on: ModelHandlers, meshFormats: readonly string[], designFormats: readonly string[]) {
     this.history = new HistoryButtons(on);
-    const head = el("div", "model-head");
-    head.append(heading("h2", "Model"), this.history.element);
-    this.status.setAttribute("role", "status");
-
-    const file = el("input") as HTMLInputElement;
-    file.type = "file";
-    file.accept = [...designFormats, ...meshFormats].map((format) => `.${format}`).join(",");
-    file.hidden = true;
+    const file = el("input", { type: "file", accept: [...designFormats, ...meshFormats].map((format) => `.${format}`).join(","), hidden: true });
     file.addEventListener("change", () => {
-      this.open(file.files?.[0]);
+      this.open(file.files);
       file.value = "";
     });
     this.dropzone = button("dropzone", "", () => file.click());
     this.dropzone.append(
-      text("span", "dropzone-main", "Drop a model here"),
-      text("span", "hint", `or click to choose: ${["fkld", ...meshFormats].join(", ").toUpperCase()}`),
+      el("span", "dropzone-main", "Drop a model here"),
+      el("span", "hint", `or click to choose: ${["fkld", ...meshFormats].join(", ").toUpperCase()}`),
     );
     this.takeDrops();
-
-    const nameRow = el("div", "model-name-row");
-    nameRow.append(this.name, button("de-button", "Save design", () => on.save()));
-    this.about.append(nameRow, this.notes, this.facts);
-
-    const panel = el("div", "panel");
-    panel.append(head, this.dropzone, file, this.status, this.about);
-    this.element.append(panel);
+    this.about = el("div", "model-about", el("div", "model-name-row", this.name, button("de-button", "Save design", () => on.save())), this.notes, this.facts);
+    const head = el("div", "model-head", el("h2", "", "Model"), this.history.element);
+    this.element = el("section", "column convert-column", el("div", "panel", head, this.dropzone, file, this.status, this.about));
   }
 
   update(state: DesignState): void {
     const { current, busy, status } = state;
     this.status.textContent = busy ? `${busy}…` : status.msg;
-    this.status.className = busy ? "status is-busy" : `status ${status.kind}`;
+    this.status.className = `status ${busy ? "is-busy" : status.kind}`;
     this.history.update(state);
     this.about.hidden = !current;
-    if (!current) return;
-    this.showDesign(current);
+    if (current) this.showDesign(current);
   }
 
   private readonly showDesign = whenChanged(({ design, tiles: { faces, joints, notes } }: TiledDesign) => {
@@ -72,23 +58,18 @@ export class ModelPanel {
     if (hinges > 0) this.fact("Hinges", hinges, "is-line", HINGE_COLOR);
     if (hinges < joints.length) this.fact("Seams", joints.length - hinges, "is-dashed is-thin", SEAM_COLOR);
     if (open > 0) this.fact("Open edges", open, "is-line is-thin", OPEN_COLOR);
-    this.notes.replaceChildren(...notes.map((note) => text("li", "", capitalised(note))));
+    this.notes.replaceChildren(...notes.map((note) => el("li", "", capitalised(note))));
   });
 
   /** With the line it is drawn with on the net, if it is one */
   private fact(name: string, count: number, line = "", color = ""): void {
-    const term = el("dt");
-    if (line) {
-      const swatch = el("i", `net-swatch ${line}`);
-      swatch.style.setProperty("--swatch", color);
-      term.append(swatch);
-    }
-    term.append(text("span", "", name));
-    this.facts.append(term, text("dd", "", String(count)));
+    const term = el("dt", "", el("span", "", name));
+    if (line) term.prepend(el("i", { className: `net-swatch ${line}`, style: `--swatch: ${color}` }));
+    this.facts.append(term, el("dd", "", String(count)));
   }
 
-  private open(file: File | undefined): void {
-    if (file) this.on.openFile(file);
+  private open(files: FileList | null | undefined): void {
+    if (files?.[0]) this.on.openFile(files[0]);
   }
 
   /** The whole page takes a dropped file, so that a near miss does not navigate away */
@@ -104,7 +85,7 @@ export class ModelPanel {
     document.addEventListener("drop", (e) => {
       e.preventDefault();
       highlight(false);
-      this.open(e.dataTransfer?.files[0]);
+      this.open(e.dataTransfer?.files);
     });
   }
 }

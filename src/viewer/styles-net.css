@@ -5,6 +5,8 @@
 .net-flat { background: var(--card); touch-action: none; }
 .net-flat-sheets { position: relative; flex: 1; min-height: 0; }
 .net-flat svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; }
+/* gives the box its height where nothing else does, as in one narrow column */
+.net-flat svg:first-child { position: static; }
 .net-flat svg + svg { pointer-events: none; }
 .net-flat svg:active { cursor: grabbing; }
 .net-label { fill: var(--ink); font-weight: 600; user-select: none; }

@@ -1,4 +1,4 @@
-import type { Vec2 } from "../schema/route-result.js";
+import type { Vec2, Vec3 } from "../schema/route-result.js";
 
 /** Each side of a closed outline as its two ends */
 export const sidesOf = <T>(outline: readonly T[]): [T, T][] => outline.map((a, i) => [a, outline[(i + 1) % outline.length]!]);
@@ -6,7 +6,7 @@ export const sidesOf = <T>(outline: readonly T[]): [T, T][] => outline.map((a, i
 export const distance = (a: Vec2, b: Vec2): number => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
 /** The point a share of the way from a to b */
-export const between = (a: Vec2, b: Vec2, share: number): Vec2 => [a[0] + share * (b[0] - a[0]), a[1] + share * (b[1] - a[1])];
+export const between = <P extends Vec2 | Vec3>(a: P, b: P, share: number): P => a.map((v, k) => v + share * (b[k]! - v)) as unknown as P;
 
 /** The point `along` a direction from another, and `left` of it */
 export const offsetBy = ([x, y]: Vec2, [dx, dy]: Vec2, along: number, left: number): Vec2 =>
@@ -32,4 +32,20 @@ export function signedDistance([x, y]: Vec2, outline: readonly Vec2[]): number {
     a = b;
   }
   return (inside ? -1 : 1) * Math.hypot(offX, offY);
+}
+
+/** The one ring round some faces, or null if they have a hole or touch themselves */
+export function outlineOf(rings: readonly (readonly number[])[]): number[] | null {
+  const sides = rings.flatMap(sidesOf<number>);
+  const inside = new Set(sides.map(([a, b]) => `${a} ${b}`));
+  const rim = sides.filter(([a, b]) => !inside.has(`${b} ${a}`));
+  const next = new Map(rim);
+  if (next.size !== rim.length || rim.length < 3) return null;
+  const start = rim[0]![0];
+  const out = [start];
+  for (let v = next.get(start); v !== start; v = next.get(v)) {
+    if (v === undefined || out.length > rim.length) return null;
+    out.push(v);
+  }
+  return out.length === rim.length ? out : null;
 }

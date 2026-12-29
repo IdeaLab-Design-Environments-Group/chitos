@@ -1,8 +1,7 @@
 import { cableLength, routeBlocker } from "../design/design-checks.js";
 import { type DesignState, shownRoute } from "../design/design-store.js";
 import type { RouteResult } from "../schema/route-result.js";
-import { button, capitalised, lengthText, text } from "./design-dom.js";
-import { el } from "../ui/dom.js";
+import { button, capitalised, el } from "../ui/dom.js";
 import { padsLeftOut, type Verdict, verdictOf } from "./route-verdict.js";
 
 export interface RouteHandlers {
@@ -30,7 +29,7 @@ const VERDICTS: Readonly<Record<Verdict, { tone: RouteReport["tone"]; title: str
 
 function measures(result: RouteResult): string {
   const left = padsLeftOut(result);
-  return `${left ? `${left} pads left out, ` : ""}${lengthText(cableLength(result))} of cable`;
+  return `${left ? `${left} pads left out, ` : ""}${cableLength(result).toFixed(0)} mm of cable`;
 }
 
 /** Where the routing stands, in words */
@@ -86,42 +85,32 @@ function elapsedText(ms: number): string {
 
 /** One line on the routing with the buttons to start and stop it */
 export class RouteBar {
-  readonly element = el("div", "route-bar");
   private readonly title = el("strong", "route-title");
-  private readonly detail = el("span", "route-detail");
+  /** The clock ticks in the title, so only this is read out */
+  private readonly detail = el("span", { className: "route-detail", role: "status" });
   private readonly problems = el("ul", "route-problems");
   private readonly start: HTMLButtonElement;
   private readonly keep: HTMLButtonElement;
   private readonly cancel: HTMLButtonElement;
-  private state: DesignState | null = null;
-  private clock: ReturnType<typeof setInterval> | null = null;
+  readonly element: HTMLElement;
+  private clock: ReturnType<typeof setInterval> | undefined;
 
   constructor(on: RouteHandlers, private readonly now: () => number = Date.now) {
     this.start = button("route-start", "Route", () => on.route());
     this.keep = button("de-button", "Stop and use best so far", () => on.stopRouting(true));
     this.cancel = button("de-button", "Cancel", () => on.stopRouting(false));
-    const words = el("div", "route-words");
-    words.append(this.title, this.detail);
-    // the clock ticks in the title, so only the detail is read out
-    this.detail.setAttribute("role", "status");
-    const line = el("div", "route-line");
-    line.append(words, this.keep, this.cancel, this.start);
-    this.element.append(line, this.problems);
-    this.element.hidden = true;
+    this.element = el("div", { className: "route-bar", hidden: true },
+      el("div", "route-line", el("div", "route-words", this.title, this.detail), this.keep, this.cancel, this.start), this.problems);
   }
 
   update(state: DesignState): void {
-    this.state = state;
-    if (state.routing && this.clock === null) this.clock = setInterval(() => this.show(), 1000);
-    if (!state.routing && this.clock !== null) {
-      clearInterval(this.clock);
-      this.clock = null;
-    }
-    this.show();
+    clearInterval(this.clock);
+    if (state.routing) this.clock = setInterval(() => this.show(state), 1000);
+    this.show(state);
   }
 
-  private show(): void {
-    const report = this.state && routeReport(this.state, this.now());
+  private show(state: DesignState): void {
+    const report = routeReport(state, this.now());
     this.element.hidden = !report;
     if (!report) return;
     const running = report.action === null;
@@ -129,14 +118,14 @@ export class RouteBar {
     this.element.className = `route-bar${report.tone ? ` is-${report.tone}` : ""}${running ? " is-running" : ""}`;
     this.title.textContent = report.title;
     if (this.detail.textContent !== report.detail) this.detail.textContent = report.detail;
-    this.problems.replaceChildren(...report.problems.map((problem) => text("li", "", capitalised(problem))));
+    this.problems.replaceChildren(...report.problems.map((problem) => el("li", "", capitalised(problem))));
     this.problems.hidden = report.problems.length === 0;
     this.start.hidden = running;
     this.start.textContent = report.action ?? "";
     this.start.disabled = report.blocked;
     this.start.classList.toggle("is-quiet", report.tone === "ok");
     this.keep.hidden = !running;
-    this.keep.disabled = !this.state?.routing?.best;
+    this.keep.disabled = !state.routing?.best;
     this.cancel.hidden = !running;
     if (focused?.hidden) (running ? this.cancel : this.start).focus();
   }

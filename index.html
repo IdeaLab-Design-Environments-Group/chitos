@@ -5,11 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>chitos</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231f6feb'/%3E%3Cpath d='M16 6 27 25H5zM10.500 15.500h11L16 25z' fill='none' stroke='white' stroke-width='2.500' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="prefetch" as="fetch" crossorigin href="/core/chitos.wasm" />
     <meta name="description" content="Design electronics on rigid tiles that fold into a solid. Runs in the browser." />
   </head>
   <body>
     <header class="app-header">
       <h1>chitos <span class="app-subtitle">— electronics on tiles that fold into a solid</span></h1>
+      <div class="header-actions">
+        <nav id="workflow" class="header-group" aria-label="Workflow"></nav>
+        <nav id="library" class="header-group header-library" aria-label="Examples and help"></nav>
+      </div>
     </header>
     <main id="app" class="app-grid"></main>
     <script type="module" src="/src/app/main.ts"></script>

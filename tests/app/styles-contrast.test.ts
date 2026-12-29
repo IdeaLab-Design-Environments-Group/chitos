@@ -35,4 +35,8 @@ describe("styles.css accessibility", () => {
     expect(css).toMatch(/:focus-visible\s*\{\s*outline:\s*2px solid var\(--accent\)/);
     expect(css).not.toMatch(/outline:\s*none/);
   });
+
+  it("lets the flat net give its box a height, for the narrow layout", () => {
+    expect(readFileSync("src/viewer/styles-net.css", "utf8")).toMatch(/\.net-flat svg:first-child \{ position: static; \}/);
+  });
 });

@@ -160,6 +160,7 @@ describe("NetFlatView", () => {
     expect(overlay.children).toEqual([mark]);
     const [net, top] = [view.svg as unknown as MockElement, overlay.parent!];
     expect(top.parent!.children).toEqual([net, top]);
+    expect(top.getAttribute("aria-hidden")).toBe("true");
     drag(view, [0, 0], [10, 5]);
     expect(top.getAttribute("viewBox")).toBe(net.getAttribute("viewBox"));
   });

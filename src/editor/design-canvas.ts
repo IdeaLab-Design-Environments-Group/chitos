@@ -7,10 +7,9 @@ import { placeComponents } from "../design/placed-components.js";
 import type { RoutedComponent, Vec2 } from "../schema/route-result.js";
 import { describeSpot } from "./design-canvas-text.js";
 import { CanvasCursor } from "./design-cursor.js";
-import { text, whenChanged } from "./design-dom.js";
-import { el } from "../ui/dom.js";
+import { el, whenChanged } from "../ui/dom.js";
 import { NetFlatView } from "../viewer/net-flat-view.js";
-import { label, line, svgEl } from "../viewer/net-svg.js";
+import { circle, label, line, svgEl } from "../viewer/net-svg.js";
 
 export interface CanvasHandlers {
   selectPart(id: string | null): void;
@@ -40,9 +39,9 @@ const HELP = "Arrow keys move a cursor over the tiles, with Shift in bigger step
 
 /** The flat net for editing: place, select and drag parts, and click pads onto a net */
 export class DesignCanvas {
-  readonly element = el("div", "canvas");
   private readonly flat = new NetFlatView();
-  private readonly tip = text("p", "canvas-tip", "");
+  private readonly tip = el("p", { className: "canvas-tip", role: "status" });
+  readonly element = el("div", "canvas", this.flat.element, this.tip, el("p", { id: "canvas-help", hidden: true }, HELP));
   private readonly marks: SVGGElement;
   private readonly ghost: SVGGElement;
   private readonly cursor: CanvasCursor;
@@ -51,6 +50,8 @@ export class DesignCanvas {
   private problems: ReadonlyMap<string, string> = new Map();
   private press: Press | null = null;
   private dragged: DesignPart | null = null;
+  /** The preview as it was drawn, moved from there while only its place changes */
+  private drawn: DesignPart | null = null;
   /** Where the pointer or the keyboard cursor is, null when neither is on the net */
   private at: Vec2 | null = null;
 
@@ -59,15 +60,8 @@ export class DesignCanvas {
     this.marks = svgEl("g", { "pointer-events": "none" }, overlay);
     this.ghost = svgEl("g", { "pointer-events": "none" }, overlay);
     this.cursor = new CanvasCursor(svgEl("g", { "pointer-events": "none" }, overlay));
-    svg.setAttribute("tabindex", "0");
-    svg.setAttribute("role", "application");
-    svg.setAttribute("aria-label", "Flat net, parts and pads");
-    svg.setAttribute("aria-describedby", "canvas-help");
-    const help = text("p", "", HELP);
-    help.id = "canvas-help";
-    help.hidden = true;
-    this.tip.setAttribute("role", "status");
-    this.element.append(this.flat.element, this.tip, help);
+    const attributes = { tabindex: "0", role: "application", "aria-label": "Flat net, parts and pads", "aria-describedby": "canvas-help" };
+    for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, value);
     this.listen(svg);
   }
 
@@ -86,7 +80,10 @@ export class DesignCanvas {
     this.hover();
   }
 
-  private readonly showScene = whenChanged((scene: NetScene | null) => this.flat.setScene(scene));
+  private readonly showScene = whenChanged((scene: NetScene | null) => {
+    this.flat.setScene(scene);
+    this.lift(this.drawn);
+  });
 
   private listen(svg: SVGSVGElement): void {
     svg.addEventListener("pointerdown", (e) => {
@@ -200,9 +197,8 @@ export class DesignCanvas {
     const target: Vec2 = [this.at[0] - grab[0], this.at[1] - grab[1]];
     this.dragged = slideTo(design, faces, this.dragged ?? part, target);
     const { check } = placePart(design, faces, this.dragged, target);
-    this.drawGhost(this.dragged, { ok: true });
-    this.tip.textContent = check.ok ? `${part.id} on tile ${this.dragged.tile + 1}` : `${part.id} stays here: ${check.reason}`;
-    this.tip.classList.toggle("is-bad", !check.ok);
+    this.drawGhost(this.dragged, true);
+    this.say(check.ok ? `${part.id} on tile ${this.dragged.tile + 1}` : `${part.id} stays here: ${check.reason}`, !check.ok);
   }
 
   /** Preview and words for what a click here would do */
@@ -212,7 +208,7 @@ export class DesignCanvas {
     const tool = state?.tool ?? null;
     const placing = tool?.kind === "place" || tool?.kind === "move" ? tool : null;
     const fit = at && placing ? this.fitAt(placing, at) : null;
-    this.drawGhost(fit?.part ?? null, fit?.check ?? { ok: true });
+    this.drawGhost(fit?.part ?? null, fit?.check.ok ?? true);
     const spot = {
       tool,
       fit: fit?.check ?? null,
@@ -221,9 +217,14 @@ export class DesignCanvas {
       selected: state?.part ?? null,
       keyboard: this.cursor.shown,
     };
-    this.tip.textContent = this.scene && (this.scene.components.length > 0 || tool) ? describeSpot(spot) : "";
-    this.tip.classList.toggle("is-bad", fit !== null && !fit.check.ok);
+    this.say(this.scene && (this.scene.components.length > 0 || tool) ? describeSpot(spot) : "", fit !== null && !fit.check.ok);
   }
+
+  /** Only what changed is written: anything else would lay the page out again at every move */
+  private readonly say = whenChanged((words: string, bad: boolean) => {
+    this.tip.textContent = words;
+    this.tip.classList.toggle("is-bad", bad);
+  });
 
   private fitAt(tool: Exclude<Tool, { kind: "wire" }>, at: Vec2): { part: DesignPart; check: Check } | null {
     const { current } = this.state!;
@@ -248,7 +249,13 @@ export class DesignCanvas {
     return this.scene?.components.find((c) => c.id === id);
   }
 
-  private readonly drawMarks = whenChanged((scene: NetScene | null, selected: string | null, joint: number | null, tool: Tool | null, problems: ReadonlyMap<string, string>) => {
+  private readonly drawMarks = whenChanged((
+    scene: NetScene | null,
+    selected: string | null,
+    joint: number | null,
+    tool: Tool | null,
+    problems: ReadonlyMap<string, string>,
+  ) => {
     this.marks.replaceChildren();
     if (scene && joint !== null) this.markJoint(scene, joint);
     for (const part of scene?.components ?? []) {
@@ -273,20 +280,31 @@ export class DesignCanvas {
     }
   }
 
-  private drawGhost(part: DesignPart | null, check: Check): void {
-    this.ghost.replaceChildren();
-    this.ghost.setAttribute("class", check.ok ? "canvas-ghost" : "canvas-ghost is-bad");
-    this.element.classList.toggle("is-moving", part !== null && part.id !== "");
-    for (const g of this.flat.svg.querySelectorAll("[data-part]")) {
-      g.classList.toggle("is-lifted", part !== null && g.getAttribute("data-part") === part.id);
+  private drawGhost(part: DesignPart | null, ok: boolean): void {
+    if (!part && !this.drawn) return;
+    this.ghost.setAttribute("class", ok ? "canvas-ghost" : "canvas-ghost is-bad");
+    const { drawn } = this;
+    if (part && drawn && part.id === drawn.id && part.footprint === drawn.footprint && part.rot === drawn.rot) {
+      this.ghost.setAttribute("transform", `translate(${part.pos[0] - drawn.pos[0]} ${part.pos[1] - drawn.pos[1]})`);
+      return;
     }
+    this.drawn = part;
+    this.ghost.replaceChildren();
+    this.ghost.removeAttribute("transform");
+    this.lift(part);
     const design = this.state?.current?.design;
     if (!part || !design) return;
     const [component] = placeComponents({ ...design, parts: [part] });
     if (!component) return;
     box(component, component.bodyCentre, component.body, "canvas-ghost-body", this.ghost);
-    if (component.cell) svgEl("circle", { cx: component.cell.pos[0], cy: component.cell.pos[1], r: component.cell.radius, class: "canvas-ghost-body" }, this.ghost);
+    if (component.cell) circle(component.cell.pos, component.cell.radius, { class: "canvas-ghost-body" }, this.ghost);
     for (const pad of component.pads) box(component, pad.pos, pad.size, "canvas-ghost-pad", this.ghost);
+  }
+
+  /** Fades the part that is moved, where it still lies */
+  private lift(part: DesignPart | null): void {
+    this.element.classList.toggle("is-moving", part !== null && part.id !== "");
+    for (const g of this.flat.svg.querySelectorAll("[data-part]")) g.classList.toggle("is-lifted", g.getAttribute("data-part") === part?.id);
   }
 }
 

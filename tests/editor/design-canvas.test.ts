@@ -4,9 +4,9 @@ import { type DesignState, sceneOf } from "../../src/design/design-store.js";
 import type { Vec2 } from "../../src/schema/route-result.js";
 import { type CanvasHandlers, DesignCanvas } from "../../src/editor/design-canvas.js";
 import { describeSpot, type Spot } from "../../src/editor/design-canvas-text.js";
-import { all, event, filledDesign, find, installDesignDom, spies, stateWith } from "../fixtures/design-mock.js";
+import { all, event, filledDesign, find, spies, stateWith } from "../fixtures/design-mock.js";
 import type { MockElement } from "../fixtures/mock-dom.js";
-import { uninstallNetDom } from "../fixtures/net-dom.js";
+import { installNetDom, uninstallNetDom } from "../fixtures/net-dom.js";
 
 const { design, tiles: { faces } } = filledDesign;
 const components = sceneOf(stateWith())!.components;
@@ -15,7 +15,7 @@ const middleOf = (id: string): Vec2 => components.find((c) => c.id === id)!.body
 const FREE: Vec2 = middleOf("D10").map((x, i) => (x + middleOf("D11")[i]! + middleOf("D12")[i]!) / 3) as unknown as Vec2;
 
 describe("DesignCanvas", () => {
-  beforeEach(() => void installDesignDom());
+  beforeEach(() => void installNetDom());
   afterEach(uninstallNetDom);
 
   const setup = (partial: Partial<DesignState> = {}) => {
@@ -79,6 +79,21 @@ describe("DesignCanvas", () => {
     svg.dispatch("pointerup", at(FREE));
     expect(on.movePart).toHaveBeenCalledOnce();
     expect(on.movePart.mock.calls[0]![0]).toMatchObject({ id: "D10", tile: design.parts.find((p) => p.id === "D10")!.tile });
+  });
+
+  it("draws a dragged part once and then only moves it, until it turns", () => {
+    const { canvas, show, svg, at } = setup({ tool: { kind: "place", footprint: "R_1206", rot: 0 } });
+    const ghost = () => find(canvas.element, ".canvas-ghost");
+    svg.dispatch("pointermove", at(FREE));
+    const [body] = ghost().children;
+    expect(ghost().getAttribute("transform")).toBeNull();
+    svg.dispatch("pointermove", at([FREE[0] + 1, FREE[1]]));
+    expect(ghost().children[0]).toBe(body);
+    const [x, y] = /translate\((\S+) (\S+)\)/.exec(ghost().getAttribute("transform")!)!.slice(1).map(Number);
+    expect(Math.hypot(x!, y!)).toBeCloseTo(1, 6);
+    show({ tool: { kind: "place", footprint: "R_1206", rot: 90 } });
+    expect(ghost().children[0]).not.toBe(body);
+    expect(ghost().getAttribute("transform")).toBeNull();
   });
 
   it("does not take a shaky click for a drag", () => {

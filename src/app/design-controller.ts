@@ -1,11 +1,12 @@
 import { fitJointPins, routeBlocker } from "../design/design-checks.js";
 import {
-  addNet, addPart, assignPad, clearPad, DEFAULT_LONGEST_EDGE, DEFAULT_MAX_TILES, movePart, newDesign, removePart, renameNet, rotatePart,
+  addNet, addPart, assignPad, clearPad, DEFAULT_LONGEST_EDGE, DEFAULT_MAX_TILES, movePart, newDesign, recolourNet, removeNet, removePart, renameNet,
+  rotatePart, setJointPins,
 } from "../design/design-commands.js";
 import { quickFill } from "../design/design-fill.js";
 import { DESIGN_EXTENSIONS, type DraftStorage, loadDraft, type OpenedDesign, parseDesign, saveDraft, serializeDesign, withConnectors } from "../design/design-io.js";
 import { turned, turnToFit } from "../design/design-placement.js";
-import { type DesignState, type DesignStore, type Routing, shownRoute, type TiledDesign } from "../design/design-store.js";
+import { type DesignState, type DesignStore, type Routing, shownRoute, type TiledDesign, type Tool } from "../design/design-store.js";
 import type { Design, DesignPart, PolyMesh } from "../schema/design.js";
 import { type Example, FIRST_EXAMPLE } from "../design/examples.js";
 import { COIN_CELL_HOLDER } from "../parts/fab-library.js";
@@ -14,6 +15,9 @@ import type { RouteResult } from "../schema/route-result.js";
 import { importMesh } from "../mesh/mesh-import.js";
 import { exportBaseName } from "../fabrication/export-base-name.js";
 import { RouteStopped, type RouterClient } from "../engine/router-client.js";
+import type { EditorHandlers } from "../editor/design-editor.js";
+import { currentRoute } from "../ui/page.js";
+import type { ModelHandlers } from "./model-panel.js";
 
 const AUTOSAVE_MS = 400;
 
@@ -27,7 +31,8 @@ export interface DesignControllerDeps {
   now: () => number;
 }
 
-export class DesignController {
+/** What the screens ask for, done to the design in the store */
+export class DesignController implements EditorHandlers, ModelHandlers {
   /** Newest opening; older ones that finish later are dropped */
   private latest = 0;
   private keepBest = false;
@@ -112,11 +117,37 @@ export class DesignController {
   }
 
   undo(): void {
-    this.deps.store.undo();
+    this.step(() => this.deps.store.undo(), "Undid");
   }
 
   redo(): void {
-    this.deps.store.redo();
+    this.step(() => this.deps.store.redo(), "Redid");
+  }
+
+  /** On the other pages a step that only changed the electronics would go unseen */
+  private step(go: () => void, did: string): void {
+    const { store } = this.deps;
+    const before = store.getState().current;
+    go();
+    const { current } = store.getState();
+    if (currentRoute() !== "electronics" && current !== before && current?.tiles === before?.tiles) store.setStatus(`${did} a change to the electronics.`);
+  }
+
+  setTool(tool: Tool | null): void {
+    this.deps.store.update({ tool });
+  }
+
+  selectPart(part: string | null): void {
+    this.deps.store.update({ part });
+  }
+
+  selectJoint(joint: number | null): void {
+    this.deps.store.update({ joint });
+  }
+
+  /** What was said about the electronics stays there */
+  closed(): void {
+    this.deps.store.setStatus("");
   }
 
   placePart({ footprint, tile, pos, rot }: DesignPart): void {
@@ -137,37 +168,30 @@ export class DesignController {
     this.edit((d) => removePart(d, id));
   }
 
+  removeAllParts(): void {
+    this.edit((d) => ({ ...d, parts: [], pads: [] }));
+  }
+
   /** Turns a part by an angle, or by the next multiple of it that fits */
   turnPart(id: string, degrees: number): void {
-    this.turn(id, (design, faces, part) => turnToFit(design, faces, part, degrees), degrees);
+    this.turn(id, () => degrees, true);
   }
 
   setTurn(id: string, rot: number): void {
-    const part = this.partOf(id);
-    if (!part || !Number.isFinite(rot)) return;
-    this.turn(id, (design, faces) => {
-      const there = turned(part, rot - part.rot);
-      return fitsOnTile(design, faces, there).ok ? there : null;
-    }, rot - part.rot);
+    if (Number.isFinite(rot)) this.turn(id, (part) => rot - part.rot, false);
   }
 
-  private partOf(id: string): DesignPart | undefined {
-    return this.deps.store.getState().current?.design.parts.find((p) => p.id === id);
-  }
-
-  private turn(id: string, find: (design: Design, faces: TiledDesign["tiles"]["faces"], part: DesignPart) => DesignPart | null, degrees: number): void {
+  private turn(id: string, by: (part: DesignPart) => number, orFurther: boolean): void {
     const { store } = this.deps;
     const { current } = store.getState();
-    const part = this.partOf(id);
+    const part = current?.design.parts.find((p) => p.id === id);
     if (!current || !part) return;
     const { design, tiles: { faces } } = current;
-    const there = find(design, faces, part);
-    if (there) {
-      this.movePart(there);
-      return;
-    }
-    const check = fitsOnTile(design, faces, turned(part, degrees));
-    store.setStatus(`${id} cannot be turned that way here${check.ok ? "" : `: ${check.reason}`}.`, "bad");
+    const there = turned(part, by(part));
+    const check = fitsOnTile(design, faces, there);
+    const fitting = check.ok ? there : orFurther ? turnToFit(design, faces, part, by(part)) : null;
+    if (fitting) this.movePart(fitting);
+    else store.setStatus(`${id} cannot be turned that way here${check.ok ? "" : `: ${check.reason}`}.`, "bad");
   }
 
   renameNet(from: string, to: string): boolean {
@@ -181,6 +205,18 @@ export class DesignController {
     this.edit((d) => addNet(d));
     const net = this.deps.store.getState().current?.design.nets.at(-1);
     if (net) this.deps.store.update({ tool: { kind: "wire", net: net.name } });
+  }
+
+  recolourNet(name: string, color: string): void {
+    this.edit((d) => recolourNet(d, name, color));
+  }
+
+  removeNet(name: string): void {
+    this.edit((d) => removeNet(d, name));
+  }
+
+  setPins(joint: number, pins: number | null): void {
+    this.edit((d) => setJointPins(d, joint, pins));
   }
 
   /** Null takes the pad off its net */

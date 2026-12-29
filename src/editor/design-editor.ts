@@ -3,21 +3,21 @@ import { type DesignState, shownRoute, type TiledDesign, type Tool } from "../de
 import type { PatternTile } from "../schema/design.js";
 import type { NetScene } from "../design/net-scene.js";
 import { type CanvasHandlers, DesignCanvas } from "./design-canvas.js";
-import { button, text, whenChanged } from "./design-dom.js";
 import { HistoryButtons, type HistoryHandlers } from "./design-history.js";
 import { type NetHandlers, NetPanel } from "./design-nets.js";
 import { type FoldedLoader, FoldedPane } from "./design-folded.js";
-import { DesignPage } from "./design-page.js";
 import { circuitNote, RouteBar, type RouteHandlers } from "./design-route-bar.js";
 import { splitPanes } from "./design-split.js";
-import { el } from "../ui/dom.js";
+import { button, el, whenChanged } from "../ui/dom.js";
+import { Page } from "../ui/page.js";
 import { type JointHandlers, JointList } from "./joint-list.js";
 import { NetLegend, NetSummary } from "./net-summary.js";
 import { PartList } from "./part-list.js";
 import { PartMenu } from "./part-menu.js";
 import { type PartHandlers, PartPanel } from "./part-panel.js";
+import { sideHead } from "./side-parts.js";
 
-export interface EditorHandlers extends CanvasHandlers, HistoryHandlers, RouteHandlers, PartHandlers, JointHandlers, Omit<NetHandlers, "pickNet"> {
+export interface EditorHandlers extends CanvasHandlers, HistoryHandlers, RouteHandlers, PartHandlers, JointHandlers, NetHandlers {
   fill(): void;
   removeAllParts(): void;
   /** The page was left */
@@ -32,7 +32,7 @@ const NO_PROBLEMS: ReadonlyMap<string, string> = new Map();
 
 /** The Electronics page: the library on top, nets and parts on the left, the net flat and folded, routing and joints on the right */
 export class DesignEditor {
-  readonly page: DesignPage;
+  readonly page: Page;
   private readonly menu: PartMenu;
   private readonly history: HistoryButtons;
   private readonly clear: HTMLButtonElement;
@@ -47,17 +47,14 @@ export class DesignEditor {
   private readonly summary = new NetSummary();
   private readonly legend = new NetLegend();
   private readonly summarySection: HTMLElement;
-  private readonly stale = text("p", "route-stale", "From before your last change");
-  private readonly status = text("p", "el-status status", "");
+  private readonly stale = el("p", "route-stale", "From before your last change");
+  private readonly status = el("p", { role: "status" });
   private readonly needDesign: readonly HTMLElement[];
   private state: DesignState | null = null;
   private scene: NetScene | null = null;
 
   constructor(private readonly on: EditorHandlers, loadFolded?: FoldedLoader) {
-    this.page = new DesignPage("electronics", "Electronics", (open) => {
-      if (open) this.showFolded(this.scene, this.state?.current?.design.pattern ?? null);
-      else on.closed();
-    });
+    this.page = new Page("electronics", "Electronics", (open) => (open ? this.draw() : on.closed()));
     this.menu = new PartMenu((footprint) => {
       on.setTool({ kind: "place", footprint, rot: 0 });
       this.canvas.focus();
@@ -66,44 +63,43 @@ export class DesignEditor {
     const fill = button("de-button", "Fill: LED at every corner + coin cell", () => on.fill());
     fill.title = "Replaces all parts";
     this.clear = button("de-button is-danger", "Remove all parts", () => on.removeAllParts());
-    const toolbar = el("div", "de-toolbar");
-    toolbar.append(this.menu.element, fill, this.history.element, this.clear);
+    const toolbar = el("div", "de-toolbar", this.menu.element, fill, this.history.element, this.clear);
 
-    this.nets = new NetPanel({ ...bindNets(on), pickNet: (net) => on.setTool(net === null ? null : { kind: "wire", net }) });
+    this.nets = new NetPanel(on);
     this.parts = new PartList((id) => on.selectPart(id));
     this.part = new PartPanel(on);
-    const left = el("aside", "el-side");
-    left.setAttribute("aria-label", "Nets and parts");
-    left.append(this.nets.element, this.part.element, this.parts.element);
+    const left = el("aside", { className: "el-side", "aria-label": "Nets and parts" }, this.nets.element, this.part.element, this.parts.element);
 
     this.routeBar = new RouteBar(on);
     this.canvas = new DesignCanvas(on);
     this.folded = new FoldedPane(loadFolded);
-    const middle = el("div", "de-middle");
-    middle.append(this.routeBar.element, splitPanes(this.canvas.element, this.folded.element, NET_SHARE));
+    const middle = el("div", "de-middle", this.routeBar.element, splitPanes(this.canvas.element, this.folded.element, NET_SHARE));
 
-    this.summarySection = section("Routing", this.stale, this.summary.element);
+    this.summarySection = el("section", "el-side-sect", sideHead("Routing"), this.stale, this.summary.element);
     this.joints = new JointList(on);
-    this.jointsSection = section("Joints", this.joints.element);
-    const right = el("aside", "el-tools");
-    right.setAttribute("aria-label", "Routing and joints");
-    right.append(this.summarySection, this.jointsSection);
+    this.jointsSection = el("section", "el-side-sect", sideHead("Joints"), this.joints.element);
+    const right = el("aside", { className: "el-tools", "aria-label": "Routing and joints" }, this.summarySection, this.jointsSection);
 
-    const workspace = el("div", "el-workspace");
-    workspace.append(left, middle, right);
-    this.status.setAttribute("role", "status");
-    const footer = el("div", "el-footer-row");
-    footer.append(this.legend.element, this.status);
-    this.page.body.append(toolbar, workspace, footer);
+    const workspace = el("div", "el-workspace", left, middle, right);
+    this.page.body.append(toolbar, workspace, el("div", "el-footer-row", this.legend.element, this.status));
     this.needDesign = [toolbar, workspace];
     document.addEventListener("keydown", (e) => this.onKey(e));
   }
 
+  /** Drawn only while the page is open, and when it opens */
   update(state: DesignState, scene: NetScene | null): void {
     this.state = state;
     this.scene = scene;
+    this.page.note.textContent = circuitNote(state);
+    this.routeBar.update(state);  // its clock must stop on a closed page too
+    if (this.page.isOpen) this.draw();
+  }
+
+  private draw(): void {
+    const { state, scene } = this;
+    if (!state) return;
     const { current, part, joint, tool, busy, status } = state;
-    const problems = this.problemsOf(current);
+    const problems = current ? partProblems(current.design, current.tiles.faces) : NO_PROBLEMS;
     const stale = shownRoute(state)?.outOfDate ?? false;
     for (const node of this.needDesign) node.inert = !current;
     this.menu.update(tool?.kind === "place" ? tool.footprint : null);
@@ -113,23 +109,13 @@ export class DesignEditor {
       this.showDesign(current, part, tool?.kind === "wire" ? tool.net : null, problems);
       this.showJoints(current, joint);
     }
-    this.routeBar.update(state);
     this.canvas.update(state, scene, problems, stale);
-    if (this.page.isOpen) this.showFolded(scene, current?.design.pattern ?? null);
+    this.showFolded(scene, current?.design.pattern ?? null);
     this.showResult(scene);
-    this.page.note.textContent = circuitNote(state);
     this.stale.hidden = !stale;
     this.summarySection.classList.toggle("is-stale", stale);
     this.status.textContent = busy ? `${busy}…` : status.msg;
     this.status.className = `el-status status ${busy ? "is-busy" : status.kind}`;
-  }
-
-  private known: { current: TiledDesign; problems: ReadonlyMap<string, string> } | null = null;
-
-  private problemsOf(current: TiledDesign | null): ReadonlyMap<string, string> {
-    if (!current) return NO_PROBLEMS;
-    if (this.known?.current !== current) this.known = { current, problems: partProblems(current.design, current.tiles.faces) };
-    return this.known.problems;
   }
 
   private readonly showDesign = whenChanged(({ design }: TiledDesign, part: string | null, net: string | null, problems: ReadonlyMap<string, string>) => {
@@ -174,24 +160,6 @@ export class DesignEditor {
     if (tool?.kind === "place" || tool?.kind === "move") this.on.setTool({ ...tool, rot: (tool.rot + degrees) % 360 });
     else if (part !== null) this.on.turnPart(part, degrees);
   }
-}
-
-function bindNets(on: EditorHandlers): Omit<NetHandlers, "pickNet"> {
-  return {
-    addNet: () => on.addNet(),
-    renameNet: (from, to) => on.renameNet(from, to),
-    recolourNet: (name, color) => on.recolourNet(name, color),
-    removeNet: (name) => on.removeNet(name),
-    setPad: (part, pad, net) => on.setPad(part, pad, net),
-  };
-}
-
-function section(title: string, ...content: HTMLElement[]): HTMLElement {
-  const node = el("section", "el-side-sect");
-  const head = el("div", "el-side-head");
-  head.append(text("h3", "el-side-title", title));
-  node.append(head, ...content);
-  return node;
 }
 
 export function isTyping(target: EventTarget | null): boolean {

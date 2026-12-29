@@ -1,63 +1,38 @@
-/** Resizable, collapsible columns: drag gutter and collapse chevron via --app-col1 and left-collapsed */
-const DEFAULT_W = 330;
-const MIN_W = 220;
-const MAX_W = 560;
+import { button, el } from "./dom.js";
 
-export function installResizableLayout(
-  grid: HTMLElement,
-  convertEl: HTMLElement,
-  viewerEl: HTMLElement,
-): void {
-  const setWidth = (px: number): void => {
-    grid.style.setProperty("--app-col1", `${Math.max(MIN_W, Math.min(MAX_W, px))}px`);
-  };
+const WIDTH = 330;
+const MIN_WIDTH = 220;
+const MAX_WIDTH = 560;
 
-  // the gutter is the gap between the two cards
-  const gutter = document.createElement("div");
-  gutter.className = "col-resizer";
-  gutter.setAttribute("role", "separator");
-  gutter.setAttribute("aria-orientation", "vertical");
-  gutter.title = "drag to resize · double-click to reset";
+/** Puts a gutter between the first column of the grid and the next: drag it to resize the column, click its chevron to hide it */
+export function installResizableLayout(grid: HTMLElement, column: HTMLElement, next: HTMLElement): void {
+  const setWidth = (px: number): void => grid.style.setProperty("--app-col1", `${Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, px))}px`);
+  const collapsed = (): boolean => grid.classList.contains("left-collapsed");
 
-  const collapse = document.createElement("button");
-  collapse.type = "button";
-  collapse.className = "col-collapse";
-  collapse.title = "hide panel";
-  collapse.setAttribute("aria-label", "Hide panel");
-  collapse.textContent = "‹"; // ‹
-  gutter.append(collapse);
+  const chevron = button("col-collapse", "‹", () => {
+    grid.classList.toggle("left-collapsed");
+    chevron.textContent = collapsed() ? "›" : "‹";
+    chevron.title = collapsed() ? "Show panel" : "Hide panel";
+    chevron.setAttribute("aria-label", chevron.title);
+  });
+  chevron.title = "hide panel";
+  chevron.setAttribute("aria-label", "Hide panel");
+  const gutter = el("div", { className: "col-resizer", role: "separator", "aria-orientation": "vertical", title: "drag to resize · double-click to reset" }, chevron);
+  next.before(gutter);
 
-  grid.insertBefore(gutter, viewerEl);
-
-  // ---- drag the gutter to resize the left column ----
-  let startX = 0;
-  let startW = 0;
-  const onMove = (e: MouseEvent): void => setWidth(startW + (e.clientX - startX));
-  const onUp = (): void => {
-    gutter.classList.remove("dragging");
-    window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", onUp);
-  };
-  gutter.addEventListener("mousedown", (e: MouseEvent) => {
-    if (e.target === collapse) return; // the chevron owns its own click
-    if (grid.classList.contains("left-collapsed")) return;
+  let left = 0;
+  gutter.addEventListener("pointerdown", (e) => {
+    if (e.target === chevron || collapsed()) return;
     e.preventDefault();
-    startX = e.clientX;
-    startW = convertEl.getBoundingClientRect().width || DEFAULT_W;
+    left = e.clientX - column.getBoundingClientRect().width;
+    gutter.setPointerCapture(e.pointerId);
     gutter.classList.add("dragging");
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
   });
+  gutter.addEventListener("pointermove", (e) => {
+    if (gutter.hasPointerCapture(e.pointerId)) setWidth(e.clientX - left);
+  });
+  gutter.addEventListener("lostpointercapture", () => gutter.classList.remove("dragging"));
   gutter.addEventListener("dblclick", () => {
-    if (!grid.classList.contains("left-collapsed")) setWidth(DEFAULT_W);
-  });
-
-  // ---- collapse / expand the left (Convert) panel ----
-  collapse.addEventListener("click", (e: MouseEvent) => {
-    e.stopPropagation();
-    const collapsed = grid.classList.toggle("left-collapsed");
-    collapse.textContent = collapsed ? "›" : "‹"; // › / ‹
-    collapse.title = collapsed ? "Show panel" : "Hide panel";
-    collapse.setAttribute("aria-label", collapse.title);
+    if (!collapsed()) setWidth(WIDTH);
   });
 }

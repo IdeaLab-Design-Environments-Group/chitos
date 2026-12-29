@@ -77,7 +77,7 @@ export class NetFlatView {
 
   constructor({ toolbar = true } = {}) {
     this.svg = svgEl("svg", { preserveAspectRatio: "xMidYMid meet", role: "img", "aria-label": "Flat net" });
-    this.top = svgEl("svg", { preserveAspectRatio: "xMidYMid meet" });
+    this.top = svgEl("svg", { preserveAspectRatio: "xMidYMid meet", "aria-hidden": "true" });
     this.drawing = svgEl("g", { transform: "scale(1 -1)" }, this.svg);
     this.overlay = svgEl("g", { transform: "scale(1 -1)" }, this.top);
     if (toolbar) {

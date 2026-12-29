@@ -1,6 +1,5 @@
 import type { PatternTile } from "../schema/design.js";
 import type { NetScene } from "../design/net-scene.js";
-import { text } from "./design-dom.js";
 import { el } from "../ui/dom.js";
 import type { NetFoldedView } from "../viewer/net-folded-view.js";
 
@@ -10,13 +9,11 @@ const loadFoldedView: FoldedLoader = async () => new (await import("../viewer/ne
 
 /** The folded model. Its view comes with three.js, so it is loaded when the first scene is set. */
 export class FoldedPane {
-  readonly element = el("div", "folded-pane");
+  readonly element = el("div", "folded-pane", el("p", "net-note", "Loading the 3D view…"));
   private view: Awaited<ReturnType<FoldedLoader>> | null = null;
   private shown: readonly [NetScene | null, readonly PatternTile[] | null] | null = null;
 
-  constructor(private readonly load: FoldedLoader = loadFoldedView) {
-    this.element.append(text("p", "net-note", "Loading the 3D view…"));
-  }
+  constructor(private readonly load: FoldedLoader = loadFoldedView) {}
 
   /** `pattern` tells which way up the solid stands */
   setScene(scene: NetScene | null, pattern: readonly PatternTile[] | null): void {
@@ -30,7 +27,7 @@ export class FoldedPane {
         this.element.replaceChildren(view.element);
         view.setScene(...this.shown!);
       },
-      () => this.element.replaceChildren(text("p", "net-note", "The 3D view could not be loaded. Reload the page to try again.")),
+      () => this.element.replaceChildren(el("p", "net-note", "The 3D view could not be loaded. Reload the page to try again.")),
     );
   }
 }

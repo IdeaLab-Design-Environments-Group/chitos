@@ -1,5 +1,5 @@
 /** The tiles of a pattern as FOLD vertices, edges and faces, and back */
-import { distance, sidesOf } from "../geometry/outline.js";
+import { distance, outlineOf, sidesOf } from "../geometry/outline.js";
 import type { PatternTile } from "../schema/design.js";
 import type { Tile, Vec2, Vec3 } from "../schema/route-result.js";
 
@@ -115,22 +115,6 @@ export function facesWithoutFlatEdges({ edges_vertices = [], edges_assignment = 
     const outline = rings.length === 1 ? null : outlineOf(rings);
     return outline ? [outline] : rings;
   });
-}
-
-/** The one ring round some faces, or null if they have a hole or touch themselves */
-function outlineOf(rings: readonly (readonly number[])[]): number[] | null {
-  const sides = rings.flatMap(sidesOf<number>);
-  const inside = new Set(sides.map(([a, b]) => `${a} ${b}`));
-  const rim = sides.filter(([a, b]) => !inside.has(`${b} ${a}`));
-  const next = new Map(rim);
-  if (next.size !== rim.length || rim.length < 3) return null;
-  const start = rim[0]![0];
-  const out = [start];
-  for (let v = next.get(start); v !== start; v = next.get(v)) {
-    if (v === undefined || out.length > rim.length) return null;
-    out.push(v);
-  }
-  return out.length === rim.length ? out : null;
 }
 
 /** Leaves out corners on straight lines, unless another tile that meets there has a real corner */

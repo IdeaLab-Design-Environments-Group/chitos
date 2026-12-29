@@ -1,5 +1,3 @@
-/** Target mesh fixture factories, TriMesh in mm, no file I/O */
-
 import type { TriMesh, Vec3 } from "../../src/mesh/types.js";
 
 /** Axis-aligned cube, CCW-out, triangulated. V=8 E=18 F=12 χ=2 */
@@ -204,27 +202,6 @@ export function makeEnneper(n = 4, r = 0.8, scaleMm = 50): TriMesh {
   return { vertices, faces };
 }
 
-/** Tent: grid folded on a raised ridge, ridge vertices are flat, so uncut and the sim must lift them */
-export function makeTent(nx = 4, width = 100, depth = 50, height = 30): TriMesh {
-  const vertices: Vec3[] = [];
-  const ys = [0, depth / 2, depth];
-  const zs = [0, height, 0];
-  for (let j = 0; j < 3; j++) {
-    for (let i = 0; i <= nx; i++) {
-      vertices.push({ x: (i / nx) * width, y: ys[j], z: zs[j] });
-    }
-  }
-  const id = (i: number, j: number): number => j * (nx + 1) + i;
-  const faces: [number, number, number][] = [];
-  for (let j = 0; j < 2; j++) {
-    for (let i = 0; i < nx; i++) {
-      faces.push([id(i, j), id(i + 1, j), id(i + 1, j + 1)]);
-      faces.push([id(i, j), id(i + 1, j + 1), id(i, j + 1)]);
-    }
-  }
-  return { vertices, faces };
-}
-
 /**
  * Two δ<0 interior vertices at (±sep, 0, 0) inside a ±zAmp ring, sharing two bridge faces
  * (K1 multi-vent regression). Disk, χ=1; δ ≈ −1.124 rad each at the defaults.
@@ -277,44 +254,4 @@ export function makeTorus(R = 50, r = 20, nu = 16, nv = 8): TriMesh {
       faces.push([a, b, c], [a, c, d]);
     }
   return { vertices, faces };
-}
-
-/** TriMesh to minimal OBJ text */
-export function toObj(mesh: TriMesh): string {
-  const lines: string[] = [];
-  for (const v of mesh.vertices) lines.push(`v ${v.x} ${v.y} ${v.z}`);
-  for (const [i, j, k] of mesh.faces) lines.push(`f ${i + 1} ${j + 1} ${k + 1}`);
-  return lines.join("\n") + "\n";
-}
-
-/** TriMesh to ASCII STL, a triangle soup for welding tests */
-export function toAsciiStl(mesh: TriMesh): string {
-  const lines: string[] = ["solid fixture"];
-  for (const [i, j, k] of mesh.faces) {
-    lines.push("  facet normal 0 0 0", "    outer loop");
-    for (const v of [mesh.vertices[i], mesh.vertices[j], mesh.vertices[k]]) {
-      lines.push(`      vertex ${v.x} ${v.y} ${v.z}`);
-    }
-    lines.push("    endloop", "  endfacet");
-  }
-  lines.push("endsolid fixture");
-  return lines.join("\n") + "\n";
-}
-
-/** TriMesh to binary STL bytes; header is the 80-byte text, padded with spaces */
-export function toBinaryStl(mesh: TriMesh, header = "fixture"): Uint8Array {
-  const bytes = new Uint8Array(84 + 50 * mesh.faces.length);
-  const view = new DataView(bytes.buffer);
-  bytes.set(new TextEncoder().encode(header.padEnd(80, " ").slice(0, 80)));
-  view.setUint32(80, mesh.faces.length, true);
-  mesh.faces.forEach((face, t) => {
-    face.forEach((vi, c) => {
-      const v = mesh.vertices[vi];
-      const at = 84 + 50 * t + 12 + 12 * c;
-      view.setFloat32(at, v.x, true);
-      view.setFloat32(at + 4, v.y, true);
-      view.setFloat32(at + 8, v.z, true);
-    });
-  });
-  return bytes;
 }

@@ -15,8 +15,7 @@ export class AppError extends Error {
 }
 
 /** Wrap any thrown value as an AppError. AppErrors pass through, others get the fallback domain. */
-export function toAppError(err: unknown, fallbackDomain: ErrorDomain, prefix?: string): AppError {
+export function toAppError(err: unknown, fallbackDomain: ErrorDomain): AppError {
   if (err instanceof AppError) return err;
-  const message = err instanceof Error ? err.message : String(err);
-  return new AppError(fallbackDomain, prefix ? `${prefix}: ${message}` : message, err);
+  return new AppError(fallbackDomain, err instanceof Error ? err.message : String(err), err);
 }

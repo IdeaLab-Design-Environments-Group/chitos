@@ -1,249 +1,156 @@
-/**
- * Derived topology over a TriMesh, never mutated. Uses ordered one-ring fans.
- * Needs consistent CCW winding, a duplicated directed edge throws.
- */
+import { cross, distance, dot, length, sub, type Vec3 } from "../geometry/vec3.js";
+import { PipelineError, type Triangle, type TriMesh } from "./types.js";
 
-import { sub, cross, dot, length } from "../geometry/vec3.js";
-import { PipelineError, type MeshEdge, type MeshTopology, type TriMesh } from "./types.js";
-
-export function edgeKey(a: number, b: number): string {
-  return a < b ? `${a}_${b}` : `${b}_${a}`;
+/** An edge and its faces: one at the boundary, else two */
+export interface MeshEdge {
+  /** The lower of its vertices */
+  a: number;
+  b: number;
+  length: number;
+  faces: number[];
 }
 
-/** Edges, ordered vertex fans and boundary sets. Throws on non-manifold edges, bad winding or bowties. */
-export function buildTopology(mesh: TriMesh): MeshTopology {
-  const { vertices, faces } = mesh;
+/**
+ * A mesh with its neighbourhoods. Corner k of face f has the number 3f + k,
+ * and so has the side from there to the face's next corner.
+ */
+export interface Topology extends TriMesh {
+  edges: MeshEdge[];
+  /** Edge of each side */
+  sideEdge: Int32Array;
+  /** The other side of the edge of each side, −1 at the boundary */
+  across: Int32Array;
+  /** Edges at each vertex */
+  vertexEdges: number[][];
+  /** Corners at each vertex in order round it, from the boundary if it is on it. Each side joins its face to the one before. */
+  fans: number[][];
+  boundaryVertices: Set<number>;
+}
+
+export const faceOf = (corner: number): number => Math.floor(corner / 3);
+
+/** The next corner of the same face */
+export const nextCorner = (corner: number): number => (corner % 3 === 2 ? corner - 2 : corner + 1);
+
+/** As `includes`, but several times faster in the loops over all faces */
+export const hasCorner = (face: Triangle, v: number): boolean => face[0] === v || face[1] === v || face[2] === v;
+
+/** For each side of the faces, the one that runs the other way between the same vertices, or −1 */
+export function sidesAcross(faces: readonly Triangle[], vertexCount: number): Int32Array {
+  const across = new Int32Array(3 * faces.length).fill(-1);
+  const latest = new Int32Array(vertexCount).fill(-1);
+  const earlier = new Int32Array(3 * faces.length);
+  for (let f = 0; f < faces.length; f++) {
+    for (let k = 0; k < 3; k++) {
+      const side = 3 * f + k;
+      const from = faces[f]![k]!;
+      const to = faces[f]![(k + 1) % 3]!;
+      for (let s = latest[to]!; s !== -1; s = earlier[s]!) {
+        if (faces[faceOf(s)]![(s + 1) % 3] !== from) continue;
+        across[s] = side;
+        across[side] = s;
+        break;
+      }
+      earlier[side] = latest[from]!;
+      latest[from] = side;
+    }
+  }
+  return across;
+}
+
+/** Faces that hang together over sides, breadth first from the lowest */
+export function piecesAcross(across: ArrayLike<number>): number[][] {
+  const seen = new Uint8Array(across.length / 3);
+  const pieces: number[][] = [];
+  for (let first = 0; first < seen.length; first++) {
+    if (seen[first]) continue;
+    seen[first] = 1;
+    const piece = [first];
+    for (const f of piece) {
+      for (let side = 3 * f; side < 3 * f + 3; side++) {
+        const other = across[side] === -1 ? f : faceOf(across[side]!);
+        if (seen[other]) continue;
+        seen[other] = 1;
+        piece.push(other);
+      }
+    }
+    pieces.push(piece);
+  }
+  return pieces;
+}
+
+/** Throws unless every vertex lies within the surface or on one stretch of its boundary. */
+export function buildTopology({ vertices, faces }: TriMesh): Topology {
+  const across = sidesAcross(faces, vertices.length);
   const edges: MeshEdge[] = [];
-  const edgeIndex = new Map<string, number>();
-
-  // Directed edge (v -> next(v) in face winding) → face id. Used to walk fans.
-  const directed = new Map<string, number>();
-
-  for (let f = 0; f < faces.length; f++) {
-    const [i, j, k] = faces[f];
-    if (i === j || j === k || k === i) {
-      throw new PipelineError("mesh", `face ${f} repeats a vertex`, { face: faces[f] });
-    }
-    for (const [a, b] of [[i, j], [j, k], [k, i]] as [number, number][]) {
-      const dKey = `${a}>${b}`;
-      if (directed.has(dKey)) {
-        throw new PipelineError("mesh", `directed edge ${a}->${b} appears twice — inconsistent winding or non-manifold`, { faces: [directed.get(dKey), f] });
-      }
-      directed.set(dKey, f);
-      const key = edgeKey(a, b);
-      let e = edgeIndex.get(key);
-      if (e === undefined) {
-        e = edges.length;
-        edges.push({ a: Math.min(a, b), b: Math.max(a, b), faces: [] });
-        edgeIndex.set(key, e);
-      }
-      if (!edges[e].faces.includes(f)) edges[e].faces.push(f);
-      if (edges[e].faces.length > 2) {
-        throw new PipelineError("mesh", `edge ${a}-${b} has >2 incident faces — non-manifold`, { edge: e });
-      }
-    }
-  }
-
+  const sideEdge = new Int32Array(across.length);
   const vertexEdges: number[][] = vertices.map(() => []);
-  for (let e = 0; e < edges.length; e++) {
-    vertexEdges[edges[e].a].push(e);
-    vertexEdges[edges[e].b].push(e);
-  }
-
+  const cornersAt: number[][] = vertices.map(() => []);
   const boundaryVertices = new Set<number>();
-  for (const e of edges) {
-    if (e.faces.length === 1) {
-      boundaryVertices.add(e.a);
-      boundaryVertices.add(e.b);
+  for (let side = 0; side < across.length; side++) {
+    const from = faces[faceOf(side)]![side % 3]!;
+    const to = faces[faceOf(side)]![(side + 1) % 3]!;
+    cornersAt[from]!.push(side);
+    const other = across[side]!;
+    if (other !== -1 && other < side) {
+      sideEdge[side] = sideEdge[other]!;
+      edges[sideEdge[side]!]!.faces.push(faceOf(side));
+      if (faces[faceOf(other)]!.every((v) => faces[faceOf(side)]!.includes(v))) throw new PipelineError("mesh", `faces ${faceOf(other)} and ${faceOf(side)} are the same`);
+      continue;
     }
+    sideEdge[side] = edges.length;
+    vertexEdges[from]!.push(edges.length);
+    vertexEdges[to]!.push(edges.length);
+    edges.push({ a: Math.min(from, to), b: Math.max(from, to), length: distance(vertices[Math.max(from, to)]!, vertices[Math.min(from, to)]!), faces: [faceOf(side)] });
+    if (other === -1) boundaryVertices.add(from).add(to);
   }
-
-  // CCW face (v, a, b): next face around v is the one with directed edge v->b
-  const vertexFaces: number[][] = vertices.map(() => []);
-  const incident: number[][] = vertices.map(() => []);
-  for (let f = 0; f < faces.length; f++) {
-    for (const v of faces[f]) incident[v].push(f);
-  }
-
-  /** Corner of face f at vertex v: returns [next(v), prev(v)] in winding order. */
-  const corner = (f: number, v: number): [number, number] => {
-    const [i, j, k] = faces[f];
-    if (v === i) return [j, k];
-    if (v === j) return [k, i];
-    return [i, j];
-  };
-
-  for (let v = 0; v < vertices.length; v++) {
-    const inc = incident[v];
-    if (inc.length === 0) continue; // isolated vertex tolerated here; conditioning drops them
-    // boundary vertex: start the fan at the face with no CW predecessor (no directed edge a->v)
-    let start = inc[0];
-    if (boundaryVertices.has(v)) {
-      const starts = inc.filter((f) => {
-        const [a] = corner(f, v);
-        return !directed.has(`${a}>${v}`); // no CW predecessor → fan start
-      });
-      if (starts.length !== 1) {
-        throw new PipelineError("mesh", `vertex ${v} has ${starts.length} fan starts — non-manifold (bowtie) vertex`, { vertex: v });
-      }
-      start = starts[0];
+  const fans = cornersAt.map((corners, v) => {
+    const starts = boundaryVertices.has(v) ? corners.filter((c) => across[c] === -1) : corners.slice(0, 1);
+    const fan = starts.slice(0, 1);
+    for (let c = fan[0] ?? -1; c !== -1;) {
+      c = across[nextCorner(nextCorner(c))]!;
+      if (c === -1 || fan.includes(c)) break;
+      fan.push(c);
     }
-    const fan: number[] = [];
-    let f: number | undefined = start;
-    const seen = new Set<number>();
-    while (f !== undefined && !seen.has(f)) {
-      fan.push(f);
-      seen.add(f);
-      const [, b] = corner(f, v);
-      f = directed.get(`${v}>${b}`); // CCW-next face shares edge (v,b)
-    }
-    if (fan.length !== inc.length) {
-      throw new PipelineError("mesh", `vertex ${v} fan covers ${fan.length}/${inc.length} faces — non-manifold (bowtie) vertex`, { vertex: v });
-    }
-    vertexFaces[v] = fan;
-  }
-
-  return { edges, edgeIndex, vertexFaces, vertexEdges, boundaryVertices };
+    if (starts.length > 1 || fan.length !== corners.length) throw new PipelineError("mesh", `the faces round vertex ${v} are not one fan`);
+    return fan;
+  });
+  return { vertices, faces, edges, sideEdge, across, vertexEdges, fans, boundaryVertices };
 }
 
 /** Edges inside one rigid tile, given the tile of each face */
-export function innerEdges(topo: MeshTopology, tileOf: readonly number[]): Set<number> {
+export function innerEdges(topo: Topology, tileOf: readonly number[]): Set<number> {
   const inner = new Set<number>();
   topo.edges.forEach(({ faces: [f, g] }, e) => {
-    if (g !== undefined && tileOf[f] === tileOf[g]) inner.add(e);
+    if (g !== undefined && tileOf[f!] === tileOf[g]) inner.add(e);
   });
   return inner;
 }
 
-/** Interior angles of face f at its three vertices, in face-vertex order (rad). */
-export function faceAngles(mesh: TriMesh, f: number): [number, number, number] {
-  const [i, j, k] = mesh.faces[f];
-  const p = mesh.vertices;
-  const angle = (at: number, u: number, w: number): number => {
-    const e1 = sub(p[u], p[at]);
-    const e2 = sub(p[w], p[at]);
-    // atan2(|e1×e2|, e1·e2): numerically stable for thin triangles.
-    return Math.atan2(length(cross(e1, e2)), dot(e1, e2));
-  };
-  return [angle(i, j, k), angle(j, k, i), angle(k, i, j)];
+/** Angle at p between the ways to a and b (rad), exact for thin triangles too */
+export function cornerAngle(p: Vec3, a: Vec3, b: Vec3): number {
+  const [toA, toB] = [sub(a, p), sub(b, p)];
+  return Math.atan2(length(cross(toA, toB)), dot(toA, toB));
 }
 
-/** Euler characteristic χ = V − E + F. */
-export function eulerCharacteristic(mesh: TriMesh, topo: MeshTopology): number {
-  return mesh.vertices.length - topo.edges.length + mesh.faces.length;
+/** Vertices round each hole, or the outside, of an open surface, lowest first */
+export function boundaryLoops(topo: Topology): number[][] {
+  const seen = new Set<number>();
+  return [...topo.boundaryVertices].sort((a, b) => a - b).flatMap((first) => {
+    if (seen.has(first)) return [];
+    const loop: number[] = [];
+    for (let v = first; !seen.has(v);) {
+      seen.add(v);
+      loop.push(v);
+      const side = topo.fans[v]![0]!;
+      v = topo.faces[faceOf(side)]![(side + 1) % 3]!;
+    }
+    return [loop.sort((a, b) => a - b)];
+  });
 }
 
-/** Connected components over shared edges. Genus gate needs it since χ = 2C − 2g − b. */
-export function countComponents(mesh: TriMesh, topo: MeshTopology): number {
-  const nf = mesh.faces.length;
-  if (nf === 0) return 0;
-  const parent = Array.from({ length: nf }, (_, i) => i);
-  const find = (x: number): number => {
-    while (parent[x] !== x) {
-      parent[x] = parent[parent[x]];
-      x = parent[x];
-    }
-    return x;
-  };
-  for (const e of topo.edges) {
-    for (let i = 1; i < e.faces.length; i++) {
-      const ra = find(e.faces[0]), rb = find(e.faces[i]);
-      if (ra !== rb) parent[ra] = rb;
-    }
-  }
-  const roots = new Set<number>();
-  for (let f = 0; f < nf; f++) roots.add(find(f));
-  return roots.size;
-}
-
-/** Length of edge e in mm. */
-export function edgeLength(mesh: TriMesh, topo: MeshTopology, e: number): number {
-  const { a, b } = topo.edges[e];
-  return length(sub(mesh.vertices[b], mesh.vertices[a]));
-}
-
-/**
- * Split v's fan into wedges at cut and boundary edges, with each wedge's angle at v.
- * Used by the M2 wedge rule and by cutAlongEdges (one vertex copy per wedge).
- */
-export function vertexWedges(
-  mesh: TriMesh,
-  topo: MeshTopology,
-  v: number,
-  isSeparator: (edge: number) => boolean,
-): { faces: number[]; angle: number }[] {
-  const fan = topo.vertexFaces[v];
-  if (fan.length === 0) return [];
-  const angleAt = (f: number): number => {
-    const idx = mesh.faces[f].indexOf(v);
-    return faceAngles(mesh, f)[idx];
-  };
-  // Separator edge id between consecutive fan faces (shared edge through v).
-  const between = (f1: number, f2: number): number => {
-    const shared = mesh.faces[f1].filter((x) => mesh.faces[f2].includes(x) && x !== v);
-    return topo.edgeIndex.get(edgeKey(v, shared[0]))!;
-  };
-  const isBoundaryVertex = topo.boundaryVertices.has(v);
-  const n = fan.length;
-  // Find wedge break positions: index i means "break before fan[i]".
-  const breaks: number[] = [];
-  for (let i = 0; i < n; i++) {
-    if (i === 0 && isBoundaryVertex) {
-      breaks.push(0); // open fan starts at a boundary edge
-      continue;
-    }
-    const prev = fan[(i - 1 + n) % n];
-    if (i === 0 && !isBoundaryVertex) {
-      if (isSeparator(between(prev, fan[0]))) breaks.push(0);
-      continue;
-    }
-    if (isSeparator(between(fan[i - 1], fan[i]))) breaks.push(i);
-  }
-  if (breaks.length === 0) {
-    return [{ faces: [...fan], angle: fan.reduce((acc, f) => acc + angleAt(f), 0) }];
-  }
-  const wedges: { faces: number[]; angle: number }[] = [];
-  for (let w = 0; w < breaks.length; w++) {
-    const start = breaks[w];
-    const end = w + 1 < breaks.length ? breaks[w + 1] : (isBoundaryVertex ? n : breaks[0] + n);
-    const faces: number[] = [];
-    for (let i = start; i < end; i++) faces.push(fan[i % n]);
-    wedges.push({ faces, angle: faces.reduce((acc, f) => acc + angleAt(f), 0) });
-  }
-  return wedges;
-}
-
-/** Count boundary loops. For genus 0 with b loops, χ = 2 − b. */
-export function countBoundaryLoops(mesh: TriMesh, topo: MeshTopology): number {
-  // vertex → boundary edges at that vertex
-  const atVertex = new Map<number, number[]>();
-  const boundaryEdges = new Set<number>();
-  for (let e = 0; e < topo.edges.length; e++) {
-    if (topo.edges[e].faces.length === 1) {
-      boundaryEdges.add(e);
-      for (const v of [topo.edges[e].a, topo.edges[e].b]) {
-        const list = atVertex.get(v) ?? [];
-        list.push(e);
-        atVertex.set(v, list);
-      }
-    }
-  }
-  let loops = 0;
-  const visited = new Set<number>();
-  for (const e0 of boundaryEdges) {
-    if (visited.has(e0)) continue;
-    loops++;
-    // Walk the loop.
-    let e = e0;
-    let v = topo.edges[e].a;
-    while (!visited.has(e)) {
-      visited.add(e);
-      const next = topo.edges[e].a === v ? topo.edges[e].b : topo.edges[e].a;
-      const candidates = (atVertex.get(next) ?? []).filter((x) => x !== e && !visited.has(x));
-      if (candidates.length === 0) break;
-      e = candidates[0];
-      v = next;
-    }
-  }
-  return loops;
+/** Handles of a surface in one piece */
+export function genusOf(topo: Topology): number {
+  const euler = topo.vertices.length - topo.edges.length + topo.faces.length;
+  return (2 - boundaryLoops(topo).length - euler) / 2;
 }

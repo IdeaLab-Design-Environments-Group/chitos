@@ -1,25 +1,7 @@
-/**
- * Cut planning (M2/K2): greedy MST over δ≠0 vertices, weighted len(e) + λ·vis(e).
- * Forest touches each boundary loop once, on open surfaces each δ<0 slit takes its own path out.
- */
-
-import { edgeLength, innerEdges } from "./mesh.js";
-import { signedDihedral } from "./curvature.js";
-import { PipelineError, type CutPlan, type DefectReport, type MeshTopology, type TriMesh } from "./types.js";
+import { boundaryLoops, innerEdges, type Topology } from "./mesh.js";
+import { PipelineError } from "./types.js";
 
 export interface PlanOptions {
-  /** Seam visibility weight λ: w(e) = len(e) + λ·vis(e), vis(e) = 1 − |θ_e|/π. 0 = length only. */
-  lambda: number;
-  /** dart cuts all δ>0, tuck-all tucks them, hybrid picks per vertex by cost (closed mesh: dart). */
-  strategy: "dart" | "tuck-all" | "hybrid";
-  /** Hybrid tuck cost scale: tuckCost = scale·δ(v)·r̄(v), r̄ = mean one-ring edge length. Default 1. */
-  tuckCostScale?: number;
-  /** Promote degree-1 dart leaves with δ < leafPruneDeltaMax to tucks. Default false. */
-  leafPruning?: boolean;
-  /** Max angle defect (rad) for leaf pruning. Default π/4. */
-  leafPruneDeltaMax?: number;
-  /** Extra terminals (Q vertex ids) for M5 refinement. */
-  extraTerminals?: number[];
   /** Rigid tile of each face. A tile is cut through only where no way along its sides is left. */
   tileOf?: readonly number[];
   /** Picks another plan among those of equal length, which are else told apart by rounding only */
@@ -37,317 +19,119 @@ function noise(variant: number, e: number): number {
   return ((x ^ (x >>> 15)) >>> 0) / 2 ** 32;
 }
 
-export interface ShortestPathResult {
-  dist: number[];
-  /** prev[v] = edge id used to reach v (or -1). */
-  prevEdge: number[];
-  prevVertex: number[];
+/** Shortest ways along edges from the nearest of some vertices */
+export interface Paths {
+  distance: Float64Array;
+  /** The edges back from a vertex, last first */
+  to(v: number): number[];
 }
 
-/** Multi-source Dijkstra. noTransit vertices can end a path but never be passed through (K2). */
-export function shortestPaths(
-  mesh: TriMesh,
-  topo: MeshTopology,
-  sources: number[],
-  weights?: number[],
-  noTransit?: Set<number>,
-): ShortestPathResult {
-  const n = mesh.vertices.length;
-  const w = weights ?? topo.edges.map((_, e) => edgeLength(mesh, topo, e));
-  const dist = new Array<number>(n).fill(Infinity);
-  const prevEdge = new Array<number>(n).fill(-1);
-  const prevVertex = new Array<number>(n).fill(-1);
-  // O(V²) Dijkstra is fine for coarse meshes
-  const done = new Array<boolean>(n).fill(false);
-  for (const s of sources) dist[s] = 0;
+/** Dijkstra. A way may end at one of the `ends` but not go on from it. */
+export function shortestPaths(topo: Topology, sources: Iterable<number>, weights: ArrayLike<number>, ends?: ReadonlySet<number>): Paths {
+  const count = topo.vertices.length;
+  const distance = new Float64Array(count).fill(Infinity);
+  const edgeTo = new Int32Array(count).fill(-1);
+  const before = new Int32Array(count);
+  const done = new Uint8Array(count);
+  for (const v of sources) distance[v] = 0;
   for (;;) {
     let u = -1;
-    let best = Infinity;
-    for (let v = 0; v < n; v++) {
-      if (!done[v] && dist[v] < best) {
-        best = dist[v];
-        u = v;
-      }
-    }
+    for (let v = 0; v < count; v++) if (!done[v] && distance[v]! < (u === -1 ? Infinity : distance[u]!)) u = v;
     if (u === -1) break;
-    done[u] = true;
-    if (noTransit?.has(u) && dist[u] > 0) continue; // reachable, not expandable
-    for (const e of topo.vertexEdges[u]) {
-      const edge = topo.edges[e];
-      const v = edge.a === u ? edge.b : edge.a;
-      const d = dist[u] + w[e];
-      if (d < dist[v] - 1e-12) {
-        dist[v] = d;
-        prevEdge[v] = e;
-        prevVertex[v] = u;
-      }
+    done[u] = 1;
+    if (ends?.has(u) && distance[u]! > 0) continue;
+    for (const e of topo.vertexEdges[u]!) {
+      const { a, b } = topo.edges[e]!;
+      const v = a === u ? b : a;
+      const reached = distance[u]! + weights[e]!;
+      if (reached >= distance[v]! - 1e-12) continue;
+      distance[v] = reached;
+      edgeTo[v] = e;
+      before[v] = u;
     }
   }
-  return { dist, prevEdge, prevVertex };
-}
-
-/** Walk prev pointers from v back to the source; returns edge ids. */
-function extractPath(res: ShortestPathResult, v: number): number[] {
-  const edges: number[] = [];
-  let cur = v;
-  while (res.prevEdge[cur] !== -1) {
-    edges.push(res.prevEdge[cur]);
-    cur = res.prevVertex[cur];
-  }
-  return edges;
-}
-
-/** Mean edge length over the one-ring of v (molecule-size proxy for hybrid tuck cost). */
-function meanOneRingLength(mesh: TriMesh, topo: MeshTopology, v: number): number {
-  const edges = topo.vertexEdges[v];
-  if (edges.length === 0) return 1;
-  let sum = 0;
-  for (const e of edges) sum += edgeLength(mesh, topo, e);
-  return sum / edges.length;
-}
-
-/** Repeatedly demote degree-1 dart leaves with δ < maxDelta to tucks. Slits are kept. */
-function pruneLeaves(
-  topo: MeshTopology,
-  cutSet: Set<number>,
-  cutTerminals: number[],
-  defects: DefectReport,
-  perVertexAction: CutPlan["perVertexAction"],
-  maxDelta: number,
-): void {
-  let changed = true;
-  while (changed) {
-    changed = false;
-    const degree = new Map<number, number>();
-    for (const e of cutSet) {
-      const { a, b } = topo.edges[e];
-      degree.set(a, (degree.get(a) ?? 0) + 1);
-      degree.set(b, (degree.get(b) ?? 0) + 1);
-    }
-    for (const v of cutTerminals) {
-      if (perVertexAction[v] !== "dart") continue;
-      if ((degree.get(v) ?? 0) !== 1) continue;
-      if (defects.defects[v] > maxDelta) continue;
-      for (const e of topo.vertexEdges[v]) {
-        if (cutSet.has(e)) {
-          cutSet.delete(e);
-          perVertexAction[v] = "tuck";
-          changed = true;
-          break;
-        }
-      }
-    }
-  }
-}
-
-/** Boundary vertices grouped into loops (joined through boundary edges), in vertex order. */
-function boundaryLoops(topo: MeshTopology): number[][] {
-  const parent = new Map<number, number>();
-  const find = (x: number): number => {
-    while (parent.get(x)! !== x) x = parent.get(x)!;
-    return x;
+  const to = (v: number): number[] => {
+    const edges: number[] = [];
+    for (let at = v; edgeTo[at] !== -1; at = before[at]!) edges.push(edgeTo[at]!);
+    return edges;
   };
-  for (const v of topo.boundaryVertices) parent.set(v, v);
-  for (const edge of topo.edges) {
-    if (edge.faces.length === 1) parent.set(find(edge.a), find(edge.b));
-  }
-  const loops = new Map<number, number[]>();
-  for (const v of [...topo.boundaryVertices].sort((a, b) => a - b)) {
-    const r = find(v);
-    (loops.get(r) ?? loops.set(r, []).get(r)!).push(v);
-  }
-  return [...loops.values()];
+  return { distance, to };
 }
 
-/** Spanning forest of an edge subset. Each boundary loop counts as one node so no tree hits it twice. */
-function spanningForest(topo: MeshTopology, edgeSet: Set<number>, loops: number[][]): Set<number> {
-  const parent = new Map<number, number>();
-  const find = (x: number): number => {
-    let r = x;
-    while (parent.get(r) !== undefined && parent.get(r) !== r) r = parent.get(r)!;
-    parent.set(x, r);
-    return r;
-  };
-  for (const loop of loops) for (const v of loop) parent.set(v, loop[0]);
-  const kept = new Set<number>();
-  for (const e of edgeSet) {
-    const { a, b } = topo.edges[e];
-    if (parent.get(a) === undefined) parent.set(a, a);
-    if (parent.get(b) === undefined) parent.set(b, b);
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) {
-      parent.set(ra, rb);
-      kept.add(e);
-    }
-  }
-  return kept;
+/** What the cuts have to join: a vertex that is not flat, or a loop of the boundary */
+interface Node {
+  /** Shortest ways from here */
+  from: Paths;
+  /** The vertex, or the one of the loop nearest to another node */
+  nearest(from: Paths): number;
 }
 
-/** Plan cuts: necessity, MST connection with at most one boundary contact, per-vertex actions. */
-export function planCuts(
-  mesh: TriMesh,
-  topo: MeshTopology,
-  defects: DefectReport,
-  opts: PlanOptions,
-): CutPlan {
-  const { lambda, strategy } = opts;
-  const tuckCostScale = opts.tuckCostScale ?? 1.0;
-  const n = mesh.vertices.length;
-
-  // w(e) = len(e) + λ·vis(e), boundary edges get vis = 1
-  const dihedrals = topo.edges.map((edge, e) =>
-    edge.faces.length === 2 ? Math.abs(signedDihedral(mesh, topo, e)) : 0,
-  );
-  const weights = topo.edges.map((_, e) => {
-    const vis = 1 - dihedrals[e] / Math.PI;
-    return edgeLength(mesh, topo, e) + lambda * vis;
-  });
-  if (opts.variant !== undefined) for (const e of weights.keys()) weights[e] *= 1 + EQUAL_LENGTH * noise(opts.variant, e);
-  // more than any way round
-  const throughTile = weights.reduce((sum, w) => sum + w, 0);
-  for (const e of innerEdges(topo, opts.tileOf ?? mesh.faces.map((_, f) => f))) weights[e] += throughTile;
-
-  // boundary shortest paths, used by hybrid mode and the MST
-  const hasBoundary = topo.boundaryVertices.size > 0;
-  const boundarySol = hasBoundary
-    ? shortestPaths(mesh, topo, [...topo.boundaryVertices], weights)
-    : null;
-
-  // --- Terminal classification. ----------------------------------------------
-  const perVertexAction: CutPlan["perVertexAction"] = new Array(n).fill("none");
-  const cutTerminals: number[] = [];
-
-  for (let v = 0; v < n; v++) {
-    const cls = defects.classes[v];
-    if (cls === "positive") {
-      let action: "dart" | "tuck" = "dart";
-      if (strategy === "tuck-all") {
-        action = "tuck";
-      } else if (strategy === "hybrid") {
-        const dartCost = boundarySol?.dist[v] ?? Infinity;
-        if (!Number.isFinite(dartCost)) {
-          // closed mesh or no reachable boundary: dart, a tuck alone can't close it
-          action = "dart";
-        } else {
-          // dart cost = path to boundary, tuck cost ≈ molecule area δ(v)·r̄(v)
-          const tuckCost = tuckCostScale * defects.defects[v] * meanOneRingLength(mesh, topo, v);
-          action = dartCost <= tuckCost ? "dart" : "tuck";
-        }
-      }
-      perVertexAction[v] = action;
-      if (action === "dart") cutTerminals.push(v);
-    } else if (cls === "negative") {
-      perVertexAction[v] = "slit"; // tucking cannot supply missing angle
-      cutTerminals.push(v);
-    }
+/**
+ * Edges to cut so that every vertex that is not flat lies on a cut and all cuts join up, by the shortest ways there are.
+ * On an open surface each saddle has a cut of its own to the boundary, or its vent would swallow other saddles.
+ */
+export function planCuts(topo: Topology, defects: readonly number[], { tileOf, variant }: PlanOptions = {}): number[] {
+  const weights = topo.edges.map(({ length }, e) => (variant === undefined ? length : length * (1 + EQUAL_LENGTH * noise(variant, e))));
+  if (tileOf) {
+    const longerThanAnyWayRound = weights.reduce((sum, w) => sum + w, 0);
+    for (const e of innerEdges(topo, tileOf)) weights[e]! += longerThanAnyWayRound;
   }
-  for (const v of opts.extraTerminals ?? []) {
-    if (!cutTerminals.includes(v) && !topo.boundaryVertices.has(v)) cutTerminals.push(v);
-  }
-
-  const cutSet = new Set<number>();
   const loops = boundaryLoops(topo);
-
-  if (cutTerminals.length > 0 || loops.length > 1) {
-    // MST of terminals' metric closure, each boundary loop a pseudo-terminal, paths may not cross the boundary
-    const sols = new Map<number, ShortestPathResult>();
-    for (const t of cutTerminals) {
-      sols.set(t, shortestPaths(mesh, topo, [t], weights, topo.boundaryVertices));
-    }
-    const loopSols =
-      loops.length === 1
-        ? [boundarySol!]
-        : loops.map((loop) => {
-            const others = new Set([...topo.boundaryVertices].filter((v) => !loop.includes(v)));
-            return shortestPaths(mesh, topo, loop, weights, others);
-          });
-    /** Vertex of loop j nearest to loop i (where the joining path ends). */
-    const loopEnd = (i: number, j: number): number =>
-      loops[j].reduce((best, v) => (loopSols[i].dist[v] < loopSols[i].dist[best] ? v : best));
-
-    // on open surfaces each slit takes its own path out, else its vent swallows other saddles
-    const ownSlit = (v: number): boolean => hasBoundary && perVertexAction[v] === "slit";
-    for (const v of cutTerminals.filter(ownSlit)) for (const e of extractPath(boundarySol!, v)) cutSet.add(e);
-    type Node = number | { loop: number };
-    const nodes: Node[] = [...cutTerminals.filter((v) => !ownSlit(v)), ...loops.map((_, loop) => ({ loop }))];
-    const distOf = (u: Node, v: Node): number => {
-      if (typeof u !== "number" && typeof v !== "number") return loopSols[u.loop].dist[loopEnd(u.loop, v.loop)];
-      if (typeof u !== "number") return loopSols[u.loop].dist[v as number];
-      if (typeof v !== "number") return loopSols[v.loop].dist[u];
-      return sols.get(u)!.dist[v];
-    };
-    // Prim's MST over the closure.
-    const inTree = new Set<Node>([nodes[0]]);
-    const mstPairs: [Node, Node][] = [];
-    while (inTree.size < nodes.length) {
-      let bestPair: [Node, Node] | null = null;
-      let best = Infinity;
-      for (const u of inTree) {
-        for (const v of nodes) {
-          if (inTree.has(v)) continue;
-          const d = distOf(u, v);
-          if (d < best) {
-            best = d;
-            bestPair = [u, v];
-          }
-        }
-      }
-      if (!bestPair || !Number.isFinite(best)) {
-        throw new PipelineError("plan-cuts", "mesh is disconnected — cannot connect cut terminals");
-      }
-      mstPairs.push(bestPair);
-      inTree.add(bestPair[1]);
-    }
-    // Expand MST pairs to mesh-edge paths.
-    for (const [u, v] of mstPairs) {
-      let path: number[];
-      if (typeof u !== "number" && typeof v !== "number") path = extractPath(loopSols[u.loop], loopEnd(u.loop, v.loop));
-      else if (typeof u !== "number") path = extractPath(loopSols[u.loop], v as number);
-      else if (typeof v !== "number") path = extractPath(loopSols[v.loop], u);
-      else path = extractPath(sols.get(u)!, v);
-      for (const e of path) cutSet.add(e);
-    }
-    // path unions can close cycles, prune to a forest
-    const forest = spanningForest(topo, cutSet, loops);
-    cutSet.clear();
-    for (const e of forest) cutSet.add(e);
-
-    // lone terminal on a closed mesh still needs one incident cut edge
-    if (cutSet.size === 0 && cutTerminals.length === 1) {
-      let bestE = -1;
-      let best = Infinity;
-      for (const e of topo.vertexEdges[cutTerminals[0]]) {
-        if (weights[e] < best) {
-          best = weights[e];
-          bestE = e;
-        }
-      }
-      cutSet.add(bestE);
-    }
-
-    // Leaf pruning: demote small-δ degree-1 dart leaves to tuck, drop branch.
-    if (opts.leafPruning) {
-      pruneLeaves(
-        topo,
-        cutSet,
-        cutTerminals,
-        defects,
-        perVertexAction,
-        opts.leafPruneDeltaMax ?? Math.PI / 4,
-      );
-    }
+  const { boundaryVertices } = topo;
+  const cuts = new Set<number>();
+  const joined: number[] = [];
+  defects.forEach((defect, v) => { if (defect > 0 || (defect < 0 && loops.length === 0)) joined.push(v); });
+  if (loops.length > 0) {
+    const toBoundary = shortestPaths(topo, boundaryVertices, weights);
+    defects.forEach((defect, v) => { if (defect < 0) for (const e of toBoundary.to(v)) cuts.add(e); });
   }
-
-  // δ<0 closure comes from K1 vents in the unfold, no wedge rule needed
-
-  const cutEdges = [...cutSet].sort((a, b) => a - b);
-  const lengthCost = cutEdges.reduce((acc, e) => acc + edgeLength(mesh, topo, e), 0);
-  const visCost = lambda * cutEdges.reduce((acc, e) => acc + (1 - dihedrals[e] / Math.PI), 0);
-  return {
-    cutEdges,
-    perVertexAction,
-    cost: { length: lengthCost, visibility: visCost, lambda },
-  };
+  const nodes = [
+    ...joined.map((v): Node => ({ from: shortestPaths(topo, [v], weights, boundaryVertices), nearest: () => v })),
+    ...loops.map((loop): Node => ({
+      from: shortestPaths(topo, loop, weights, new Set([...boundaryVertices].filter((v) => !loop.includes(v)))),
+      nearest: ({ distance }) => loop.reduce((best, v) => (distance[v]! < distance[best]! ? v : best)),
+    })),
+  ];
+  for (const way of shortestTree(nodes, joined.length)) for (const e of way) cuts.add(e);
+  const forest = withoutCycles(topo, cuts, loops);
+  if (forest.length === 0 && joined.length === 1) {
+    // a single vertex has nothing to join but needs a cut all the same
+    forest.push(topo.vertexEdges[joined[0]!]!.reduce((best, e) => (weights[e]! < weights[best]! ? e : best)));
+  }
+  return forest.sort((a, b) => a - b);
 }
 
+/** Ways that join all nodes, each the shortest from a node already joined (Prim). The first `vertices` nodes are single vertices. */
+function shortestTree(nodes: readonly Node[], vertices: number): number[][] {
+  const ways: number[][] = [];
+  const open = new Set(nodes.keys());
+  const links = nodes.map(() => ({ distance: Infinity, order: 0, way: (): number[] => [] }));
+  for (let added = 0; open.delete(added) && open.size > 0;) {
+    for (const i of open) {
+      // from a loop where one end is a loop
+      const [start, end] = i >= vertices && added < vertices ? [nodes[i]!, nodes[added]!] : [nodes[added]!, nodes[i]!];
+      const at = end.nearest(start.from);
+      const distance = start.from.distance[at]!;
+      if (distance < links[i]!.distance) links[i] = { distance, order: ways.length, way: () => start.from.to(at) };
+    }
+    added = [...open].reduce((best, i) => (links[i]!.distance < links[best]!.distance || (links[i]!.distance === links[best]!.distance && links[i]!.order < links[best]!.order) ? i : best));
+    if (links[added]!.distance === Infinity) throw new PipelineError("unfold", "the mesh is in several pieces");
+    ways.push(links[added]!.way());
+  }
+  return ways;
+}
+
+/** The cuts but for those that would close a ring, also one by way of the boundary */
+function withoutCycles(topo: Topology, cuts: Iterable<number>, loops: readonly (readonly number[])[]): number[] {
+  const parent = topo.vertices.map((_, v) => v);
+  for (const loop of loops) for (const v of loop) parent[v] = loop[0]!;
+  const rootOf = (v: number): number => {
+    while (parent[v] !== v) v = parent[v] = parent[parent[v]!]!;
+    return v;
+  };
+  return [...cuts].filter((e) => {
+    const [a, b] = [rootOf(topo.edges[e]!.a), rootOf(topo.edges[e]!.b)];
+    parent[a] = b;
+    return a !== b;
+  });
+}

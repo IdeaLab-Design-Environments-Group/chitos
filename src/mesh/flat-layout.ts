@@ -1,212 +1,141 @@
-/** Flat layout of a cut patch (unfoldPatch) and the self-overlap tests used by relief and vent ranking */
+import { distance, hypot, type Vec3 } from "../geometry/vec3.js";
+import { faceOf, hasCorner, sidesAcross } from "./mesh.js";
+import { PipelineError, type Triangle, type Vec2 } from "./types.js";
 
-import { distance } from "../geometry/vec3.js";
-import { edgeKey } from "./mesh.js";
-import { PipelineError, type TriMesh, type Vec2 } from "./types.js";
-
-/** Relative tolerance for the developability audit (per edge length). */
-const AUDIT_REL = 1e-6;
-
-/** Absolute audit floor as a fraction of bbox diagonal, above BFS float error on tiny vent edges. */
-const AUDIT_ABS_FRAC = 1e-9;
+/** By how much two ways of laying a point may disagree: a share of the edge there, and of the whole extent */
+const OFF_EDGE = 1e-5;
+const OFF_EXTENT = 1e-9;
+/** Triangles shrink by this share before they are tested, so that neighbours do not overlap */
+const SHRINK = 1e-6;
 
 export const cross2 = (ax: number, ay: number, bx: number, by: number): number => ax * by - ay * bx;
 
-/** BFS isometric layout of one patch. Throws if placements disagree, which means a planner bug. */
-export function unfoldPatch(cut: { mesh: TriMesh }, patchFaces: number[]): Vec2[] {
-  const { mesh } = cut;
-  const flat: (Vec2 | null)[] = new Array(mesh.vertices.length).fill(null);
-  const inPatch = new Set(patchFaces);
+/** Lays faces that hang together in the plane, breadth first from the first one. Throws if they do not close up there. */
+export function layFlat(vertices: readonly Vec3[], faces: readonly Triangle[]): Vec2[] {
+  const across = sidesAcross(faces, vertices.length);
+  const flat: Vec2[] = vertices.map(() => ({ x: 0, y: 0 }));
+  const placed = new Uint8Array(vertices.length);
+  const slack = OFF_EXTENT * extentOf(vertices, faces);
 
-  // Face adjacency over shared (undirected) edges, limited to the patch.
-  const edgeFaces = new Map<string, number[]>();
-  for (const f of patchFaces) {
-    const [i, j, k] = mesh.faces[f];
-    for (const [a, b] of [[i, j], [j, k], [k, i]] as [number, number][]) {
-      const key = edgeKey(a, b);
-      const list = edgeFaces.get(key) ?? [];
-      list.push(f);
-      edgeFaces.set(key, list);
-    }
-  }
-
-  const d3 = (a: number, b: number): number => distance(mesh.vertices[a], mesh.vertices[b]);
-
-  // Absolute audit floor scaled to the patch extent (see AUDIT_ABS_FRAC).
-  let lo = { x: Infinity, y: Infinity, z: Infinity };
-  let hi = { x: -Infinity, y: -Infinity, z: -Infinity };
-  for (const f of patchFaces) {
-    for (const v of mesh.faces[f]) {
-      const p = mesh.vertices[v];
-      lo = { x: Math.min(lo.x, p.x), y: Math.min(lo.y, p.y), z: Math.min(lo.z, p.z) };
-      hi = { x: Math.max(hi.x, p.x), y: Math.max(hi.y, p.y), z: Math.max(hi.z, p.z) };
-    }
-  }
-  const diag = Math.hypot(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z);
-  const auditAbs = AUDIT_ABS_FRAC * diag;
-
-  // Seed: first face at the origin, first edge along +x, third vertex at +y.
-  const f0 = patchFaces[0];
-  const [s0, s1, s2] = mesh.faces[f0];
-  const l01 = d3(s0, s1);
-  flat[s0] = { x: 0, y: 0 };
-  flat[s1] = { x: l01, y: 0 };
-  {
-    const lac = d3(s0, s2);
-    const lbc = d3(s1, s2);
-    const x = (lac * lac + l01 * l01 - lbc * lbc) / (2 * l01);
-    const y = Math.sqrt(Math.max(0, lac * lac - x * x));
-    flat[s2] = { x, y };
-  }
-
-  const placeAcross = (a: number, b: number, c: number): Vec2 => {
-    const pa = flat[a]!;
-    const pb = flat[b]!;
-    const lab = Math.hypot(pb.x - pa.x, pb.y - pa.y);
-    const lac = d3(a, c);
-    const lbc = d3(b, c);
-    const x = (lac * lac + lab * lab - lbc * lbc) / (2 * lab);
-    const y = Math.sqrt(Math.max(0, lac * lac - x * x));
-    const ux = (pb.x - pa.x) / lab;
-    const uy = (pb.y - pa.y) / lab;
-    // Right of a to b, as faces run anticlockwise. The placed face may be a sliver, too thin to tell its side.
-    return { x: pa.x + x * ux + y * uy, y: pa.y + x * uy - y * ux };
+  /** Where a face's third corner c lies, to the right of a to b as faces run anticlockwise. The face before may be too thin to tell its side. */
+  const beside = (a: number, b: number, c: number): Vec2 => {
+    const [p, q] = [flat[a]!, flat[b]!];
+    const size = hypot(q.x - p.x, q.y - p.y);
+    const [toA, toB] = [distance(vertices[a]!, vertices[c]!), distance(vertices[b]!, vertices[c]!)];
+    const x = (toA * toA + size * size - toB * toB) / (2 * size);
+    const y = Math.sqrt(Math.max(0, toA * toA - x * x));
+    const [ux, uy] = [(q.x - p.x) / size, (q.y - p.y) / size];
+    return { x: p.x + x * ux + y * uy, y: p.y + x * uy - y * ux };
   };
 
-  const visited = new Set<number>([f0]);
-  const queue: number[] = [f0];
-  while (queue.length > 0) {
-    const f = queue.shift()!;
-    const [i, j, k] = mesh.faces[f];
-    for (const [a, b] of [[i, j], [j, k], [k, i]] as [number, number][]) {
-      for (const g of edgeFaces.get(edgeKey(a, b)) ?? []) {
-        if (g === f || visited.has(g) || !inPatch.has(g)) continue;
-        const gc = mesh.faces[g].find((v) => v !== a && v !== b)!;
-        const pos = placeAcross(a, b, gc);
-        if (flat[gc] === null) {
-          flat[gc] = pos;
-        } else {
-          const err = Math.hypot(flat[gc]!.x - pos.x, flat[gc]!.y - pos.y);
-          const scale = Math.max(d3(a, gc), d3(b, gc), 1e-12);
-          if (err > AUDIT_REL * scale * 10 + auditAbs) {
-            throw new PipelineError(
-              "unfold",
-              `developability audit failed: vertex ${gc} placed inconsistently (err ${err.toExponential(2)} mm) — patch is not developable (planner bug)`,
-              { vertex: gc, err },
-            );
-          }
-        }
-        visited.add(g);
-        queue.push(g);
-      }
+  const [a, b, c] = faces[0]!;
+  flat[b] = { x: distance(vertices[a]!, vertices[b]!), y: 0 };
+  const third = beside(a, b, c);
+  flat[c] = { x: third.x, y: -third.y };
+  placed[a] = placed[b] = placed[c] = 1;
+  const reached = new Uint8Array(faces.length);
+  reached[0] = 1;
+  const queue = [0];
+  for (const f of queue) {
+    for (let side = 3 * f; side < 3 * f + 3; side++) {
+      const other = across[side]!;
+      if (other === -1 || reached[faceOf(other)]) continue;
+      const [from, to] = [faces[f]![side % 3]!, faces[f]![(side + 1) % 3]!];
+      const corner = faces[faceOf(other)]![(other + 2) % 3]!;
+      const at = beside(from, to, corner);
+      const known = flat[corner]!;
+      const size = Math.max(distance(vertices[from]!, vertices[corner]!), distance(vertices[to]!, vertices[corner]!), 1e-12);
+      if (!placed[corner]) flat[corner] = at;
+      else if (hypot(known.x - at.x, known.y - at.y) > OFF_EDGE * size + slack) throw new PipelineError("unfold", `vertex ${corner} lies at two places`);
+      placed[corner] = 1;
+      reached[faceOf(other)] = 1;
+      queue.push(faceOf(other));
     }
   }
-
-  // Audit: every patch edge's flat length must equal its 3D rest length.
-  for (const [key, fs] of edgeFaces) {
-    if (fs.length === 0) continue;
-    const [a, b] = key.split("_").map(Number);
-    const pa = flat[a];
-    const pb = flat[b];
-    if (!pa || !pb) {
-      throw new PipelineError("unfold", `patch vertex ${pa ? b : a} never placed — patch not edge-connected`);
-    }
-    const lFlat = Math.hypot(pb.x - pa.x, pb.y - pa.y);
-    const l3 = d3(a, b);
-    if (Math.abs(lFlat - l3) > AUDIT_REL * Math.max(l3, 1e-12) * 10 + auditAbs) {
-      throw new PipelineError("unfold", `isometry audit failed on edge ${key}: flat ${lFlat} vs rest ${l3}`);
+  for (const face of faces) {
+    for (let k = 0; k < 3; k++) {
+      const [from, to] = [face[k]!, face[(k + 1) % 3]!];
+      const size = distance(vertices[from]!, vertices[to]!);
+      const laid = hypot(flat[to]!.x - flat[from]!.x, flat[to]!.y - flat[from]!.y);
+      if (Math.abs(laid - size) > OFF_EDGE * Math.max(size, 1e-12) + slack) throw new PipelineError("unfold", `edge ${from} to ${to} is ${laid} long, not ${size}`);
     }
   }
-
-  return flat.map((p) => p ?? { x: 0, y: 0 });
+  return flat;
 }
 
-/** SAT triangle overlap, each shrunk by eps toward its centroid so neighbours don't count. */
-export function trianglesOverlap(a: Vec2[], b: Vec2[], eps = 1e-6): boolean {
-  const shrink = (t: Vec2[]): Vec2[] => {
-    const cx = (t[0].x + t[1].x + t[2].x) / 3;
-    const cy = (t[0].y + t[1].y + t[2].y) / 3;
-    return t.map((p) => ({ x: cx + (p.x - cx) * (1 - eps), y: cy + (p.y - cy) * (1 - eps) }));
-  };
-  const A = shrink(a);
-  const B = shrink(b);
-  const axes: Vec2[] = [];
-  for (const t of [A, B]) {
-    for (let i = 0; i < 3; i++) {
-      const p = t[i];
-      const q = t[(i + 1) % 3];
-      axes.push({ x: -(q.y - p.y), y: q.x - p.x });
+function extentOf(vertices: readonly Vec3[], faces: readonly Triangle[]): number {
+  const [low, high] = [{ x: Infinity, y: Infinity, z: Infinity }, { x: -Infinity, y: -Infinity, z: -Infinity }];
+  for (const face of faces) {
+    for (const v of face) {
+      const { x, y, z } = vertices[v]!;
+      if (x < low.x) low.x = x;
+      if (y < low.y) low.y = y;
+      if (z < low.z) low.z = z;
+      if (x > high.x) high.x = x;
+      if (y > high.y) high.y = y;
+      if (z > high.z) high.z = z;
     }
   }
-  for (const axis of axes) {
-    let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
-    for (const p of A) {
-      const d = p.x * axis.x + p.y * axis.y;
-      minA = Math.min(minA, d);
-      maxA = Math.max(maxA, d);
-    }
-    for (const p of B) {
-      const d = p.x * axis.x + p.y * axis.y;
-      minB = Math.min(minB, d);
-      maxB = Math.max(maxB, d);
-    }
-    if (maxA < minB || maxB < minA) return false; // separating axis found
-  }
-  return true;
+  return distance(low, high);
 }
 
-/** First overlapping face pair in the layout, or null. Pairs sharing a vertex are skipped. */
-export function findSelfOverlap(
-  flat: Vec2[],
-  faces: [number, number, number][],
-): [number, number] | null {
-  const tris = faces.map((f) => f.map((v) => flat[v]) as Vec2[]);
-  const boxes = tris.map((t) => ({
-    minX: Math.min(t[0].x, t[1].x, t[2].x),
-    maxX: Math.max(t[0].x, t[1].x, t[2].x),
-    minY: Math.min(t[0].y, t[1].y, t[2].y),
-    maxY: Math.max(t[0].y, t[1].y, t[2].y),
-  }));
-  for (let i = 0; i < faces.length; i++) {
-    for (let j = i + 1; j < faces.length; j++) {
-      if (faces[i].some((v) => faces[j].includes(v))) continue; // share a vertex
-      const a = boxes[i];
-      const b = boxes[j];
-      if (a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY) continue;
-      if (trianglesOverlap(tris[i], tris[j])) return [i, j];
+/** Pairs of faces that overlap and share no corner. Stops at one more than `most`. */
+export function overlaps(flat: readonly Vec2[], faces: readonly Triangle[], most = Infinity): [number, number][] {
+  const count = faces.length;
+  const corners = new Float64Array(6 * count);
+  const boxes = new Float64Array(4 * count);
+  let sound = true;
+  for (let f = 0; f < count; f++) {
+    const a = flat[faces[f]![0]]!;
+    const b = flat[faces[f]![1]]!;
+    const c = flat[faces[f]![2]]!;
+    boxes[4 * f] = Math.min(a.x, b.x, c.x);
+    boxes[4 * f + 1] = Math.max(a.x, b.x, c.x);
+    boxes[4 * f + 2] = Math.min(a.y, b.y, c.y);
+    boxes[4 * f + 3] = Math.max(a.y, b.y, c.y);
+    sound &&= Number.isFinite(boxes[4 * f]) && Number.isFinite(boxes[4 * f + 1]);
+    const x = (a.x + b.x + c.x) / 3;
+    const y = (a.y + b.y + c.y) / 3;
+    for (let k = 0; k < 3; k++) {
+      const p = flat[faces[f]![k]!]!;
+      corners[6 * f + 2 * k] = x + (p.x - x) * (1 - SHRINK);
+      corners[6 * f + 2 * k + 1] = y + (p.y - y) * (1 - SHRINK);
     }
   }
-  return null;
+  const order = Uint32Array.from(faces.keys());
+  // points that are no numbers cannot be sorted, then all pairs are tried
+  if (sound) order.sort((f, g) => boxes[4 * f]! - boxes[4 * g]!);
+  const pairs: [number, number][] = [];
+  for (let i = 0; i < count; i++) {
+    const f = order[i]!;
+    for (let j = i + 1; j < count; j++) {
+      const g = order[j]!;
+      if (sound && boxes[4 * g]! > boxes[4 * f + 1]!) break;
+      if (boxes[4 * f + 1]! < boxes[4 * g]! || boxes[4 * g + 1]! < boxes[4 * f]!) continue;
+      if (boxes[4 * f + 3]! < boxes[4 * g + 2]! || boxes[4 * g + 3]! < boxes[4 * f + 2]!) continue;
+      if (touch(faces[f]!, faces[g]!) || apart(corners, 6 * f, 6 * g) || apart(corners, 6 * g, 6 * f)) continue;
+      pairs.push(f < g ? [f, g] : [g, f]);
+      if (pairs.length > most) return pairs;
+    }
+  }
+  return pairs;
 }
 
-/** Number of overlapping face pairs, skipping vertex-sharing pairs. Stops once past cap. */
-export function countFlatOverlaps(flat: Vec2[], faces: [number, number, number][], cap = Number.POSITIVE_INFINITY): number {
-  const tris = faces.map((f) => f.map((v) => flat[v]) as Vec2[]);
-  const boxes = tris.map((t) => ({
-    minX: Math.min(t[0].x, t[1].x, t[2].x),
-    maxX: Math.max(t[0].x, t[1].x, t[2].x),
-    minY: Math.min(t[0].y, t[1].y, t[2].y),
-    maxY: Math.max(t[0].y, t[1].y, t[2].y),
-  }));
-  // sweep on x: sorted by minX, j meets i only while minX_j ≤ maxX_i. NaN boxes fall back to all pairs.
-  const sweep = boxes.every((b) => Number.isFinite(b.minX) && Number.isFinite(b.maxX));
-  const order = faces.map((_, i) => i);
-  if (sweep) order.sort((p, q) => boxes[p].minX - boxes[q].minX);
-  let count = 0;
-  for (let oi = 0; oi < order.length; oi++) {
-    const i = order[oi];
-    const a = boxes[i];
-    for (let oj = oi + 1; oj < order.length; oj++) {
-      const j = order[oj];
-      const b = boxes[j];
-      if (sweep && b.minX > a.maxX) break;
-      if (a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY) continue;
-      if (faces[i].some((v) => faces[j].includes(v))) continue;
-      if (trianglesOverlap(tris[i], tris[j])) {
-        count++;
-        if (count > cap) return count;
-      }
-    }
+const touch = (f: Triangle, g: Triangle): boolean => hasCorner(g, f[0]) || hasCorner(g, f[1]) || hasCorner(g, f[2]);
+
+/** Whether a line along a side of the triangle at f has all of the one at g on its other side */
+function apart(corners: Float64Array, f: number, g: number): boolean {
+  for (let k = 0; k < 6; k += 2) {
+    const next = k === 4 ? 0 : k + 2;
+    const x = corners[f + k + 1]! - corners[f + next + 1]!;
+    const y = corners[f + next]! - corners[f + k]!;
+    const f0 = corners[f]! * x + corners[f + 1]! * y;
+    const f1 = corners[f + 2]! * x + corners[f + 3]! * y;
+    const f2 = corners[f + 4]! * x + corners[f + 5]! * y;
+    const g0 = corners[g]! * x + corners[g + 1]! * y;
+    const g1 = corners[g + 2]! * x + corners[g + 3]! * y;
+    const g2 = corners[g + 4]! * x + corners[g + 5]! * y;
+    if (Math.max(f0, f1, f2) < Math.min(g0, g1, g2) || Math.max(g0, g1, g2) < Math.min(f0, f1, f2)) return true;
   }
-  return count;
+  return false;
 }

@@ -38,8 +38,8 @@ export function createJobRunner(
       const json = job.kind === "tiles"
         ? makeTiles(ready, job.input)
         : ready.route(job.input, job.footprints, (solution) => reply({ id, kind: "solution", json: solution }));
-      const { error } = JSON.parse(json) as { error?: string };
-      reply(error === undefined ? { id, kind: "done", json } : { id, kind: "error", message: error });
+      const failed = json.startsWith('{"error":');
+      reply(failed ? { id, kind: "error", message: (JSON.parse(json) as { error: string }).error } : { id, kind: "done", json });
     } catch (err) {
       // a crashed WASM instance cannot be used again
       core = null;

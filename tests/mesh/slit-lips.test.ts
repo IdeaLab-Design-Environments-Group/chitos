@@ -1,7 +1,6 @@
-/** Slit-lip helpers for the vent carve: boundary neighbours, slit depth, lip polylines, region test */
-
 import { describe, expect, it } from "vitest";
-import { buildTopology, edgeKey } from "../../src/mesh/mesh.js";
+import { cutFlags } from "../../src/mesh/cut-edges.js";
+import { buildTopology } from "../../src/mesh/mesh.js";
 import {
   boundaryNeighbours,
   clearLength,
@@ -14,46 +13,29 @@ import type { Vec2 } from "../../src/mesh/types.js";
 import { makeGrid } from "../fixtures/targets.js";
 
 describe("boundaryNeighbours", () => {
-  it("a quad of two triangles: the shared diagonal is not a boundary edge", () => {
-    const nb = boundaryNeighbours([[0, 1, 2], [0, 2, 3]]);
-    expect([...nb.keys()].sort()).toEqual([0, 1, 2, 3]);
-    expect(nb.get(0)!.sort()).toEqual([1, 3]);
-    expect(nb.get(2)!.sort()).toEqual([1, 3]);
-  });
-
-  it("removed (null) faces are skipped, opening their edges", () => {
-    const nb = boundaryNeighbours([[0, 1, 2], null, [0, 2, 3]]);
-    expect(nb.get(1)!.sort()).toEqual([0, 2]);
-    expect(boundaryNeighbours([null]).size).toBe(0);
+  it("leaves out the diagonal between two triangles, and vertices of no face", () => {
+    expect(boundaryNeighbours([[0, 1, 2], [0, 2, 3]], 5).map((n) => n.sort())).toEqual([[1, 3], [0, 2], [1, 3], [0, 2], []]);
   });
 });
 
 describe("slitDepths", () => {
-  // 3×3-vertex grid: ids row-major, only vertex 4 is interior.
-  const grid = makeGrid(2, 2, 10);
-  const topo = buildTopology(grid);
-  const e14 = topo.edgeIndex.get(edgeKey(1, 4))!;
+  // 3 by 3 vertices, 4 in the middle
+  const grid = buildTopology(makeGrid(2, 2, 10));
 
-  it("boundary vertices are depth 0, a one-edge slit's tip depth 1", () => {
-    const d = slitDepths(topo, (e) => e === e14);
-    expect(d.get(1)).toBe(0);
-    expect(d.get(4)).toBe(1);
+  it("is 0 on the boundary and 1 at the end of a slit of one edge", () => {
+    const depths = slitDepths(grid, cutFlags(grid, [grid.edges.findIndex((e) => e.a === 1 && e.b === 4)]));
+    expect(depths.get(1)).toBe(0);
+    expect(depths.get(4)).toBe(1);
   });
 
-  it("an interior vertex no cut reaches has no depth", () => {
-    expect(slitDepths(topo, () => false).has(4)).toBe(false);
+  it("is missing where no cut leads", () => {
+    expect(slitDepths(grid, cutFlags(grid, [])).has(4)).toBe(false);
   });
 });
 
 describe("followLip", () => {
   // boundary chain 0 – 1 – 2 – 3 – 4, each vertex lists its two neighbours
-  const nbrs = new Map<number, number[]>([
-    [0, [1, 9]],
-    [1, [0, 2]],
-    [2, [1, 3]],
-    [3, [2, 4]],
-    [4, [3, 9]],
-  ]);
+  const nbrs = [[1, 9], [0, 2], [1, 3], [2, 4], [3, 9]];
   const flat: Vec2[] = [
     { x: 0, y: 0 },
     { x: 1, y: 0 },

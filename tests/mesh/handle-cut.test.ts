@@ -1,35 +1,43 @@
-/** Handle-loop cutting: slit a genus>0 mesh along its handle loops to make it genus 0 */
 import { describe, expect, it } from "vitest";
-import { condition } from "../../src/mesh/conditioning.js";
 import { cutHandles } from "../../src/mesh/handle-cut.js";
-import { buildTopology, countBoundaryLoops, eulerCharacteristic, innerEdges } from "../../src/mesh/mesh.js";
-import type { TriMesh } from "../../src/mesh/types.js";
+import { buildTopology, genusOf, innerEdges } from "../../src/mesh/mesh.js";
+import type { Triangle, TriMesh } from "../../src/mesh/types.js";
 import { makeCube, makeTorus } from "../fixtures/targets.js";
 
-const genus = (m: TriMesh): number => {
-  const t = buildTopology(m);
-  return (2 - countBoundaryLoops(m, t) - eulerCharacteristic(m, t)) / 2;
-};
-
-describe("cutHandles — handle-loop cutting", () => {
-  it("slits a genus-1 torus down to genus 0 (no faces lost)", () => {
-    const t = condition(makeTorus()).mesh;
-    expect(genus(t)).toBe(1); // reproduces the old "genus 1 unsupported" rejection
-
-    const { mesh, report } = cutHandles(t);
-    expect(report.changed).toBeGreaterThan(0); // at least one handle cut
-    expect(genus(mesh)).toBe(0); // now passes the genus-0 gate
-    expect(mesh.faces.length).toBe(t.faces.length); // cutting only splits vertices
-    expect(mesh.vertices.length).toBeGreaterThan(t.vertices.length); // lips split open
+describe("cutHandles", () => {
+  it("slits a torus open without losing a face", () => {
+    const torus = buildTopology(makeTorus());
+    expect(genusOf(torus)).toBe(1);
+    const open = cutHandles(torus);
+    expect(genusOf(open)).toBe(0);
+    expect(open.faces).toHaveLength(torus.faces.length);
+    expect(open.vertices.length).toBeGreaterThan(torus.vertices.length);
   });
 
-  it("is a no-op on a genus-0 mesh (cube)", () => {
-    const cube = condition(makeCube()).mesh;
-    expect(genus(cube)).toBe(0);
-    const { mesh, report } = cutHandles(cube);
-    expect(report.changed).toBe(0);
-    expect(mesh.vertices.length).toBe(cube.vertices.length);
-    expect(mesh.faces.length).toBe(cube.faces.length);
+  it("slits two handles that hang together", () => {
+    // a plate two squares thick with two square holes
+    const cells = Array.from({ length: 15 }, (_, i) => [i % 5, Math.floor(i / 5)] as const).filter(([x, y]) => y !== 1 || x % 2 === 0);
+    const filled = (x: number, y: number): boolean => cells.some(([p, q]) => p === x && q === y);
+    const id = (x: number, y: number, z: number): number => x + 6 * y + 24 * z;
+    const quads = cells.flatMap(([x, y]) => [
+      [id(x, y, 1), id(x + 1, y, 1), id(x + 1, y + 1, 1), id(x, y + 1, 1)],
+      [id(x, y, 0), id(x, y + 1, 0), id(x + 1, y + 1, 0), id(x + 1, y, 0)],
+      ...(filled(x, y - 1) ? [] : [[id(x, y, 0), id(x + 1, y, 0), id(x + 1, y, 1), id(x, y, 1)]]),
+      ...(filled(x + 1, y) ? [] : [[id(x + 1, y, 0), id(x + 1, y + 1, 0), id(x + 1, y + 1, 1), id(x + 1, y, 1)]]),
+      ...(filled(x, y + 1) ? [] : [[id(x + 1, y + 1, 0), id(x, y + 1, 0), id(x, y + 1, 1), id(x + 1, y + 1, 1)]]),
+      ...(filled(x - 1, y) ? [] : [[id(x, y + 1, 0), id(x, y, 0), id(x, y, 1), id(x, y + 1, 1)]]),
+    ]);
+    const plate = buildTopology({
+      vertices: Array.from({ length: 48 }, (_, i) => ({ x: i % 6, y: Math.floor(i / 6) % 4, z: Math.floor(i / 24) })),
+      faces: quads.flatMap(([a, b, c, d]): Triangle[] => [[a!, b!, c!], [a!, c!, d!]]),
+    });
+    expect(genusOf(plate)).toBe(2);
+    expect(genusOf(cutHandles(plate))).toBe(0);
+  });
+
+  it("leaves a mesh without handles as it is", () => {
+    const cube = buildTopology(makeCube());
+    expect(cutHandles(cube)).toBe(cube);
   });
 });
 
@@ -46,11 +54,11 @@ describe("cutHandles with rigid tiles", () => {
   const tileOf = frame.faces.map((_, f) => Math.floor(f / 2));
 
   it("cuts along the sides of tiles, not through them", () => {
-    expect(genus(frame)).toBe(1);
-    const inner = (m: TriMesh) => innerEdges(buildTopology(m), tileOf).size;
-    expect(inner(cutHandles(frame).mesh)).toBeLessThan(16);
-    const { mesh } = cutHandles(frame, tileOf);
-    expect(genus(mesh)).toBe(0);
-    expect(inner(mesh)).toBe(16);
+    const topo = buildTopology(frame);
+    expect(genusOf(topo)).toBe(1);
+    expect(innerEdges(cutHandles(topo), tileOf).size).toBeLessThan(16);
+    const open = cutHandles(topo, tileOf);
+    expect(genusOf(open)).toBe(0);
+    expect(innerEdges(open, tileOf).size).toBe(16);
   });
 });

@@ -7,10 +7,10 @@ describe("base/errors", () => {
     expect(toAppError(err, "io")).toBe(err);
   });
 
-  it("wraps plain errors and prefixes their messages when asked", () => {
-    const err = toAppError(new Error("boom"), "pipeline", "Failed");
+  it("wraps plain errors", () => {
+    const err = toAppError(new Error("boom"), "pipeline");
     expect(err).toBeInstanceOf(AppError);
     expect(err.domain).toBe("pipeline");
-    expect(err.message).toBe("Failed: boom");
+    expect(err.message).toBe("boom");
   });
 });

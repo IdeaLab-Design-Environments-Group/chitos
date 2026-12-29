@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { CIRCUIT_EXAMPLES } from "../../src/design/examples.js";
 import { area } from "../../src/geometry/polygon.js";
 import { hingeGapDepth } from "../../src/fabrication/printed-tile.js";
@@ -74,12 +74,21 @@ describe.skipIf(!existsSync(CORE))("a tile set, made with the core that `npm run
     core = await create();
   });
 
-  const tilesOf = async (file: string) => {
+  const tilesOf = async (file: string, maxTiles = 12) => {
     const bytes = new Uint8Array(readFileSync(new URL(`../../public/examples/models/${file}`, import.meta.url)));
     const mesh = await importMesh(file, bytes);
-    const made = JSON.parse(makeTiles(core, JSON.stringify({ mesh, longestEdge: LONGEST_EDGE, maxTiles: 12 }))) as MadeTiles;
+    const made = JSON.parse(makeTiles(core, JSON.stringify({ mesh, longestEdge: LONGEST_EDGE, maxTiles }))) as MadeTiles;
     return { mesh, tiles: made.tiles, pattern: made.pattern };
   };
+
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("needs no more plans for the fine lamp base however fast the machine is", { timeout: 30_000 }, async () => {
+    const usual = await tilesOf("desk-lamp-base.stl", 120);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    const fast = await tilesOf("desk-lamp-base.stl", 120);
+    expect(fast.pattern).toEqual(usual.pattern);
+  });
 
   it("keeps whole the two end walls of the church tower, which kiri cuts at the eaves", async () => {
     const { tiles } = await tilesOf("church-tower.stl");

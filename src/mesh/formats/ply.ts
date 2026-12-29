@@ -24,6 +24,8 @@ const TYPES: Readonly<Record<string, NumberType>> = {
   float: "Float32", float32: "Float32", double: "Float64", float64: "Float64",
 };
 
+const BYTES: Readonly<Record<NumberType, number>> = { Int8: 1, Uint8: 1, Int16: 2, Uint16: 2, Int32: 4, Uint32: 4, Float32: 4, Float64: 8 };
+
 const ENDS_EARLY = "it ends early";
 
 export function parsePly(bytes: Uint8Array): PolyMesh {
@@ -89,7 +91,7 @@ function binaryReader(bytes: Uint8Array, start: number, littleEndian: boolean): 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let at = start;
   return (type) => {
-    const size = Number(/\d+/.exec(type)![0]) / 8;
+    const size = BYTES[type];
     if (at + size > view.byteLength) throw new Error(ENDS_EARLY);
     const value = view[`get${type}`](at, littleEndian);
     at += size;

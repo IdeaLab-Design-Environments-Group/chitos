@@ -3,6 +3,7 @@ import type { PatternTile, PolyMesh } from "../../src/schema/design.js";
 import { area, convexOverlap } from "../../src/geometry/polygon.js";
 import type { Vec2, Vec3 } from "../../src/schema/route-result.js";
 import { cutAndFold, CutAndFoldError } from "../../src/mesh/cut-and-fold.js";
+import { buildTopology } from "../../src/mesh/mesh.js";
 import { triangulate } from "../../src/mesh/triangulate.js";
 import type { TriMesh } from "../../src/mesh/types.js";
 import { SURFACES } from "../fixtures/folded-tiles.js";
@@ -87,9 +88,10 @@ const CONVEX = ["cube", "pyramid", "hex-pyramid", "house", "church"];
 
 /** Whether the pattern is cut along the outline kiri's stages give the mesh, at so many mm per unit of it */
 function expectKirisSheet(pattern: readonly PatternTile[], mesh: TriMesh, scale = 1): void {
-  const { sheet } = kiriStages(mesh);
-  const at = (v: number): Vec2 => [5 + (sheet.vertices[v]!.x - 5) * scale, 5 + (sheet.vertices[v]!.y - 5) * scale];
-  const want = sheet.edges.filter((e) => e.faces.length === 1).map((e): [Vec2, Vec2] => [at(e.a), at(e.b)]);
+  const sheet = kiriStages(mesh);
+  const [left, low] = [Math.min(...sheet.flat.map((p) => p.x)), Math.min(...sheet.flat.map((p) => p.y))];
+  const at = (v: number): Vec2 => [5 + (sheet.flat[v]!.x - left) * scale, 5 + (sheet.flat[v]!.y - low) * scale];
+  const want = buildTopology(sheet).edges.filter((e) => e.faces.length === 1).map((e): [Vec2, Vec2] => [at(e.a), at(e.b)]);
   const sides = pattern.flatMap((t) => sidesOf<Vec2>(t.flat));
   const cut = sides.filter((_, i) => matches(pattern, "flat")[i]!.partners.length === 0);
   expect(cut).toHaveLength(want.length);
@@ -251,8 +253,8 @@ describe("cutAndFold", () => {
     const { pattern } = cutAndFold(SURFACES[name]!);
     expectSound(pattern);
     const mesh = trianglesOf(SURFACES[name]!);
-    const { sheet } = kiriStages(mesh);
-    const kiri = sheet.faces.reduce((sum, face) => sum + area(face.map((v): Vec2 => [sheet.vertices[v]!.x, sheet.vertices[v]!.y])), 0);
+    const { flat, faces } = kiriStages(mesh);
+    const kiri = faces.reduce((sum, face) => sum + area(face.map((v): Vec2 => [flat[v]!.x, flat[v]!.y])), 0);
     expect(totalArea(pattern)).toBeGreaterThan(kiri - 1e-3);
   });
 

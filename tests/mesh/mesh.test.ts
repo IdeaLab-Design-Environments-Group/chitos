@@ -1,139 +1,83 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildTopology,
-  countBoundaryLoops,
-  eulerCharacteristic,
-  faceAngles,
-} from "../../src/mesh/mesh.js";
-import { PipelineError, type TriMesh } from "../../src/mesh/types.js";
-import { makeCube, makeIcosphere, makeTetrahedron } from "../fixtures/targets.js";
+import { boundaryLoops, buildTopology, cornerAngle, faceOf, genusOf, piecesAcross, sidesAcross } from "../../src/mesh/mesh.js";
+import { PipelineError, type Triangle, type TriMesh, type Vec3 } from "../../src/mesh/types.js";
+import { makeCube, makeGrid, makeIcosphere, makeTorus } from "../fixtures/targets.js";
 
-const TAU = 2 * Math.PI;
-
-/** Gauss–Bonnet check: Σδ(v) over interior vertices = 2πχ */
-function totalDefect(mesh: TriMesh): number {
-  const sums = new Array<number>(mesh.vertices.length).fill(0);
-  for (let f = 0; f < mesh.faces.length; f++) {
-    const angles = faceAngles(mesh, f);
-    for (let c = 0; c < 3; c++) sums[mesh.faces[f][c]] += angles[c];
-  }
-  return sums.reduce((acc, s) => acc + (TAU - s), 0);
-}
+const points = (count: number): Vec3[] => Array.from({ length: count }, (_, i) => ({ x: i, y: i * i, z: 0 }));
 
 describe("buildTopology", () => {
-  it("cube: V=8, E=18, F=12, χ=2, closed", () => {
-    const cube = makeCube();
-    const topo = buildTopology(cube);
-    expect(cube.vertices.length).toBe(8);
-    expect(topo.edges.length).toBe(18);
-    expect(cube.faces.length).toBe(12);
-    expect(eulerCharacteristic(cube, topo)).toBe(2);
+  it.each([["cube", makeCube(), 8, 18], ["icosphere", makeIcosphere(1), 42, 120]] as const)("finds the edges of a closed %s, each between two faces", (_, mesh, vertices, edges) => {
+    const topo = buildTopology(mesh);
+    expect(mesh.vertices).toHaveLength(vertices);
+    expect(topo.edges).toHaveLength(edges);
+    for (const { a, b, faces } of topo.edges) {
+      expect(a).toBeLessThan(b);
+      expect(faces).toHaveLength(2);
+      for (const f of faces) expect(mesh.faces[f]).toEqual(expect.arrayContaining([a, b]));
+    }
     expect(topo.boundaryVertices.size).toBe(0);
-    expect(countBoundaryLoops(cube, topo)).toBe(0);
+    expect(boundaryLoops(topo)).toEqual([]);
+    expect(genusOf(topo)).toBe(0);
   });
 
-  it("cube fans: every vertex fan covers its incident faces in adjacency order", () => {
-    const cube = makeCube();
-    const topo = buildTopology(cube);
-    for (let v = 0; v < cube.vertices.length; v++) {
-      const fan = topo.vertexFaces[v];
-      expect(fan.length).toBeGreaterThanOrEqual(4); // cube corners: 4 or 5 triangles
-      // Consecutive fan faces share an edge through v.
-      for (let i = 0; i < fan.length; i++) {
-        const f1 = cube.faces[fan[i]];
-        const f2 = cube.faces[fan[(i + 1) % fan.length]];
-        const shared = f1.filter((x) => f2.includes(x));
-        expect(shared).toContain(v);
-        expect(shared.length).toBe(2);
-      }
-    }
+  it("orders the faces round a vertex, each joined to the one before by its side there", () => {
+    const { faces, fans, sideEdge, edges } = buildTopology(makeCube());
+    fans.forEach((fan, v) => {
+      expect(fan.length).toBeGreaterThanOrEqual(4);
+      fan.forEach((corner, i) => {
+        expect(faces[faceOf(corner)]![corner % 3]).toBe(v);
+        expect([...edges[sideEdge[corner]!]!.faces].sort()).toEqual([faceOf(corner), faceOf(fan.at(i - 1)!)].sort());
+      });
+    });
   });
 
-  it("icosphere(1): V=42, E=120, F=80, χ=2; every edge interior", () => {
-    const sphere = makeIcosphere(1);
-    const topo = buildTopology(sphere);
-    expect(sphere.vertices.length).toBe(42);
-    expect(topo.edges.length).toBe(120);
-    expect(sphere.faces.length).toBe(80);
-    expect(eulerCharacteristic(sphere, topo)).toBe(2);
-    for (const e of topo.edges) expect(e.faces.length).toBe(2);
+  it("finds the boundary of a sheet, where fans start", () => {
+    const topo = buildTopology(makeGrid(1, 1));
+    expect(boundaryLoops(topo)).toEqual([[0, 1, 2, 3]]);
+    for (const [corner] of topo.fans) expect(topo.across[corner!]).toBe(-1);
+    expect(genusOf(topo)).toBe(0);
   });
 
-  it("open mesh: boundary vertices and one boundary loop detected", () => {
-    // single quad is a disk: χ = 1, one boundary loop
-    const quad: TriMesh = {
-      vertices: [
-        { x: 0, y: 0, z: 0 },
-        { x: 1, y: 0, z: 0 },
-        { x: 1, y: 1, z: 0 },
-        { x: 0, y: 1, z: 0 },
-      ],
-      faces: [
-        [0, 1, 2],
-        [0, 2, 3],
-      ],
-    };
-    const topo = buildTopology(quad);
-    expect(eulerCharacteristic(quad, topo)).toBe(1);
-    expect(countBoundaryLoops(quad, topo)).toBe(1);
-    expect(topo.boundaryVertices.size).toBe(4);
+  it("finds each loop of a boundary, and the handle of a torus", () => {
+    const grid = makeGrid(3, 3);
+    const holed = buildTopology({ ...grid, faces: grid.faces.filter((_, f) => f !== 8 && f !== 9) });
+    expect(boundaryLoops(holed)).toEqual([[0, 1, 2, 3, 4, 7, 8, 11, 12, 13, 14, 15], [5, 6, 9, 10]]);
+    expect(genusOf(holed)).toBe(0);
+    expect(genusOf(buildTopology(makeTorus()))).toBe(1);
   });
 
-  it("rejects inconsistent winding (duplicated directed edge)", () => {
-    const bad: TriMesh = {
-      vertices: [
-        { x: 0, y: 0, z: 0 },
-        { x: 1, y: 0, z: 0 },
-        { x: 0, y: 1, z: 0 },
-        { x: 1, y: 1, z: 0 },
-      ],
-      faces: [
-        [0, 1, 2],
-        [0, 1, 3], // traverses 0->1 again, same direction
-      ],
-    };
-    expect(() => buildTopology(bad)).toThrow(PipelineError);
-  });
-
-  it("rejects a bowtie (non-manifold) vertex", () => {
-    // Two triangles sharing only vertex 0.
-    const bowtie: TriMesh = {
-      vertices: [
-        { x: 0, y: 0, z: 0 },
-        { x: 1, y: 0, z: 0 },
-        { x: 1, y: 1, z: 0 },
-        { x: -1, y: 0, z: 0 },
-        { x: -1, y: -1, z: 0 },
-      ],
-      faces: [
-        [0, 1, 2],
-        [0, 3, 4],
-      ],
-    };
-    expect(() => buildTopology(bowtie)).toThrow(/bowtie|fan/);
+  const cube = makeCube();
+  it.each<[string, TriMesh]>([
+    ["two faces that run the same way along an edge", { vertices: points(4), faces: [[0, 1, 2], [0, 1, 3]] }],
+    ["faces that meet in a point only", { vertices: points(5), faces: [[0, 1, 2], [0, 3, 4]] }],
+    ["a face turned over", { ...cube, faces: cube.faces.map(([a, b, c], f) => (f === 5 ? [a, c, b] : [a, b, c])) }],
+    ["a repeated face", { ...cube, faces: [...cube.faces, cube.faces[3]!] }],
+    ["a third face on an edge", { vertices: [...cube.vertices, { x: -99, y: -99, z: -99 }], faces: [...cube.faces, [cube.faces[0]![0], cube.faces[0]![1], 8]] }],
+    ["a third face on an edge, turned over", { vertices: [...cube.vertices, { x: -99, y: -99, z: -99 }], faces: [[cube.faces[0]![1], cube.faces[0]![0], 8], ...cube.faces] }],
+    ["one triangle seen from both sides", { vertices: points(3), faces: [[0, 1, 2], [2, 1, 0]] }],
+  ])("refuses %s", (_, mesh) => {
+    expect(() => buildTopology(mesh)).toThrow(PipelineError);
   });
 });
 
-describe("faceAngles", () => {
-  it("equilateral triangle: all angles π/3", () => {
-    const tri: TriMesh = {
-      vertices: [
-        { x: 0, y: 0, z: 0 },
-        { x: 1, y: 0, z: 0 },
-        { x: 0.5, y: Math.sqrt(3) / 2, z: 0 },
-      ],
-      faces: [[0, 1, 2]],
-    };
-    const angles = faceAngles(tri, 0);
-    for (const a of angles) expect(a).toBeCloseTo(Math.PI / 3, 12);
-    expect(angles[0] + angles[1] + angles[2]).toBeCloseTo(Math.PI, 12);
+describe("piecesAcross", () => {
+  const piecesOf = (faces: Triangle[]): number[][] => piecesAcross(sidesAcross(faces, 9));
+
+  it("joins faces over sides, not corners, each piece from its lowest face", () => {
+    expect(piecesOf([])).toEqual([]);
+    expect(piecesOf([[0, 1, 2], [4, 5, 6], [2, 1, 3], [5, 4, 7]])).toEqual([[0, 2], [1, 3]]);
+    expect(piecesOf([[0, 1, 2], [0, 3, 4]])).toEqual([[0], [1]]);
+  });
+
+  it("joins faces that meet only by way of later ones", () => {
+    expect(piecesOf([[0, 1, 2], [4, 3, 5], [2, 3, 4], [2, 1, 3]])).toEqual([[0, 3, 2, 1]]);
   });
 });
 
-describe("Gauss–Bonnet audit (Σδ = 2πχ)", () => {
-  it("holds on cube, tetrahedron, icosphere within 1e-9", () => {
-    for (const mesh of [makeCube(), makeTetrahedron(), makeIcosphere(1)]) {
-      expect(totalDefect(mesh)).toBeCloseTo(2 * TAU, 9); // χ=2 ⇒ 4π
-    }
+describe("cornerAngle", () => {
+  it("is right for wide and for very thin corners", () => {
+    const at = (x: number, y: number): Vec3 => ({ x, y, z: 0 });
+    expect(cornerAngle(at(0, 0), at(1, 0), at(0.5, Math.sqrt(3) / 2))).toBeCloseTo(Math.PI / 3, 12);
+    expect(cornerAngle(at(0, 0), at(1, 0), at(1, 1e-9))).toBeCloseTo(1e-9, 18);
   });
 });

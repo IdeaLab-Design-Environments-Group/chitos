@@ -6,13 +6,13 @@ const TOLERANCE = 1e-6;
 const edgesOf = (p: readonly Vec2[]): [Vec2, Vec2][] => p.map((a, i) => [a, p[(i + 1) % p.length]!]);
 
 /** Distance of p to the left of the line a to b */
-function leftOf([a, b]: readonly [Vec2, Vec2], p: Vec2): number {
+export function leftOf([a, b]: readonly [Vec2, Vec2], p: Vec2): number {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   return (dx * (p[1] - a[1]) - dy * (p[0] - a[0])) / Math.hypot(dx, dy);
 }
 
-function distanceToEdge([a, b]: readonly [Vec2, Vec2], p: Vec2): number {
+export function distanceToEdge([a, b]: readonly [Vec2, Vec2], p: Vec2): number {
   const d: Vec2 = [b[0] - a[0], b[1] - a[1]];
   const t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]);
   const k = Math.min(1, Math.max(0, t));
